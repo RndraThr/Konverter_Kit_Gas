@@ -16,6 +16,7 @@ import { BADocument } from './BADocument';
 import { stageLabels, stateLabels, type SlotDetail } from './types';
 import { ZoomableImage, type ZoomHandle } from './ZoomableImage';
 import { useRotateFile } from './useRotateFile';
+import { nextOpenIndex } from './nextOpen';
 
 type Photo = { id: string; url: string; video: boolean; label: string; stage: string; file?: MediaFile & { latitude?: number; longitude?: number } };
 const stageOrder = ['mesin', 'dokumen', 'penyerahan'];
@@ -125,12 +126,20 @@ export function ReviewDialog({ scheduleId, slot, onClose, onNext, onStep }: {
   const approvedCount = checkable.filter((p) => reviewOf(p.id)?.status === 'approved').length;
   const rejectedCount = checkable.filter((p) => reviewOf(p.id)?.status === 'rejected').length;
 
-  /** After a check: show the result, go to the next photo still to check, or the next recipient. */
-  const settle = (result: SlotDetail, message: string) => {
+  /**
+   * After a check: show the result, go to the next photo still to check after
+   * the one just checked (photos skipped earlier come after the end, so A
+   * keeps moving forward), or the next recipient.
+   */
+  const settle = (result: SlotDetail, message: string, from?: string) => {
     queryClient.setQueryData(slotKey(scheduleId, slot!), result);
     void queryClient.invalidateQueries({ queryKey: [...monitoringKey, 'overview'] });
     void queryClient.invalidateQueries({ queryKey: [...monitoringKey, 'queue', scheduleId] });
-    const left = photosOf(result).findIndex((p) => p.id !== 'signature' && !(p.id === 'ba' ? result.ba?.review : result.reviews[p.id]) && flags[p.id] === undefined);
+    const list = photosOf(result);
+    const open = (i: number) => list[i].id !== 'signature' && !(list[i].id === 'ba' ? result.ba?.review : result.reviews[list[i].id]) && flags[list[i].id] === undefined;
+    // From the photo just checked (or the start when several were approved at once).
+    const at = list.findIndex((p) => p.id === from);
+    const left = nextOpenIndex(list.length, at < 0 ? list.length - 1 : at, open);
     if (left >= 0) { setIndex(left); toast.success(message); return; }
     if (Object.keys(flags).length === 0) { toast.success(`${message} · nomor bagi #${slot} selesai dicek`); onNext(slot!); return; }
     toast.success(message);
@@ -142,7 +151,7 @@ export function ReviewDialog({ scheduleId, slot, onClose, onNext, onStep }: {
       const photoIds = ids.filter((id) => id !== 'ba');
       return photoIds.length ? approvePhotos(scheduleId, slot!, photoIds) : loadSlot(scheduleId, slot!);
     },
-    onSuccess: (result, ids) => settle(result, ids.length === 1 ? 'Foto disetujui' : `${ids.length} foto disetujui`),
+    onSuccess: (result, ids) => settle(result, ids.length === 1 ? 'Foto disetujui' : `${ids.length} foto disetujui`, ids.length === 1 ? ids[0] : undefined),
     onError: (e) => toast.error(e.message),
   });
   const revise = useMutation({
@@ -198,8 +207,6 @@ export function ReviewDialog({ scheduleId, slot, onClose, onNext, onStep }: {
     if (on) next[id] = next[id] ?? reviewOf(id)?.reason ?? ''; else delete next[id];
     return next;
   });
-  const earliest = stageOrder.find((stage) => photos.some((p) => flags[p.id] !== undefined && p.stage === stage)
-    || flagged.some((key) => dataFields[fieldOf(key) ?? '']?.stage === stage)) ?? 'dokumen';
   const s = data?.slot;
   // Data still flagged from an earlier revision (not corrected yet), by field.
   const activeData = Object.fromEntries((s?.revision_flags ?? []).filter((f) => f.field).map((f) => [f.field!, f.reason]));
@@ -321,7 +328,7 @@ export function ReviewDialog({ scheduleId, slot, onClose, onNext, onStep }: {
               {flagged.length > 0 ? <Input value={note} onChange={(e) => setNote(e.target.value)} maxLength={300} placeholder="Catatan revisi (opsional)" aria-label="Catatan revisi" /> : null}
               {confirming ? <div className="space-y-2 rounded-lg bg-destructive/5 p-2.5 text-xs">
                 <p>{s.status === 'completed' && flagged.some((id) => id !== 'ba')
-                  ? <>Nomor bagi dibuka lagi di <b>{stageLabels[earliest]}</b> dan BA yang sudah dibuat perlu dibuat ulang. </>
+                  ? <>Nomor bagi tetap selesai, jadi BA tetap bisa dicetak. Foto yang ditandai diganti dan data dibetulkan langsung, tanpa diselesaikan ulang. </>
                   : null}Petugas dan leader kabupaten mendapat notifikasi untuk memperbaiki {flagged.length} item.</p>
                 <div className="flex gap-2">
                   <Button variant="outline" size="sm" className="flex-1" onClick={() => setConfirming(false)} disabled={busy}>Batal</Button>

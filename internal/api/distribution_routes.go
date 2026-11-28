@@ -511,7 +511,7 @@ func (h *Handler) handleDistributionSlotMediaUpload(w http.ResponseWriter, r *ht
 	defer func() { logMediaUpload("distribution", kind, loggedSize, tracked.status, started) }()
 
 	upload, err := openMediaMultipart(w, r, maxMediaRequestBody, map[string]int64{
-		"source": 16, "file_size": 20, "captured_at": 64, "latitude": 32, "longitude": 32,
+		"source": 16, "file_size": 20, "captured_at": 64, "latitude": 32, "longitude": 32, "replace_media_id": 64,
 	}, []string{"source", "file_size"})
 	if err != nil {
 		var tooLarge *http.MaxBytesError
@@ -523,7 +523,7 @@ func (h *Handler) handleDistributionSlotMediaUpload(w http.ResponseWriter, r *ht
 		return
 	}
 	loggedSize = upload.DeclaredSize
-	input := distribution.UploadMediaInput{SlotID: slotID, OriginalFilename: upload.Filename, Source: strings.TrimSpace(upload.Fields["source"]), Data: upload.File, DeclaredSize: upload.DeclaredSize}
+	input := distribution.UploadMediaInput{SlotID: slotID, OriginalFilename: upload.Filename, Source: strings.TrimSpace(upload.Fields["source"]), Data: upload.File, DeclaredSize: upload.DeclaredSize, ReplaceMediaID: strings.TrimSpace(upload.Fields["replace_media_id"])}
 	if raw := strings.TrimSpace(upload.Fields["captured_at"]); raw != "" {
 		value, err := time.Parse(time.RFC3339, raw)
 		if err != nil {

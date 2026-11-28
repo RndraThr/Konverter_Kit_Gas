@@ -8,6 +8,7 @@ import type { DataResponse, DistributionSlot } from './types';
 import { DocumentationSlot } from './DocumentationSlot';
 import { PosSectionShell } from './PosSectionShell';
 import { RevisionDialog } from './RevisionDialog';
+import { photoFlags } from './revisionFlags';
 import { Button } from '@/components/ui/button';
 import { Alert, AlertDescription } from '@/components/ui/alert';
 import { AlertDialog, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from '@/components/ui/alert-dialog';
@@ -37,7 +38,7 @@ export function SlotPenyerahanSection({ slot, onChanged }: { slot: DistributionS
     onSuccess: ({ data }) => { setConfirmOpen(false); publish(data); },
   });
 
-  const docGrid = documentation.length > 0 && <div className="grid gap-4 sm:grid-cols-2">{documentation.map((item) => <DocumentationSlot key={item.code} slot={item} canManage={editable} onChanged={updateDocumentation} />)}</div>;
+  const docGrid = documentation.length > 0 && <div className="grid gap-4 sm:grid-cols-2">{documentation.map((item) => <DocumentationSlot key={item.code} slot={item} canManage={editable} flags={photoFlags(currentSlot)} canReplace={canComplete} onChanged={updateDocumentation} />)}</div>;
 
   if (currentSlot.status === 'completed') {
     return <PosSectionShell label="POS Penyerahan" badge="POS Penyerahan" icon={<PackageCheck aria-hidden="true" />} title="Distribusi selesai" state="done" status={currentSlot.distributed_at ? formatDate(currentSlot.distributed_at) : 'Selesai'}>

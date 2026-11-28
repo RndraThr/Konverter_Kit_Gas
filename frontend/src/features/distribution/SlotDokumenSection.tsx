@@ -9,6 +9,7 @@ import { HandoverLocationField } from './HandoverLocationField';
 import { RecipientSignature } from './RecipientSignature';
 import { PosSectionShell } from './PosSectionShell';
 import { RevisionDialog } from './RevisionDialog';
+import { photoFlags } from './revisionFlags';
 import { Button } from '@/components/ui/button';
 import { FormField, RequirementMark } from '@/components/FormField';
 import { Alert, AlertDescription } from '@/components/ui/alert';
@@ -404,7 +405,7 @@ export function SlotDokumenSection({ slot, machineOptions = [], converterOptions
     </form></section>
 
     {(movingCount > 0 || failedCount > 0) && <div className="space-y-2">{movingCount > 0 && <div role="status" className="rounded-lg border bg-muted/30 px-3 py-2 text-sm text-muted-foreground">{movingCount} media sedang dipindahkan ke folder final.</div>}{failedCount > 0 && <Alert variant="destructive"><AlertDescription className="space-y-2"><p>{failedCount} pemindahan media gagal. Gunakan tombol coba lagi pada media terkait.</p>{editable && failedMediaOutsideDocument.map((file) => <Button key={file.id} type="button" size="sm" variant="outline" aria-label={`Coba pindahkan lagi ${file.original_filename}`} disabled={retryMove.isPending} onClick={() => retryMove.mutate(file.id)}>Coba lagi: {file.original_filename}</Button>)}{retryMove.isError && <p>{retryMove.error instanceof ApiError ? retryMove.error.message : 'Pemindahan media belum dapat dicoba kembali.'}</p>}</AlertDescription></Alert>}</div>}
-    {documentation.length > 0 && <section aria-label="Dokumentasi" className="grid gap-4 sm:grid-cols-2">{documentation.map((item) => <DocumentationSlot key={item.code} slot={item} canManage={editable} canRetryMove={editable} onChanged={updateDocumentation} actions={documentationActions(item)} />)}</section>}
+    {documentation.length > 0 && <section aria-label="Dokumentasi" className="grid gap-4 sm:grid-cols-2">{documentation.map((item) => <DocumentationSlot key={item.code} slot={item} canManage={editable} canRetryMove={editable} flags={photoFlags(currentSlot)} canReplace={canManage} onChanged={updateDocumentation} actions={documentationActions(item)} />)}</section>}
     {scanning && <Suspense fallback={null}>
       <BarcodeScanner onResult={(text) => { setEquipment((prev) => ({ ...prev, [scanning]: uppercaseBusinessText(text) })); setScanning(null); }} onClose={() => setScanning(null)} />
     </Suspense>}

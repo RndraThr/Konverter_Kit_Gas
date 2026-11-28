@@ -40,17 +40,19 @@ export function SlotCatalogGrid({ quota, entries, onSelect, onCreate, canCreate,
         const isCompletedButIncomplete = entry.status === 'completed' && !entry.documentation_complete;
         const needsAttention = entry.needs_recompletion === true;
         const cellClass = needsAttention || isCompletedButIncomplete ? styles.catalogCompletedWarning : statusClass[entry.status];
-        const label = needsAttention ? 'Perlu diselesaikan ulang' : isCompletedButIncomplete ? `${statusLabel[entry.status]} (dokumen berkurang)` : statusLabel[entry.status];
+        const status = needsAttention ? 'Perlu diselesaikan ulang' : isCompletedButIncomplete ? `${statusLabel[entry.status]} (dokumen berkurang)` : statusLabel[entry.status];
+        const label = entry.revision_open ? `${status} · masih revisi pusat` : status;
+        const dot = entry.revision_open ? <i className={styles.catalogRevisionDot} aria-hidden="true" /> : null;
         const StatusIcon = needsAttention || isCompletedButIncomplete ? TriangleAlert : entry.status === 'completed' ? Check : entry.status === 'linked' ? Clock3 : entry.status === 'cancelled' ? Ban : Circle;
         if (picking) {
           const on = picked.has(number);
           return <button key={number} type="button" className={`${styles.catalogCell} ${cellClass} ${on ? styles.catalogPicked : ''}`}
             aria-label={`Pilih nomor ${number} - ${label}`} aria-pressed={on} title={`Nomor ${number} · ${label}`}
-            onClick={() => onTogglePick(number)}><span>{number}</span>{on ? <SquareCheck aria-hidden="true" /> : <StatusIcon aria-hidden="true" />}</button>;
+            onClick={() => onTogglePick(number)}><span>{number}</span>{dot}{on ? <SquareCheck aria-hidden="true" /> : <StatusIcon aria-hidden="true" />}</button>;
         }
         return <button key={number} type="button" className={`${styles.catalogCell} ${cellClass}`}
           aria-label={`Nomor ${number} - ${label}`} aria-pressed={selectedNumber === number} title={`Nomor ${number} · ${label}`}
-          onClick={() => onSelect(number)}><span>{number}</span><StatusIcon aria-hidden="true" /></button>;
+          onClick={() => onSelect(number)}><span>{number}</span>{dot}<StatusIcon aria-hidden="true" /></button>;
       }
       if (isCreatePosition(number) && !picking) {
         return <button key={number} type="button" className={`${styles.catalogCell} ${styles.catalogNext}`}

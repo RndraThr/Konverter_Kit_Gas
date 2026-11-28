@@ -13,6 +13,7 @@ import { todayWIB } from './api';
 import { MonitoringPage } from './MonitoringPage';
 import { zoomAt } from './ZoomableImage';
 import { duplicatesMessage } from './DuplicatesPanel';
+import { nextOpenIndex } from './nextOpen';
 import { activityCellState, activityTypes, duplicatesBySchedule, type BACell, type BAItem, type SerialDuplicate, type ActivityAlbum, type ActivityCell, type MediaReview, type Overview, type QueueItem, type ScheduleRow, type SlotDetail } from './types';
 
 vi.mock('../../lib/api', async () => {
@@ -162,6 +163,15 @@ test('zoom keeps the point under the cursor in place', () => {
   expect(zoomAt({ scale: 8, x: 0, y: 0 }, 2, 0, 0).scale).toBe(8);
 });
 
+test('after a check the next photo to check comes after the one checked, skipped ones last', () => {
+  const open = (todo: number[]) => (i: number) => todo.includes(i);
+  // Photo 0 was skipped, photo 1 just approved: on to 2, not back to 0.
+  expect(nextOpenIndex(4, 1, open([0, 2, 3]))).toBe(2);
+  // Nothing after the end: back to the skipped one.
+  expect(nextOpenIndex(4, 3, open([0]))).toBe(0);
+  expect(nextOpenIndex(4, 1, open([]))).toBe(-1);
+});
+
 test('a revision notification opens the slot in the monitoring, or the distribution page for the field', () => {
   expect(webLink('/nomor-bagi/12?schedule=s1&revisi=1', true)).toBe('/monitoring-distribusi?tab=antrean&schedule=s1&slot=12');
   expect(webLink('/nomor-bagi/12?schedule=s1&revisi=1', false)).toBe('/dokumentasi/pendistribusian');
@@ -197,7 +207,8 @@ test('checks photos one by one, sends a marked photo back, then approves every n
   await userEvent.type(within(dialog).getByRole('textbox', { name: 'Alasan revisi foto' }), 'KTP buram');
   expect(within(dialog).getByRole('button', { name: 'Semua sudah dicek' })).toBeDisabled();
   await userEvent.click(within(dialog).getByRole('button', { name: /Kirim revisi \(1\)/ }));
-  expect(within(dialog).getByText(/dibuka lagi di/)).toHaveTextContent('POS Dokumen');
+  // A completed recipient stays completed: the marks are fixed in place.
+  expect(within(dialog).getByText(/Nomor bagi tetap selesai/)).toBeVisible();
   await userEvent.click(within(dialog).getByRole('button', { name: /^Kirim revisi$/ }));
   await waitFor(() => expect(calls.some((c) => c.path === '/api/v1/monitoring/slots/7/revision?schedule_id=s1')).toBe(true));
   expect(JSON.parse(calls.find((c) => c.path.includes('/revision'))!.init!.body as string)).toEqual({ flags: [{ media_id: 'ktp-7', reason: 'KTP buram' }], note: '' });

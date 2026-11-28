@@ -35,6 +35,10 @@ type Props = {
   onRetryMove?: (file: MediaFile) => void;
   /** Extra controls under the slot, e.g. adding or removing an on-demand slot. */
   actions?: ReactNode;
+  /** Photos the central monitoring marked wrong: media id to reason. */
+  flags?: Record<string, string>;
+  /** May replace a marked photo, also once the distribution is completed. */
+  canReplace?: boolean;
 };
 
 const storageStateCopy: Record<MediaStorageState, { label: string; detail?: string }> = {
@@ -44,7 +48,7 @@ const storageStateCopy: Record<MediaStorageState, { label: string; detail?: stri
   move_failed: { label: 'Pemindahan gagal — akan dicoba kembali' },
 };
 
-export function DocumentationSlot({ slot, canManage, canRetryMove = false, onChanged, onRetryMove, actions }: Props) {
+export function DocumentationSlot({ slot, canManage, canRetryMove = false, onChanged, onRetryMove, actions, flags = {}, canReplace = false }: Props) {
   const [files, setFiles] = useState<MediaFile[]>(slot.files ?? []);
   const [previewIndex, setPreviewIndex] = useState<number | null>(null);
   const [dragging, setDragging] = useState(false);
@@ -55,6 +59,9 @@ export function DocumentationSlot({ slot, canManage, canRetryMove = false, onCha
   const example = useSlotExample(slot.code);
   const programId = useWatermarkProgram();
   const filesRef = useRef(files);
+  // The marked photo the next upload replaces (set by its "Ganti" button).
+  const replaceRef = useRef<string | null>(null);
+  const replaceInput = useRef<HTMLInputElement>(null);
   useEffect(() => setFiles(slot.files ?? []), [slot.files]);
   useEffect(() => { filesRef.current = files; }, [files]);
   useEffect(() => { if (previewIndex !== null && previewIndex >= files.length) setPreviewIndex(null); }, [files.length, previewIndex]);
@@ -73,7 +80,8 @@ export function DocumentationSlot({ slot, canManage, canRetryMove = false, onCha
   useUploadCompletions(({ job, response }) => {
     if (!target || !sameTarget(job.target, target)) return;
     const data = (response as DataResponse<MediaFile> | undefined)?.data;
-    if (data && !filesRef.current.some((file) => file.id === data.id)) publish([...filesRef.current, data]);
+    const replaced = job.fields.find(([key]) => key === 'replace_media_id')?.[1];
+    if (data && !filesRef.current.some((file) => file.id === data.id)) publish([...filesRef.current.filter((file) => file.id !== replaced), data]);
   });
   const remove = useMutation({
     mutationFn: (id: string) => apiRequest<void>(`/api/v1/distribution/media/${id}`, { method: 'DELETE' }),
@@ -105,10 +113,11 @@ export function DocumentationSlot({ slot, canManage, canRetryMove = false, onCha
 
   // Validates and queues files. Capacity is read from the queue at call time, because
   // gallery images arrive after an async resize and the render-time value may be stale by then.
-  const enqueue = (incoming: Incoming[]) => {
-    if (!incoming.length || !target) return;
+  const enqueue = (items: Incoming[], replace: string | null = null) => {
+    if (!items.length || !target) return;
+    const incoming = replace ? items.slice(0, 1) : items;
     const queued = uploadQueue.getSnapshot().filter((job) => sameTarget(job.target, target)).length;
-    let remaining = Math.max(0, maxFiles - filesRef.current.length - queued);
+    let remaining = Math.max(0, maxFiles - filesRef.current.length - queued + (replace ? 1 : 0));
     const capacity = remaining;
     const accepted: Incoming[] = [];
     let rejectedType = false, rejectedCapacity = false, rejectedImageSize = false, rejectedVideoSize = false, rejectedLocation = false;
@@ -134,6 +143,7 @@ export function DocumentationSlot({ slot, canManage, canRetryMove = false, onCha
     for (const item of accepted) {
       const fields: [string, string][] = [['source', item.source], ['file_size', String(item.file.size)], ['captured_at', item.capturedAt.toISOString()]];
       if (item.latitude !== null && item.longitude !== null) fields.push(['latitude', String(item.latitude)], ['longitude', String(item.longitude)]);
+      if (replace) fields.push(['replace_media_id', replace]);
       uploadQueue.enqueue({ target, label: `Pendistribusian · ${slot.label}`, fields, file: item.file });
     }
   };
@@ -141,27 +151,44 @@ export function DocumentationSlot({ slot, canManage, canRetryMove = false, onCha
   const fromFiles = (list: File[], source: 'camera' | 'gallery'): Incoming[] =>
     list.map((file) => ({ file, source, capturedAt: new Date(file.lastModified || Date.now()), latitude: null, longitude: null }));
 
-  const chooseMany = (fileList: FileList | null | undefined, source: 'camera' | 'gallery') => {
+  const chooseMany = (fileList: FileList | null | undefined, source: 'camera' | 'gallery', replace: string | null = null) => {
     const incoming = Array.from(fileList ?? []);
     if (!incoming.length) return;
     // Gallery photos are shrunk before upload (videos untouched); rejected ones are not worth resizing.
     const shrink = source === 'gallery' && !requireLocation;
     if (!shrink || !incoming.some((file) => acceptedImageTypes.has(file.type) && allowsImages)) {
-      enqueue(fromFiles(incoming, source));
+      enqueue(fromFiles(incoming, source), replace);
       return;
     }
     void Promise.all(incoming.map((file) => (acceptedImageTypes.has(file.type) && allowsImages ? shrinkGalleryImage(file) : file)))
-      .then((prepared) => enqueue(fromFiles(prepared, source)));
+      .then((prepared) => enqueue(fromFiles(prepared, source), replace));
   };
 
+  const openCamera = (replace: string | null = null) => {
+    setFileError('');
+    replaceRef.current = replace;
+    setCameraOpen(true);
+  };
   const capturePhoto = (photo: CapturedPhoto) => {
+    const replace = replaceRef.current;
+    replaceRef.current = null;
     setCameraOpen(false);
     if (requireLocation && (photo.latitude === null || photo.longitude === null)) {
       setFileError(LOCATION_REQUIRED_CAMERA);
       return;
     }
-    enqueue([{ file: photo.file, source: 'camera', capturedAt: photo.capturedAt, latitude: photo.latitude, longitude: photo.longitude }]);
+    enqueue([{ file: photo.file, source: 'camera', capturedAt: photo.capturedAt, latitude: photo.latitude, longitude: photo.longitude }], replace);
   };
+  // Replace a marked photo: the camera when the slot takes photos from it, else the gallery.
+  const replacePhoto = (id: string) => {
+    if (inputSource !== 'gallery' && allowsImages) {
+      openCamera(id);
+      return;
+    }
+    replaceRef.current = id;
+    replaceInput.current?.click();
+  };
+  const replaceable = canReplace || canManage;
   const uploadError = queue.find((item) => item.status === 'error');
   const dropHandlers = {
     onDragEnter: (event: DragEvent) => { event.preventDefault(); setDragging(true); },
@@ -196,11 +223,12 @@ export function DocumentationSlot({ slot, canManage, canRetryMove = false, onCha
     </header>
 
     {(files.length > 0 || queue.length > 0) && <div className="grid grid-cols-3 gap-2 sm:grid-cols-4">
-      {files.map((file, index) => <figure key={file.id} className="group relative aspect-square overflow-hidden rounded-lg border bg-muted">
+      {files.map((file, index) => <figure key={file.id} className={cn('group relative aspect-square overflow-hidden rounded-lg border bg-muted', file.id in flags && 'border-2 border-destructive')}>
         <button type="button" aria-label={`Lihat ${file.original_filename}`} className="absolute inset-0 size-full cursor-zoom-in focus-visible:outline-none focus-visible:ring-3 focus-visible:ring-inset focus-visible:ring-ring" onClick={() => setPreviewIndex(index)}>
           {file.mime_type.startsWith('video/') ? <video src={file.content_url} preload="metadata" className="size-full object-cover" /> : <img src={file.content_url} alt="" className="size-full object-cover transition-transform duration-200 group-hover:scale-105" />}
         </button>
         <StorageBadge state={file.storage_state} />
+        {file.id in flags && replaceable && !queue.some((job) => job.fields.some(([key, value]) => key === 'replace_media_id' && value === file.id)) && <button type="button" className="absolute right-1 bottom-1 z-10 inline-flex h-7 items-center gap-1 rounded-full bg-destructive px-2.5 text-xs font-semibold text-white shadow-sm hover:bg-destructive/90" aria-label={`Ganti ${file.original_filename}`} onClick={() => replacePhoto(file.id)}><RefreshCw className="size-3.5" aria-hidden="true" />Ganti</button>}
         {canManage && <button className={cn(styles.removeMedia, 'absolute top-1 right-1 z-10 size-7! rounded-full! bg-black/60! backdrop-blur-sm hover:bg-destructive!')} type="button" aria-label={`Hapus ${file.original_filename}`} title="Hapus foto" onClick={() => remove.mutate(file.id)}><Trash2 className="size-3.5" aria-hidden="true" /></button>}
       </figure>)}
       {queue.map((item) => <QueuedMedia key={item.id} job={item} slotLabel={slot.label} />)}
@@ -212,13 +240,17 @@ export function DocumentationSlot({ slot, canManage, canRetryMove = false, onCha
       >
         <span className="text-[11px] font-medium">Tambah</span>
         <div className="flex gap-1">
-          {inputSource !== 'gallery' && allowsImages && <button type="button" aria-label="Buka kamera" title="Ambil dengan kamera" className={cn(styles.captureControl, 'inline-flex size-8 shrink-0 items-center justify-center rounded-md bg-primary text-primary-foreground hover:bg-primary/90')} onClick={() => { setFileError(''); setCameraOpen(true); }}><Camera className="size-4" aria-hidden="true" /></button>}
+          {inputSource !== 'gallery' && allowsImages && <button type="button" aria-label="Buka kamera" title="Ambil dengan kamera" className={cn(styles.captureControl, 'inline-flex size-8 shrink-0 items-center justify-center rounded-md bg-primary text-primary-foreground hover:bg-primary/90')} onClick={() => openCamera()}><Camera className="size-4" aria-hidden="true" /></button>}
           {inputSource !== 'gallery' && allowsVideos && <label title="Rekam video" className={cn(styles.captureControl, 'inline-flex size-8 shrink-0 items-center justify-center rounded-md cursor-pointer border bg-background hover:bg-muted')}><Video className="size-4" aria-hidden="true" /><input className="sr-only" aria-label="Rekam video" type="file" accept={videoAccept} capture="environment" onChange={(event) => { chooseMany(event.target.files, 'camera'); event.target.value = ''; }} /></label>}
           {inputSource !== 'camera' && <label title="Pilih dari galeri" className={cn(styles.captureControl, 'inline-flex size-8 shrink-0 items-center justify-center rounded-md cursor-pointer border bg-background hover:bg-muted')}><ImagePlus className="size-4" aria-hidden="true" /><input className="sr-only" aria-label="Pilih galeri" type="file" accept={acceptedTypes} multiple onChange={(event) => { chooseMany(event.target.files, 'gallery'); event.target.value = ''; }} /></label>}
         </div>
         <span className="text-[10px]">{remainingCapacity} lagi</span>
       </div>}
     </div>}
+    {files.filter((file) => file.id in flags).map((file) => <p key={file.id} className="flex items-start gap-1.5 text-xs font-medium text-destructive">
+      <CircleAlert className="mt-px size-3.5 shrink-0" aria-hidden="true" />Revisi pusat: {flags[file.id] || 'foto perlu diganti'}
+    </p>)}
+    <input ref={replaceInput} className="sr-only" aria-hidden="true" tabIndex={-1} type="file" accept={acceptedTypes} onChange={(event) => { chooseMany(event.target.files, 'gallery', replaceRef.current); replaceRef.current = null; event.target.value = ''; }} />
     {files.length > 0 && <StorageSummary files={files} />}
     {files.filter((file) => file.storage_state === 'move_failed').map((file) => <div key={file.id} className="flex flex-wrap items-center gap-2 rounded-md bg-destructive/5 px-3 py-2 text-xs text-destructive">
       <CircleAlert className="size-3.5 shrink-0" aria-hidden="true" />
@@ -235,7 +267,7 @@ export function DocumentationSlot({ slot, canManage, canRetryMove = false, onCha
       <UploadCloud className="size-6 text-muted-foreground" aria-hidden="true" />
       <span className="text-xs text-muted-foreground">{inputSource === 'camera' ? `Ambil ${mediaLabel} dengan kamera` : `Ambil dengan kamera, pilih dari galeri, atau seret ${mediaLabel} ke sini`}</span>
       <div className="flex flex-wrap justify-center gap-2">
-        {inputSource !== 'gallery' && allowsImages && <button type="button" className={cn(styles.captureControl, 'inline-flex h-11 cursor-pointer items-center gap-1.5 rounded-lg bg-primary px-4 text-sm font-medium text-primary-foreground transition-colors hover:bg-primary/90')} onClick={() => { setFileError(''); setCameraOpen(true); }}><Camera className="size-4" aria-hidden="true" />Buka kamera</button>}
+        {inputSource !== 'gallery' && allowsImages && <button type="button" className={cn(styles.captureControl, 'inline-flex h-11 cursor-pointer items-center gap-1.5 rounded-lg bg-primary px-4 text-sm font-medium text-primary-foreground transition-colors hover:bg-primary/90')} onClick={() => openCamera()}><Camera className="size-4" aria-hidden="true" />Buka kamera</button>}
         {inputSource !== 'gallery' && allowsVideos && <label className={cn(styles.captureControl, 'inline-flex h-11 cursor-pointer items-center gap-1.5 rounded-lg border border-border bg-background px-3 text-sm font-medium transition-colors hover:bg-muted')}><Video className="size-4" aria-hidden="true" />Rekam video<input className="sr-only" aria-label="Rekam video" type="file" accept={videoAccept} capture="environment" onChange={(event) => { chooseMany(event.target.files, 'camera'); event.target.value = ''; }} /></label>}
         {inputSource !== 'camera' && <label className={cn(styles.captureControl, 'inline-flex h-11 cursor-pointer items-center gap-1.5 rounded-lg border border-border bg-background px-3 text-sm font-medium transition-colors hover:bg-muted')}><ImagePlus className="size-4" aria-hidden="true" />Pilih galeri<input className="sr-only" aria-label="Pilih galeri" type="file" accept={acceptedTypes} multiple onChange={(event) => { chooseMany(event.target.files, 'gallery'); event.target.value = ''; }} /></label>}
       </div>
@@ -244,7 +276,7 @@ export function DocumentationSlot({ slot, canManage, canRetryMove = false, onCha
     {fileError && <p role="alert" className="text-sm text-destructive">{fileError}</p>}
     {moveError && <p role="alert" className="text-sm text-destructive">{moveError}</p>}
     {actions}
-    {cameraOpen && <Suspense fallback={null}><WatermarkCamera title={slot.label} programId={programId} onCapture={capturePhoto} onClose={() => setCameraOpen(false)} /></Suspense>}
+    {cameraOpen && <Suspense fallback={null}><WatermarkCamera title={slot.label} programId={programId} onCapture={capturePhoto} onClose={() => { replaceRef.current = null; setCameraOpen(false); }} /></Suspense>}
     {example && <SlotExampleDialog label={slot.label} example={example} open={exampleOpen} onOpenChange={setExampleOpen} />}
     <MediaPreviewDialog items={files.map((mediaFile) => ({ id: mediaFile.id, url: mediaFile.content_url, title: mediaFile.original_filename, mediaType: mediaFile.mime_type.startsWith('video/') ? 'video' : 'image' }))} index={previewIndex} onIndexChange={setPreviewIndex} />
   </article>;
