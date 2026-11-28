@@ -30,7 +30,7 @@ test('asks to print and scan the whole BA, with the page count', async () => {
   expect(screen.queryByRole('switch')).not.toBeInTheDocument()
   expect(screen.getByText(/semua 3 halamannya/)).toBeVisible()
   expect(screen.getByText('Belum ada pindaian')).toBeVisible()
-  expect(screen.getByRole('button', { name: 'Cetak BA' })).toBeVisible()
+  expect(screen.getByRole('button', { name: 'Cetak untuk TTD basah' })).toBeVisible()
   expect(screen.getByRole('button', { name: 'Pindai' })).toBeVisible()
 })
 

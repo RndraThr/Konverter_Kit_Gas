@@ -503,14 +503,22 @@ func (s *Service) UploadMedia(ctx context.Context, actor auth.Principal, input U
 	if err != nil {
 		return MediaFile{}, err
 	}
-	if slot.DistributionStatus == "completed" {
+	input.ReplaceMediaID = strings.TrimSpace(input.ReplaceMediaID)
+	completed := slot.DistributionStatus == "completed"
+	// A completed distribution keeps its photos, except one the central
+	// monitoring marked wrong: that one is replaced (checked when saving).
+	if completed && input.ReplaceMediaID == "" {
 		return MediaFile{}, ErrAlreadyCompleted
 	}
 	input.Source = strings.TrimSpace(input.Source)
 	if (slot.InputSource != "both" && slot.InputSource != input.Source) || (input.Source != "camera" && input.Source != "gallery") {
 		return MediaFile{}, ErrMediaSourceInvalid
 	}
-	if slot.AcceptedFiles >= slot.MaxFiles {
+	accepted := slot.AcceptedFiles
+	if input.ReplaceMediaID != "" {
+		accepted-- // the replaced photo leaves
+	}
+	if accepted >= slot.MaxFiles {
 		return MediaFile{}, ErrMediaLimitReached
 	}
 	if slot.RequireLocation && (input.Latitude == nil || input.Longitude == nil) {
@@ -572,7 +580,7 @@ func (s *Service) UploadMedia(ctx context.Context, actor auth.Principal, input U
 	if input.CapturedAt != nil {
 		capturedAt = *input.CapturedAt
 	}
-	visibleFilename := formatDistributionMediaFilename(slot.Label, detected.MimeType, slot.AcceptedFiles+1, slot.MaxFiles)
+	visibleFilename := formatDistributionMediaFilename(slot.Label, detected.MimeType, accepted+1, slot.MaxFiles)
 	storageKey, size, checksum, err := media.PutNamed(ctx, s.storage, key, visibleFilename, folderPath, io.LimitReader(detected.Reader, detected.MaxBytes+1))
 	if err != nil {
 		return MediaFile{}, err
@@ -581,7 +589,7 @@ func (s *Service) UploadMedia(ctx context.Context, actor auth.Principal, input U
 		_ = s.storage.Delete(context.Background(), storageKey)
 		return MediaFile{}, ErrMediaTooLarge
 	}
-	stored, err := s.mediaRepository.SaveMedia(ctx, actor, MediaFileInput{SlotID: slot.ID, StorageKey: storageKey, OriginalFilename: visibleFilename, MimeType: detected.MimeType, Checksum: checksum, Source: input.Source, ByteSize: size, StorageState: storageState, CapturedAt: &capturedAt, Latitude: input.Latitude, Longitude: input.Longitude}, meta)
+	stored, err := s.mediaRepository.SaveMedia(ctx, actor, MediaFileInput{SlotID: slot.ID, StorageKey: storageKey, OriginalFilename: visibleFilename, MimeType: detected.MimeType, Checksum: checksum, Source: input.Source, ByteSize: size, StorageState: storageState, CapturedAt: &capturedAt, Latitude: input.Latitude, Longitude: input.Longitude, ReplaceMediaID: input.ReplaceMediaID, Completed: completed}, meta)
 	if err != nil {
 		_ = s.storage.Delete(context.Background(), storageKey)
 		return MediaFile{}, err

@@ -32,6 +32,7 @@ var (
 	ErrEquipmentOptionNotFound   = errors.New("selected equipment option is not available in the schedule package template")
 	ErrPreviouslyReceived        = errors.New("recipient has previously received a package")
 	ErrAlreadyCompleted          = errors.New("distribution is already completed")
+	ErrReplaceNotFlagged         = errors.New("on a completed distribution only a photo marked for revision can be replaced")
 	ErrSlotNotFound              = errors.New("distribution slot not found")
 	ErrSlotNotOpen               = errors.New("distribution slot is not open")
 	ErrSlotNotLinked             = errors.New("distribution slot is not linked to a recipient")
@@ -173,6 +174,9 @@ type SlotCatalogEntry struct {
 	Status                string `json:"status"`
 	DocumentationComplete bool   `json:"documentation_complete"`
 	NeedsRecompletion     bool   `json:"needs_recompletion"`
+	// RevisionOpen: the central monitoring marked a photo or data of the slot
+	// wrong and it has not been replaced or corrected yet.
+	RevisionOpen bool `json:"revision_open"`
 	// LastActivityAt is the latest change to the slot, its documentation slots
 	// or their media (upload or delete). The mobile app orders "continue work" by it.
 	LastActivityAt time.Time `json:"last_activity_at"`
@@ -343,6 +347,10 @@ type UploadMediaInput struct {
 	CapturedAt       *time.Time
 	Latitude         *float64
 	Longitude        *float64
+	// ReplaceMediaID is a photo of the same slot the upload takes the place
+	// of. On a completed slot only a photo the central monitoring marked
+	// wrong can be replaced; no other upload is accepted there.
+	ReplaceMediaID string
 }
 
 type MediaFileInput struct {
@@ -351,6 +359,10 @@ type MediaFileInput struct {
 	StorageState                                                     string
 	CapturedAt                                                       *time.Time
 	Latitude, Longitude                                              *float64
+	ReplaceMediaID                                                   string
+	// Completed: the distribution is completed, so the replaced photo must be
+	// one marked wrong and the new photo goes to the final folder.
+	Completed bool
 }
 
 type MediaFile struct {

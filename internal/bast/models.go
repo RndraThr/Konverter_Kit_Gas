@@ -107,6 +107,9 @@ type DateSummary struct {
 	// any change since the last sync, and "not_created" before the first sync.
 	SyncStatus string       `json:"sync_status"`
 	Bundle     *DailyBundle `json:"bundle,omitempty"`
+	// RevisionSlots: nomor bagi tanggal ini yang datanya masih ditandai salah
+	// oleh monitoring pusat (BA dicetak ulang setelah dibetulkan).
+	RevisionSlots []int `json:"revision_slots,omitempty"`
 }
 
 type LogoSnapshot struct {
@@ -246,6 +249,9 @@ type CompletedSlot struct {
 	DistributedAt time.Time
 	// DistributionDate adalah Tanggal distribusi yang diisi petugas (YYYY-MM-DD).
 	DistributionDate string
+	// DataRevision: monitoring pusat menandai data penerima ini salah dan
+	// belum dibetulkan; BA-nya mungkin perlu dicetak ulang setelah diperbaiki.
+	DataRevision bool
 }
 
 // Day adalah hari BA slot: Tanggal distribusi yang diisi petugas, bukan saat

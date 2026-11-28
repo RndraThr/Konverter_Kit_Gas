@@ -19,6 +19,8 @@ export type DateSummary = {
   validation_status: 'ready' | 'configuration_required';
   // synced: PDF di Drive sesuai data terkini; out_of_sync: ada perubahan sejak sinkron terakhir.
   sync_status?: 'synced' | 'out_of_sync' | 'not_created';
+  /** Nomor bagi whose data the central monitoring marked wrong and nobody corrected yet. */
+  revision_slots?: number[];
   bundle?: DailyBundle;
 };
 

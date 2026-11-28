@@ -94,6 +94,29 @@ func (r *Repository) SaveMedia(ctx context.Context, actor auth.Principal, input 
 		return MediaFile{}, fmt.Errorf("begin media metadata: %w", err)
 	}
 	defer func() { _ = tx.Rollback(ctx) }()
+	if input.ReplaceMediaID != "" {
+		// The photo it replaces leaves in the same step, so the slot never
+		// lacks a required photo. On a completed distribution that photo must
+		// be one the central monitoring marked wrong.
+		var rejected bool
+		err := tx.QueryRow(ctx, `
+			SELECT COALESCE(mr.status = 'rejected', false) FROM media_files m
+			LEFT JOIN media_reviews mr ON mr.media_id = m.id
+			WHERE m.id::text = $1 AND m.documentation_slot_id = $2 AND m.status = 'accepted'
+			FOR UPDATE OF m`, input.ReplaceMediaID, input.SlotID).Scan(&rejected)
+		if errors.Is(err, pgx.ErrNoRows) || (err == nil && input.Completed && !rejected) {
+			if input.Completed {
+				return MediaFile{}, ErrReplaceNotFlagged
+			}
+			return MediaFile{}, ErrMediaNotFound
+		}
+		if err != nil {
+			return MediaFile{}, fmt.Errorf("lock replaced media: %w", err)
+		}
+		if _, err := tx.Exec(ctx, `UPDATE media_files SET status='deleted', updated_at=now() WHERE id::text=$1`, input.ReplaceMediaID); err != nil {
+			return MediaFile{}, fmt.Errorf("retire replaced media: %w", err)
+		}
+	}
 	var result MediaFile
 	err = tx.QueryRow(ctx, `INSERT INTO media_files(documentation_slot_id,storage_key,original_filename,mime_type,byte_size,checksum,source,captured_at,latitude,longitude,storage_state,uploaded_by) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,COALESCE(NULLIF($11,''),'final'),NULLIF($12,'')::uuid) RETURNING id::text,documentation_slot_id::text,storage_key::text,original_filename,mime_type,byte_size,source,captured_at,latitude::float8,longitude::float8,status,storage_state,storage_last_error,uploaded_at`, input.SlotID, input.StorageKey, input.OriginalFilename, input.MimeType, input.ByteSize, input.Checksum, input.Source, input.CapturedAt, input.Latitude, input.Longitude, input.StorageState, actor.UserID).Scan(&result.ID, &result.SlotID, &result.StorageKey, &result.OriginalFilename, &result.MimeType, &result.ByteSize, &result.Source, &result.CapturedAt, &result.Latitude, &result.Longitude, &result.Status, &result.StorageState, &result.StorageLastError, &result.UploadedAt)
 	if err != nil {
@@ -111,7 +134,7 @@ func (r *Repository) SaveMedia(ctx context.Context, actor auth.Principal, input 
 			return MediaFile{}, err
 		}
 	}
-	if err := audit.Record(ctx, tx, audit.Event{ActorUserID: actor.UserID, Action: "documentation.media_uploaded", ResourceType: "media_file", ResourceID: result.ID, Metadata: map[string]any{"slot_id": input.SlotID, "mime_type": input.MimeType, "byte_size": input.ByteSize, "source": input.Source}, IPAddress: meta.IPAddress, UserAgent: meta.UserAgent}); err != nil {
+	if err := audit.Record(ctx, tx, audit.Event{ActorUserID: actor.UserID, Action: "documentation.media_uploaded", ResourceType: "media_file", ResourceID: result.ID, Metadata: map[string]any{"slot_id": input.SlotID, "mime_type": input.MimeType, "byte_size": input.ByteSize, "source": input.Source, "replaced_media_id": input.ReplaceMediaID}, IPAddress: meta.IPAddress, UserAgent: meta.UserAgent}); err != nil {
 		return MediaFile{}, err
 	}
 	if err := tx.Commit(ctx); err != nil {
@@ -871,20 +894,27 @@ func (r *Repository) UpdateEquipmentSerials(ctx context.Context, actor auth.Prin
 	defer func() { _ = tx.Rollback(ctx) }()
 
 	var slotID, status string
+	var serialFlagged bool
 	err = tx.QueryRow(ctx, `
-		SELECT ds.id::text,ds.status
+		SELECT ds.id::text,ds.status,
+			EXISTS(SELECT 1 FROM slot_field_reviews f WHERE f.distribution_slot_id=ds.id AND (
+				(f.field='machine_serial_number' AND f.value_snapshot=COALESCE(ds.machine_serial_number,'')) OR
+				(f.field='converter_serial_number' AND f.value_snapshot=COALESCE(ds.converter_serial_number,''))))
 		FROM distribution_slots ds
 		JOIN program_schedules ps ON ps.id=ds.schedule_id
 		WHERE ds.schedule_id=$1 AND ds.slot_number=$2 AND ($3 OR ps.regency_id::text=ANY($4))
 		FOR UPDATE OF ds
-	`, input.ScheduleID, input.SlotNumber, scope.Unrestricted, scope.RegencyIDs).Scan(&slotID, &status)
+	`, input.ScheduleID, input.SlotNumber, scope.Unrestricted, scope.RegencyIDs).Scan(&slotID, &status, &serialFlagged)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return DistributionSlot{}, ErrSlotNotFound
 	}
 	if err != nil {
 		return DistributionSlot{}, fmt.Errorf("lock equipment serials: %w", err)
 	}
-	if status == "completed" {
+	// A completed distribution keeps its serials, unless the central
+	// monitoring marked one wrong: then they are corrected in place.
+	completed := status == "completed"
+	if completed && !serialFlagged {
 		return DistributionSlot{}, ErrAlreadyCompleted
 	}
 	if _, err := tx.Exec(ctx, `
@@ -893,6 +923,20 @@ func (r *Repository) UpdateEquipmentSerials(ctx context.Context, actor auth.Prin
 		WHERE id=$1
 	`, slotID, input.MachineSerialNumber, input.ConverterSerialNumber); err != nil {
 		return DistributionSlot{}, fmt.Errorf("update equipment serials: %w", err)
+	}
+	if completed {
+		// The BA prints the equipment recorded at completion: correct it there
+		// too, and mark the final BA of the recipient for a new print.
+		if _, err := tx.Exec(ctx, `
+			UPDATE distribution_slots
+			SET verification_snapshot_json=jsonb_set(jsonb_set(verification_snapshot_json,'{equipment,machine_serial}',to_jsonb($2::text),true),'{equipment,converter_serial}',to_jsonb($3::text),true)
+			WHERE id=$1 AND verification_snapshot_json ? 'equipment'
+		`, slotID, strings.TrimSpace(input.MachineSerialNumber), strings.TrimSpace(input.ConverterSerialNumber)); err != nil {
+			return DistributionSlot{}, fmt.Errorf("update equipment snapshot serials: %w", err)
+		}
+		if err := staleSlotBA(ctx, tx, input.ScheduleID, slotID); err != nil {
+			return DistributionSlot{}, err
+		}
 	}
 	if err := audit.Record(ctx, tx, audit.Event{ActorUserID: actor.UserID, Action: "distribution.equipment_serials_updated", ResourceType: "distribution_slot", ResourceID: slotID, Metadata: map[string]any{"slot_number": input.SlotNumber}, IPAddress: meta.IPAddress, UserAgent: meta.UserAgent}); err != nil {
 		return DistributionSlot{}, err
@@ -995,6 +1039,7 @@ func (r *Repository) ListSlotCatalog(ctx context.Context, scheduleID string, sco
 				WHERE dcs.distribution_slot_id = ds.id AND dcs.is_required AND COALESCE(m.accepted,0) < dcs.min_files
 			) AS documentation_complete,
 			ds.needs_recompletion,
+			`+OpenRevisionSQL+` AS revision_open,
 			GREATEST(
 				ds.updated_at,
 				(SELECT max(dcs.updated_at) FROM documentation_slots dcs WHERE dcs.distribution_slot_id = ds.id),
@@ -1014,7 +1059,7 @@ func (r *Repository) ListSlotCatalog(ctx context.Context, scheduleID string, sco
 	entries := []SlotCatalogEntry{}
 	for rows.Next() {
 		var entry SlotCatalogEntry
-		if err := rows.Scan(&entry.SlotNumber, &entry.Status, &entry.DocumentationComplete, &entry.NeedsRecompletion, &entry.LastActivityAt); err != nil {
+		if err := rows.Scan(&entry.SlotNumber, &entry.Status, &entry.DocumentationComplete, &entry.NeedsRecompletion, &entry.RevisionOpen, &entry.LastActivityAt); err != nil {
 			return nil, fmt.Errorf("scan slot catalog entry: %w", err)
 		}
 		entries = append(entries, entry)

@@ -14,6 +14,7 @@ import { activityLabel, type ActivityAlbum, type ActivityPhoto } from './types';
 import { ZoomableImage, type ZoomHandle } from './ZoomableImage';
 import { BADocument } from './BADocument';
 import { useRotateFile } from './useRotateFile';
+import { nextOpenIndex } from './nextOpen';
 
 const formatTime = (value?: string | null) => value ? new Date(value).toLocaleString('id-ID', { day: 'numeric', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' }) : '-';
 /** Photos copied from the distribution were checked there already. */
@@ -48,16 +49,19 @@ export function ActivityReviewDialog({ scheduleId, activity, onClose }: { schedu
   const approved = photos.filter((p) => !checkable(p) || p.review?.status === 'approved').length;
   const rejected = photos.filter((p) => p.review?.status === 'rejected').length;
 
-  const settle = (result: ActivityAlbum, message: string) => {
+  /** After a check: on to the next photo still to check after the one just checked (skipped ones come last). */
+  const settle = (result: ActivityAlbum, message: string, from?: string) => {
     queryClient.setQueryData(albumKey(scheduleId, activity), result);
     void queryClient.invalidateQueries({ queryKey: [...monitoringKey, 'activities'] });
-    const left = result.photos.findIndex((p) => checkable(p) && !p.review && flags[p.id] === undefined);
+    const list = result.photos;
+    const at = list.findIndex((p) => p.id === from);
+    const left = nextOpenIndex(list.length, at < 0 ? list.length - 1 : at, (i) => checkable(list[i]) && !list[i].review && flags[list[i].id] === undefined);
     if (left >= 0) setIndex(left);
     toast.success(message);
   };
   const approve = useMutation({
     mutationFn: (ids: string[]) => approveActivityPhotos(scheduleId, activity, ids),
-    onSuccess: (result, ids) => settle(result, ids.length === 1 ? 'Foto disetujui' : `${ids.length} foto disetujui`),
+    onSuccess: (result, ids) => settle(result, ids.length === 1 ? 'Foto disetujui' : `${ids.length} foto disetujui`, ids.length === 1 ? ids[0] : undefined),
     onError: (e) => toast.error(e.message),
   });
   const revise = useMutation({

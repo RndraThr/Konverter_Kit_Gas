@@ -12,6 +12,7 @@ import { BADocument } from './BADocument';
 import { useRotateFile } from './useRotateFile';
 import type { ZoomHandle } from './ZoomableImage';
 import { baLabel, baSourceLabels, type BAItem } from './types';
+import { nextOpenIndex } from './nextOpen';
 
 const formatDate = (day: string) => new Date(`${day}T00:00:00`).toLocaleDateString('id-ID', { weekday: 'short', day: 'numeric', month: 'short', year: 'numeric' });
 const formatTime = (value: string) => new Date(value).toLocaleString('id-ID', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' });
@@ -47,7 +48,8 @@ export function BAReviewDialog({ scheduleId, type, regencyName, onClose }: { sch
   useEffect(() => focusRotation('ba', current?.key), [focusRotation, current?.key]);
   const fresh = list.filter((item) => !item.review);
   const refresh = () => void queryClient.invalidateQueries({ queryKey: [...monitoringKey] });
-  const next = () => { const i = list.findIndex((item, j) => j !== index && !item.review); if (i >= 0) setIndex(i); };
+  // On to the next BA still to check after this one (skipped ones come last).
+  const next = () => { const i = nextOpenIndex(list.length, index, (j) => j !== index && !list[j].review); if (i >= 0) setIndex(i); };
   const approve = useMutation({
     mutationFn: (keys: string[]) => approveBA(scheduleId, keys),
     onSuccess: (_, keys) => { toast.success(keys.length === 1 ? 'BA disetujui' : `${keys.length} BA disetujui`); refresh(); next(); },

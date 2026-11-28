@@ -114,8 +114,13 @@ func (s *Service) ListDates(ctx context.Context, programID, regencyID string, sc
 		bundleByDate[bundles[i].LocalDate] = &bundles[i]
 	}
 	counts := map[string]int{}
+	revisions := map[string][]int{}
 	for _, slot := range slots {
-		counts[slot.Day(s.location)]++
+		day := slot.Day(s.location)
+		counts[day]++
+		if slot.DataRevision {
+			revisions[day] = append(revisions[day], slot.SlotNumber)
+		}
 	}
 	dates := make([]string, 0, len(counts))
 	for date := range counts {
@@ -130,7 +135,7 @@ func (s *Service) ListDates(ctx context.Context, programID, regencyID string, sc
 		if contextErr != nil {
 			status = "configuration_required"
 		}
-		result = append(result, DateSummary{LocalDate: date, RecipientCount: counts[date], ValidationStatus: status, Bundle: bundleByDate[date]})
+		result = append(result, DateSummary{LocalDate: date, RecipientCount: counts[date], ValidationStatus: status, Bundle: bundleByDate[date], RevisionSlots: revisions[date]})
 	}
 	return result, nil
 }

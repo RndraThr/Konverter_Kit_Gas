@@ -4,6 +4,7 @@ import { Cog, Pencil, ScanBarcode } from 'lucide-react';
 import { apiRequest, ApiError } from '../../lib/api';
 import type { DataResponse, DistributionSlot, EquipmentOption } from './types';
 import { DocumentationSlot } from './DocumentationSlot';
+import { photoFlags } from './revisionFlags';
 import { PosSectionShell } from './PosSectionShell';
 import { RevisionDialog } from './RevisionDialog';
 import { useCan } from '../../lib/permissions';
@@ -38,6 +39,9 @@ export function SlotMesinSection({ slot, onChanged }: SlotMesinSectionProps) {
 
   const documentation = currentSlot.documentation.filter((item) => item.stage === 'mesin');
   const editable = canManage && currentSlot.status !== 'completed';
+  // A serial the central monitoring marked wrong is corrected in place, also once completed.
+  const serialFlag = (field: SerialField) => currentSlot.revision_flags?.find((flag) => flag.field === field);
+  const serialsEditable = editable || (canManage && (serialFlag('machine_serial_number') != null || serialFlag('converter_serial_number') != null));
   const updateDocumentation = (next: DistributionSlot['documentation'][number]) => {
     const updated = { ...currentSlot, documentation: currentSlot.documentation.map((item) => item.code === next.code ? next : item) };
     setCurrentSlot(updated);
@@ -60,9 +64,10 @@ export function SlotMesinSection({ slot, onChanged }: SlotMesinSectionProps) {
     return <div className="grid min-w-0 gap-2">
       <Label htmlFor={id}>{label}</Label>
       <div className="flex gap-2">
-        <Input id={id} name={field} className="flex-1" disabled={!editable} value={serials[field]} onChange={(event) => setSerials((current) => ({ ...current, [field]: uppercaseBusinessText(event.target.value) }))} />
-        {editable && <Button type="button" variant="outline" size="icon" className="size-11 shrink-0" aria-label={`Scan ${label}`} title="Scan barcode" onClick={() => setScanning(field)}><ScanBarcode aria-hidden="true" /></Button>}
+        <Input id={id} name={field} className="flex-1" disabled={!serialsEditable} aria-invalid={serialFlag(field) != null || undefined} value={serials[field]} onChange={(event) => setSerials((current) => ({ ...current, [field]: uppercaseBusinessText(event.target.value) }))} />
+        {serialsEditable && <Button type="button" variant="outline" size="icon" className="size-11 shrink-0" aria-label={`Scan ${label}`} title="Scan barcode" onClick={() => setScanning(field)}><ScanBarcode aria-hidden="true" /></Button>}
       </div>
+      {serialFlag(field) && <p className="text-xs font-medium text-destructive">Revisi pusat{serialFlag(field)?.reason ? `: ${serialFlag(field)?.reason}` : ''}</p>}
     </div>;
   };
 
@@ -87,13 +92,13 @@ export function SlotMesinSection({ slot, onChanged }: SlotMesinSectionProps) {
         {serialField('Serial Number Mesin', 'machine_serial_number')}
         {serialField('Serial Number Konkit/Reducer', 'converter_serial_number')}
       </div>
-      {editable && <Button type="button" disabled={serialUpdate.isPending} onClick={() => serialUpdate.mutate()}>{serialUpdate.isPending ? 'Menyimpan...' : 'Simpan nomor seri'}</Button>}
+      {serialsEditable && <Button type="button" disabled={serialUpdate.isPending} onClick={() => serialUpdate.mutate()}>{serialUpdate.isPending ? 'Menyimpan...' : 'Simpan nomor seri'}</Button>}
       {serialUpdate.isSuccess && <p role="status" className="text-sm text-primary">Nomor seri tersimpan.</p>}
       {serialUpdate.isError && <p role="alert" className="text-sm text-destructive">{serialUpdate.error instanceof ApiError ? serialUpdate.error.message : 'Nomor seri belum dapat disimpan.'}</p>}
     </section>
 
     {documentation.length > 0
-      ? <div className="grid gap-4 sm:grid-cols-2">{documentation.map((item) => <DocumentationSlot key={item.code} slot={item} canManage={editable} onChanged={updateDocumentation} />)}</div>
+      ? <div className="grid gap-4 sm:grid-cols-2">{documentation.map((item) => <DocumentationSlot key={item.code} slot={item} canManage={editable} flags={photoFlags(currentSlot)} canReplace={canManage} onChanged={updateDocumentation} />)}</div>
       : <p className="text-sm text-muted-foreground">Tidak ada slot dokumentasi mesin pada template jadwal ini.</p>}
 
     <RevisionDialog slot={currentSlot} stage="mesin" open={revisionOpen} onOpenChange={setRevisionOpen} onReopened={handleReopened} />

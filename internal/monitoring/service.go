@@ -19,11 +19,9 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
-// Slots is the distribution side the monitoring needs: one slot with its
-// photos, and reopening a slot with extra work in the same transaction.
+// Slots is the distribution side the monitoring needs: one slot with its photos.
 type Slots interface {
 	SearchSlot(ctx context.Context, scheduleID, query string, scope auth.RegencyScope) (distribution.DistributionSlot, error)
-	ReopenSlotThen(ctx context.Context, actor auth.Principal, input distribution.ReopenSlotInput, meta auth.ClientMeta, scope auth.RegencyScope, then func(context.Context, pgx.Tx, string) error) (distribution.DistributionSlot, error)
 }
 
 // Notifier wakes the push worker after notifications were committed.
@@ -535,9 +533,8 @@ func (s *Service) Approve(ctx context.Context, actor auth.Principal, scheduleID 
 	return s.Slot(ctx, scheduleID, slotNumber, scope)
 }
 
-// RequestRevision rejects photos of a recipient and tells the field officers
-// and the kabupaten's leaders. A completed recipient is reopened at the
-// earliest stage among the rejected photos, so the photos can be replaced.
+// RequestRevision rejects photos and data of a recipient and tells the field
+// officers and the kabupaten's leaders. The recipient's status is left as is.
 func (s *Service) RequestRevision(ctx context.Context, actor auth.Principal, scheduleID string, slotNumber int, input RevisionInput, scope auth.RegencyScope, meta auth.ClientMeta) (SlotDetail, error) {
 	input.Note = strings.TrimSpace(input.Note)
 	if len(input.Flags) == 0 {
@@ -575,6 +572,11 @@ func (s *Service) RequestRevision(ctx context.Context, actor auth.Principal, sch
 				return fmt.Errorf("reject photo: %w", err)
 			}
 		}
+		// The reason (with the reviewer's note) stays on the slot for the
+		// field; touching it also lets the phones pull the marks.
+		if _, err := tx.Exec(ctx, `UPDATE distribution_slots SET revision_reason=$2, updated_at=now() WHERE id=$1::uuid`, m.id, reason); err != nil {
+			return fmt.Errorf("record revision reason: %w", err)
+		}
 		leaders, err := leadersOf(ctx, tx, scheduleID, m.regencyID)
 		if err != nil {
 			return err
@@ -595,13 +597,11 @@ func (s *Service) RequestRevision(ctx context.Context, actor auth.Principal, sch
 			Link:     fmt.Sprintf("/nomor-bagi/%d?schedule=%s&revisi=1", slotNumber, scheduleID),
 		})
 	}
-	if m.status == "completed" {
-		_, err = s.slots.ReopenSlotThen(ctx, actor, distribution.ReopenSlotInput{ScheduleID: scheduleID, SlotNumber: slotNumber, Stage: earliestStage(flags), Reason: reason}, meta, scope,
-			func(ctx context.Context, tx pgx.Tx, _ string) error { return record(ctx, tx) })
-	} else {
-		err = pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error { return record(ctx, tx) })
-	}
-	if err != nil {
+	// A completed recipient stays completed, so its BA can still be printed
+	// the same day: the marked photos are replaced and the marked data
+	// corrected in place, which clears each mark (and asks for a new BA
+	// print when the BA content changes).
+	if err := pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error { return record(ctx, tx) }); err != nil {
 		return SlotDetail{}, err
 	}
 	if s.notifier != nil {

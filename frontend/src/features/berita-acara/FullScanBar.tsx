@@ -91,7 +91,7 @@ export function FullScanCard({ scheduleID, document, date, label }: Props) {
             <p className="mt-1 text-sm text-muted-foreground">Untuk BA yang ditandatangani dan diparaf di kertas: cetak, lalu pindai semua {pages > 0 ? `${pages} ` : ''}halamannya atau unggah PDF-nya. Pindaian menjadi PDF final {label}.</p>
           </div>
           <div className="flex flex-wrap items-center gap-2">
-              <Button variant="outline" disabled={printing} onClick={() => void openPDF('print')}><Printer aria-hidden="true" />{printing ? 'Menyiapkan...' : 'Cetak BA'}</Button>
+              <Button variant="outline" disabled={printing} onClick={() => void openPDF('print')}><Printer aria-hidden="true" />{printing ? 'Menyiapkan...' : 'Cetak untuk TTD basah'}</Button>
               {canManage && <>
                 <input id={inputID} type="file" accept="application/pdf" className="sr-only" disabled={busy} onChange={(event) => { const file = event.target.files?.[0]; event.target.value = ''; if (file) uploadPDF(file); }} />
                 <Button variant="outline" disabled={busy} nativeButton={false} render={<label htmlFor={inputID} />}><FileUp aria-hidden="true" />{upload.isPending ? 'Mengunggah...' : 'Unggah PDF'}</Button>

@@ -287,7 +287,7 @@ func TestPhotosAreApprovedAsTheyCome(t *testing.T) {
 	}
 }
 
-func TestRevisionRejectsPhotosReopensAndNotifies(t *testing.T) {
+func TestRevisionRejectsPhotosKeepsCompletedAndNotifies(t *testing.T) {
 	pool := testPool(t)
 	f := seed(t, pool)
 	ctx := context.Background()
@@ -310,8 +310,9 @@ func TestRevisionRejectsPhotosReopensAndNotifies(t *testing.T) {
 	}, all, auth.ClientMeta{})
 	must(t, err)
 	slot := detail.Slot
-	if detail.State != StateRevision || slot.Status != "linked" || !slot.NeedsRecompletion || slot.ReopenedStage != "mesin" {
-		t.Fatalf("reopened = %s %+v", detail.State, slot)
+	// The recipient stays completed (its BA can still be printed today).
+	if detail.State != StateRevision || slot.Status != "completed" || slot.NeedsRecompletion || slot.ReopenedStage != "" {
+		t.Fatalf("revised = %s %+v", detail.State, slot)
 	}
 	if slot.RevisionReason != "Foto KTP: KTP buram; Foto Mesin: Nomor mesin tidak terbaca; Mohon foto ulang" {
 		t.Fatalf("reason = %q", slot.RevisionReason)
@@ -355,6 +356,70 @@ func TestRevisionRejectsPhotosReopensAndNotifies(t *testing.T) {
 	}
 }
 
+// A completed recipient is fixed without reopening it: only the marked
+// photo can be replaced, a marked serial can be corrected (in the BA's
+// equipment record too), and the open-revision mark goes once all is fixed.
+func TestCompletedRecipientIsFixedInPlace(t *testing.T) {
+	pool := testPool(t)
+	f := seed(t, pool)
+	ctx := context.Background()
+	repo := distribution.NewRepository(pool)
+	service := NewService(pool, repo, nil)
+	admin := auth.Principal{UserID: f.admin}
+	field := auth.Principal{UserID: f.field}
+	_, err := pool.Exec(ctx, `UPDATE distribution_slots SET verification_snapshot_json='{"equipment":{"machine_serial":"SN-001","converter_serial":""}}' WHERE id=$1`, f.slotID)
+	must(t, err)
+	_, err = service.RequestRevision(ctx, admin, f.scheduleID, 1, RevisionInput{
+		Flags: []FlagInput{{MediaID: f.dokumenMedia, Reason: "Buram"}, {Field: "machine_serial_number", Reason: "Beda dengan foto"}},
+	}, all, auth.ClientMeta{})
+	must(t, err)
+	revisionOpen := func() bool {
+		entries, err := repo.ListSlotCatalog(ctx, f.scheduleID, all)
+		must(t, err)
+		return len(entries) == 1 && entries[0].RevisionOpen
+	}
+	if !revisionOpen() {
+		t.Fatal("catalog does not show the open revision")
+	}
+
+	var dokumenSlot, mesinSlot string
+	must(t, pool.QueryRow(ctx, `SELECT documentation_slot_id::text FROM media_files WHERE id=$1`, f.dokumenMedia).Scan(&dokumenSlot))
+	must(t, pool.QueryRow(ctx, `SELECT documentation_slot_id::text FROM media_files WHERE id=$1`, f.mesinMedia).Scan(&mesinSlot))
+	upload := func(slot, replace string) error {
+		_, err := repo.SaveMedia(ctx, field, distribution.MediaFileInput{SlotID: slot, StorageKey: newUUID(t, pool), OriginalFilename: "FOTO.jpg", MimeType: "image/jpeg",
+			Checksum: strings.Repeat("c", 64), Source: "camera", ByteSize: 10, StorageState: "final", ReplaceMediaID: replace, Completed: true}, auth.ClientMeta{})
+		return err
+	}
+	if err := upload(mesinSlot, f.mesinMedia); !errors.Is(err, distribution.ErrReplaceNotFlagged) {
+		t.Fatalf("replacing an unmarked photo err = %v", err)
+	}
+	must(t, upload(dokumenSlot, f.dokumenMedia))
+	var replacedStatus string
+	must(t, pool.QueryRow(ctx, `SELECT status FROM media_files WHERE id=$1`, f.dokumenMedia).Scan(&replacedStatus))
+	if replacedStatus != "deleted" || !revisionOpen() {
+		t.Fatalf("after photo: replaced=%s open=%v", replacedStatus, revisionOpen())
+	}
+
+	slot, err := repo.UpdateEquipmentSerials(ctx, field, distribution.UpdateEquipmentSerialsInput{ScheduleID: f.scheduleID, SlotNumber: 1, MachineSerialNumber: "SN-002"}, auth.ClientMeta{}, all)
+	must(t, err)
+	var printed string
+	must(t, pool.QueryRow(ctx, `SELECT verification_snapshot_json->'equipment'->>'machine_serial' FROM distribution_slots WHERE id=$1`, f.slotID).Scan(&printed))
+	if slot.Status != "completed" || slot.MachineSerialNumber != "SN-002" || printed != "SN-002" || len(slot.RevisionFlags) != 0 || revisionOpen() {
+		t.Fatalf("after serial: %+v printed=%s open=%v", slot, printed, revisionOpen())
+	}
+	// Nothing marked any more: the completed serials are locked again.
+	if _, err := repo.UpdateEquipmentSerials(ctx, field, distribution.UpdateEquipmentSerialsInput{ScheduleID: f.scheduleID, SlotNumber: 1, MachineSerialNumber: "SN-003"}, auth.ClientMeta{}, all); !errors.Is(err, distribution.ErrAlreadyCompleted) {
+		t.Fatalf("unmarked serial edit err = %v", err)
+	}
+}
+
+func newUUID(t *testing.T, pool *pgxpool.Pool) string {
+	t.Helper()
+	var id string
+	must(t, pool.QueryRow(context.Background(), `SELECT gen_random_uuid()::text`).Scan(&id))
+	return id
+}
+
 func TestRevisionBeforeCompletionKeepsTheSlotOpen(t *testing.T) {
 	pool := testPool(t)
 	f := seed(t, pool)
@@ -384,8 +449,7 @@ func TestRevisionFlagsDataUntilItIsCorrected(t *testing.T) {
 	}, all, auth.ClientMeta{})
 	must(t, err)
 	slot := detail.Slot
-	// A serial number belongs to POS Mesin, the earliest stage flagged.
-	if slot.Status != "linked" || slot.ReopenedStage != "mesin" || len(slot.RevisionFlags) != 2 {
+	if slot.Status != "completed" || slot.NeedsRecompletion || len(slot.RevisionFlags) != 2 {
 		t.Fatalf("data revision slot = %+v", slot)
 	}
 	if slot.RevisionReason != "Nomor seri mesin: Beda dengan foto; Nama: Salah ketik" {

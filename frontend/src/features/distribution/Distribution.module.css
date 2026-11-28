@@ -61,3 +61,5 @@
 .catalogCompleted { border-color: hsl(140 40% 45%); color: hsl(140 40% 35%); background: hsl(140 40% 96%); }
 .catalogCompletedWarning { border-color: hsl(5 55% 55%); color: hsl(5 55% 45%); background: hsl(5 55% 96%); }
 .catalogNext { border-style: dashed; color: var(--muted-foreground); }
+/* Still marked wrong by the central monitoring: a red dot, the status colour stays. */
+.catalogRevisionDot { position: absolute; top: 5px; right: 5px; width: 8px; height: 8px; border-radius: 999px; background: hsl(0 72% 51%); box-shadow: 0 0 0 2px var(--card); }

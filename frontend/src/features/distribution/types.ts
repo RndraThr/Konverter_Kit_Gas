@@ -82,7 +82,7 @@ export type LinkSlotInput = {
 
 export type EquipmentOption = { code: string; brand: string; type?: string; spec?: string; is_default?: boolean };
 
-export type SlotCatalogEntry = { slot_number: number; status: 'open' | 'linked' | 'completed' | 'cancelled'; documentation_complete: boolean; needs_recompletion?: boolean };
+export type SlotCatalogEntry = { slot_number: number; status: 'open' | 'linked' | 'completed' | 'cancelled'; documentation_complete: boolean; needs_recompletion?: boolean; revision_open?: boolean };
 
 export type DataResponse<T> = { data: T };
 export type ScheduleResponse = DataResponse<Schedule[]>;

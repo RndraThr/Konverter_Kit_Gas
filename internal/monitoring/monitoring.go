@@ -275,27 +275,7 @@ func todayPhase(days []PhaseDay, date string) (phase string, day, of int) {
 	return phase, day, of
 }
 
-var stageOrder = map[string]int{"mesin": 0, "dokumen": 1, "penyerahan": 2}
-
-// earliestStage is where the field team restarts: the first stage among the
-// marked photos (dokumen when none is marked, only a note).
-func earliestStage(flags []distribution.RevisionFlag) string {
-	stage := ""
-	for _, f := range flags {
-		if _, ok := stageOrder[f.Stage]; !ok {
-			continue
-		}
-		if stage == "" || stageOrder[f.Stage] < stageOrder[stage] {
-			stage = f.Stage
-		}
-	}
-	if stage == "" {
-		return "dokumen"
-	}
-	return stage
-}
-
-// revisionReason is the text kept on the reopened slot, read by older apps.
+// revisionReason is the text kept on the slot: the marks, then the note.
 func revisionReason(flags []distribution.RevisionFlag, note string) string {
 	parts := []string{}
 	for _, f := range flags {

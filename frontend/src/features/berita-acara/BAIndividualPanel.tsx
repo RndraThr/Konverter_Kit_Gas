@@ -120,7 +120,7 @@ export function BAIndividualPanel({ programID, regencyID, regencyName, programTy
           onClick={() => { setChosenDate(item.local_date); setShowRecipients(false); }}
           type="button"
         >
-          <span><strong className="block text-sm">{formatLocalDate(item.local_date)}</strong><span className="text-xs text-muted-foreground">{item.recipient_count} penerima</span></span>
+          <span><strong className="block text-sm">{formatLocalDate(item.local_date)}</strong><span className="text-xs text-muted-foreground">{item.recipient_count} penerima</span>{item.revision_slots?.length ? <span className="block text-xs font-medium text-destructive">{item.revision_slots.length} masih revisi pusat</span> : null}</span>
           <StatusBadge item={item} />
         </button>)}
       </CardContent>
@@ -140,6 +140,7 @@ export function BAIndividualPanel({ programID, regencyID, regencyName, programTy
           {ready && selected?.sync_status === 'out_of_sync' && <div role="status" className="flex items-start gap-3 rounded-lg border border-amber-300/60 bg-amber-50 p-3 text-sm text-amber-950 dark:bg-amber-950/20 dark:text-amber-100"><TriangleAlert className="mt-0.5 size-4 shrink-0" aria-hidden="true" /><p>{emptied
             ? 'Semua penerima tanggal ini sudah pindah tanggal atau direvisi. Sinkronkan untuk menghapus PDF lama dari Drive.'
             : 'Ada perubahan data sejak sinkron terakhir (data penerima, nomor, penandatangan, tanda tangan, stempel, atau logo). PDF di Drive belum memuat perubahan ini.'}</p></div>}
+          {selected?.revision_slots?.length ? <div role="status" className="flex items-start gap-3 rounded-lg border border-destructive/40 bg-destructive/5 p-3 text-sm text-destructive"><TriangleAlert className="mt-0.5 size-4 shrink-0" aria-hidden="true" /><p><strong>{selected.revision_slots.length} penerima masih revisi pusat: {selected.revision_slots.map((n) => `#${n}`).join(', ')}.</strong> Datanya ditandai salah dan belum dibetulkan. BA tetap bisa dicetak; setelah dibetulkan, tanggal ini menjadi Belum sinkron dan BA perlu dicetak ulang.</p></div> : null}
           {ready && selected?.sync_status === 'not_created' && <div role="status" className="flex items-start gap-3 rounded-lg border bg-muted/25 p-3 text-sm"><CloudUpload className="mt-0.5 size-4 shrink-0 text-primary" aria-hidden="true" /><p>PDF tanggal ini belum pernah disinkronkan ke Drive.</p></div>}
           {ready && <div className="grid gap-3 rounded-lg border p-4 sm:grid-cols-[1fr_auto] sm:items-center">
             {bundle

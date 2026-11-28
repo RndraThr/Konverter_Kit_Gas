@@ -647,6 +647,8 @@ func writeServiceError(w http.ResponseWriter, err error) {
 		writeError(w, http.StatusNotFound, "extra_slot_unknown", "Slot tambahan ini tidak tersedia untuk nomor bagi ini")
 	case errors.Is(err, distribution.ErrExtraSlotHasMedia):
 		writeError(w, http.StatusConflict, "extra_slot_has_media", "Hapus foto di slot ini terlebih dahulu")
+	case errors.Is(err, distribution.ErrReplaceNotFlagged):
+		writeError(w, http.StatusConflict, "replace_not_flagged", "Distribusi sudah selesai; hanya foto yang ditandai revisi yang bisa diganti")
 	case errors.Is(err, distribution.ErrAlreadyCompleted):
 		writeError(w, http.StatusConflict, "already_completed", "Distribusi untuk nomor bagi ini sudah selesai")
 	case errors.Is(err, distribution.ErrRevisionNotCompleted):
