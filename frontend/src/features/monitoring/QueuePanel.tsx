@@ -34,7 +34,7 @@ export function QueuePanel({ overview, userId, canSeeAll, scheduleId, slot, onSc
   const mine = overview.rows.filter((row) => row.reviewers.some((r) => r.id === userId));
   const [showAll, setShowAll] = useState(mine.length === 0 && canSeeAll);
   const regencies = showAll
-    ? overview.rows.filter((row) => row.completed > 0 || row.pending > 0 || row.revision > 0 || row.today_phase === 'distribusi' || row.schedule_id === scheduleId)
+    ? overview.rows.filter((row) => row.completed > 0 || row.pending > 0 || row.revision > 0 || row.live || row.schedule_id === scheduleId)
     : mine.length > 0 || !canSeeAll ? mine : [];
   const selected = regencies.find((row) => row.schedule_id === scheduleId) ?? overview.rows.find((row) => row.schedule_id === scheduleId) ?? regencies[0];
   const queue = useQueue(selected?.schedule_id ?? '');

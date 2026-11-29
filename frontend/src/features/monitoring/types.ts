@@ -10,6 +10,8 @@ export type ScheduleRow = {
   zone_name: string; zone_sort: number; start_date: string; end_date: string; quota: number; sheet_no: number;
   days: PhaseDay[]; reviewers: Person[]; leaders: Person[];
   today_phase: Phase | ''; distribution_day: number; distribution_of: number;
+  /** In the field today: a rakor, sosialisasi, distribution or closing day, or a recipient completed today. */
+  live: boolean;
   completed: number; completed_today: number; approved: number; pending: number; revision: number; pending_photos: number;
   last_activity_at: string | null;
   ba_pending?: number; ba_revision?: number;

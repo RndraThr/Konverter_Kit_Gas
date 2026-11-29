@@ -50,7 +50,7 @@ export function MonitoringPage() {
   const baCells = useBACells(data?.program_id ?? '');
   const baPending = (baCells.data ?? []).filter((c) => mineIds.has(c.schedule_id) && c.type !== 'individual').reduce((sum, c) => sum + c.pending, 0);
   const tabs: { value: Tab; label: string; hint: string; icon: typeof Radio; count?: number }[] = [
-    { value: 'live', label: 'Live', hint: 'Kabupaten yang distribusi hari ini', icon: Radio, count: rows.filter((row) => row.today_phase === 'distribusi').length },
+    { value: 'live', label: 'Live', hint: 'Kabupaten yang di lapangan hari ini', icon: Radio, count: rows.filter((row) => row.live).length },
     { value: 'antrean', label: 'Antrean cek', hint: mine.length ? `Belum dicek di ${mine.length} kabupaten Anda` : 'Cek dokumentasi pelanggan', icon: ClipboardCheck, count: (mine.length ? mine : rows).reduce((sum, row) => sum + row.pending, 0) },
     { value: 'kegiatan', label: 'Kegiatan', hint: 'Cek foto dokumentasi kegiatan', icon: Camera, count: activityPending },
     { value: 'ba', label: 'BA', hint: 'Cek BA bertanda tangan', icon: FileSignature, count: baPending },
