@@ -103,10 +103,13 @@ func run(ctx context.Context, cfg config.Config) error {
 	switch cfg.StorageBackend {
 	case "gdrive":
 		driveCache := media.NewPostgresFolderCache(pool)
-		mediaStorage, err = media.NewGoogleDriveStorage(ctx, cfg.GDriveOAuthClientID, cfg.GDriveOAuthClientSecret, cfg.GDriveOAuthTokenJSON, cfg.GDriveRootFolderID, driveCache)
+		drive, err := media.NewGoogleDriveStorage(ctx, cfg.GDriveOAuthClientID, cfg.GDriveOAuthClientSecret, cfg.GDriveOAuthTokenJSON, cfg.GDriveRootFolderID, driveCache)
 		if err != nil {
 			return fmt.Errorf("initialize google drive storage: %w", err)
 		}
+		// Drive takes seconds to start each download: keep recent files
+		// (final BA, scans, photos) in memory. 256 MB total, 40 MB per file.
+		mediaStorage = media.NewCachedDriveStorage(drive, 256<<20, 40<<20)
 	default:
 		mediaStorage, err = media.NewLocalStorage(cfg.StoragePath)
 		if err != nil {
