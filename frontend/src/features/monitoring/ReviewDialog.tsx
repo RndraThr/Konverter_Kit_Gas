@@ -1,5 +1,5 @@
 import { useMutation, useQueryClient } from '@tanstack/react-query';
-import { Check, CheckCheck, ChevronLeft, ChevronRight, CircleCheck, Flag, MapPin, RotateCcw, SkipForward } from 'lucide-react';
+import { Check, CheckCheck, ChevronLeft, ChevronRight, CircleCheck, Flag, MapPin, Pencil, RotateCcw, SkipForward } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { toast } from 'sonner';
 import { Button } from '@/components/ui/button';
@@ -11,7 +11,7 @@ import { useCan } from '@/lib/permissions';
 import { cn } from '@/lib/utils';
 import type { MediaFile } from '../distribution/types';
 import { apiRequest } from '@/lib/api';
-import { approveBA, approvePhotos, monitoringKey, requestBARevision, requestRevision, slotKey, useSlotDetail } from './api';
+import { approveBA, approvePhotos, editSlotData, monitoringKey, requestBARevision, requestRevision, slotKey, useSlotDetail } from './api';
 import { BADocument } from './BADocument';
 import { stageLabels, stateLabels, type SlotDetail } from './types';
 import { ZoomableImage, type ZoomHandle } from './ZoomableImage';
@@ -66,24 +66,56 @@ const fieldOf = (key: string) => (key.startsWith('field:') ? key.slice(6) : null
 /**
  * A piece of the recipient's data with a flag: marked wrong, it goes back to
  * the field with the photos; one still flagged (not corrected yet) shows so.
+ * The pencil corrects it here instead, without asking the field.
  */
-function FlagInfo({ label, value, mono, flagKey, flags, setFlags, active, canFlag }: {
+function FlagInfo({ label, value, mono, flagKey, flags, setFlags, active, canFlag, onSave }: {
   label: string; value?: string | null; mono?: boolean; flagKey: string; flags: Record<string, string>;
   setFlags: (update: (value: Record<string, string>) => Record<string, string>) => void; active?: string; canFlag: boolean;
+  onSave?: (value: string) => Promise<unknown>;
 }) {
   const marked = flags[flagKey] !== undefined;
+  const [draft, setDraft] = useState<string | null>(null);
+  const [saving, setSaving] = useState(false);
+  const save = async () => {
+    if (draft === null || !onSave) return;
+    if (draft.trim() === (value ?? '').trim()) { setDraft(null); return; }
+    setSaving(true);
+    try {
+      await onSave(draft);
+      setDraft(null);
+      // A correction replaces a mark on the same data.
+      setFlags((current) => { if (current[flagKey] === undefined) return current; const next = { ...current }; delete next[flagKey]; return next; });
+    } catch (e) {
+      toast.error(e instanceof Error ? e.message : 'Data belum tersimpan');
+    } finally {
+      setSaving(false);
+    }
+  };
   return <div className={cn('-mx-2 rounded-md px-2', (marked || active !== undefined) && 'bg-destructive/5')}>
     <div className="grid grid-cols-[7.5rem_minmax(0,1fr)_auto] items-start gap-2 py-1 text-sm">
       <dt className="text-muted-foreground">{label}</dt>
       <dd className={cn('break-words', mono && 'font-mono text-xs leading-5')}>
-        {value || '-'}
-        {active !== undefined && !marked ? <span className="mt-0.5 block text-xs text-destructive">Masih direvisi{active ? `: ${active}` : ''}</span> : null}
+        {draft !== null ? <form className="space-y-1.5" onSubmit={(e) => { e.preventDefault(); void save(); }}>
+          <Input autoFocus className={cn('h-8 text-sm', mono && 'font-mono text-xs')} value={draft} maxLength={300} disabled={saving}
+            aria-label={`Ubah ${label}`} onChange={(e) => setDraft(e.target.value)} />
+          <div className="flex gap-1.5">
+            <Button type="submit" size="sm" disabled={saving}><Check />{saving ? 'Menyimpan…' : 'Simpan'}</Button>
+            <Button type="button" size="sm" variant="ghost" disabled={saving} onClick={() => setDraft(null)}>Batal</Button>
+          </div>
+        </form> : value || '-'}
+        {active !== undefined && !marked && draft === null ? <span className="mt-0.5 block text-xs text-destructive">Masih direvisi{active ? `: ${active}` : ''}</span> : null}
       </dd>
-      {canFlag ? <button type="button" title={marked ? 'Batal tandai' : 'Tandai salah, minta diperbaiki'} aria-label={`${marked ? 'Batal tandai' : 'Tandai salah'} ${label}`} aria-pressed={marked}
-        className={cn('rounded p-0.5 text-muted-foreground hover:text-destructive', marked && 'text-destructive')}
-        onClick={() => setFlags((current) => { const next = { ...current }; if (marked) delete next[flagKey]; else next[flagKey] = active ?? ''; return next; })}>
-        <Flag className={cn('size-3.5', marked && 'fill-destructive')} />
-      </button> : null}
+      {canFlag ? <div className="flex items-center gap-0.5">
+        {onSave && draft === null ? <button type="button" title="Ubah langsung (tanpa minta petugas)" aria-label={`Ubah ${label}`}
+          className="rounded p-0.5 text-muted-foreground hover:text-primary" onClick={() => setDraft(value ?? '')}>
+          <Pencil className="size-3.5" />
+        </button> : null}
+        <button type="button" title={marked ? 'Batal tandai' : 'Tandai salah, minta diperbaiki'} aria-label={`${marked ? 'Batal tandai' : 'Tandai salah'} ${label}`} aria-pressed={marked}
+          className={cn('rounded p-0.5 text-muted-foreground hover:text-destructive', marked && 'text-destructive')}
+          onClick={() => setFlags((current) => { const next = { ...current }; if (marked) delete next[flagKey]; else next[flagKey] = active ?? ''; return next; })}>
+          <Flag className={cn('size-3.5', marked && 'fill-destructive')} />
+        </button>
+      </div> : null}
     </div>
     {marked ? <Input autoFocus className="mb-1.5 h-8 text-xs" value={flags[flagKey]} maxLength={300} placeholder={`Alasan, mis. ${label} salah ketik`} aria-label={`Alasan revisi ${label}`}
       onChange={(e) => { const reason = e.target.value; setFlags((current) => ({ ...current, [flagKey]: reason })); }} /> : null}
@@ -207,11 +239,19 @@ export function ReviewDialog({ scheduleId, slot, onClose, onNext, onStep }: {
     if (on) next[id] = next[id] ?? reviewOf(id)?.reason ?? ''; else delete next[id];
     return next;
   });
+  /** Corrects one field here; a completed recipient's final BA then needs a new print. */
+  const saveData = async (field: string, value: string) => {
+    const result = await editSlotData(scheduleId, slot!, field, value);
+    queryClient.setQueryData(slotKey(scheduleId, slot!), result);
+    void queryClient.invalidateQueries({ queryKey: [...monitoringKey, 'queue', scheduleId] });
+    toast.success(`${dataFields[field]?.label ?? field} diperbarui${result.slot.status === 'completed' ? ' · finalisasi ulang BA Perorangan tanggal ini' : ''}`);
+  };
   const s = data?.slot;
   // Data still flagged from an earlier revision (not corrected yet), by field.
   const activeData = Object.fromEntries((s?.revision_flags ?? []).filter((f) => f.field).map((f) => [f.field!, f.reason]));
   const dataRow = (field: string, value?: string | null, mono?: boolean, label = dataFields[field].label) =>
-    <FlagInfo key={field} label={label} value={value} mono={mono} flagKey={fieldKey(field)} flags={flags} setFlags={setFlags} active={activeData[field]} canFlag={canReview} />;
+    <FlagInfo key={field} label={label} value={value} mono={mono} flagKey={fieldKey(field)} flags={flags} setFlags={setFlags} active={activeData[field]} canFlag={canReview}
+      onSave={(next) => saveData(field, next)} />;
   const currentReview = current ? reviewOf(current.id) : undefined;
 
   return <Dialog open={slot !== null} onOpenChange={(open) => { if (!open) onClose(); }}>
