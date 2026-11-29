@@ -316,6 +316,9 @@ type UpdateEquipmentSerialsInput struct {
 	SlotNumber            int    `json:"slot_number"`
 	MachineSerialNumber   string `json:"machine_serial_number"`
 	ConverterSerialNumber string `json:"converter_serial_number"`
+	// Central: the central monitoring corrects it, so a completed slot is
+	// changed even without a serial flag. Never read from a request body.
+	Central bool `json:"-"`
 }
 
 type MediaSlot struct {

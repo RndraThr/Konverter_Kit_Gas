@@ -220,6 +220,20 @@ test('checks photos one by one, sends a marked photo back, then approves every n
   expect(JSON.parse(calls.find((c) => c.path.includes('/9/approve'))!.init!.body as string).media_ids.sort()).toEqual(['ktp-9', 'mesin-9']);
 });
 
+test('corrects the recipient data in the review without asking the field', async () => {
+  const calls = renderPage('/monitoring-distribusi?tab=antrean&schedule=s1');
+  await userEvent.click(within(await screen.findByRole('table')).getByRole('button', { name: 'Budi' }));
+  const dialog = await screen.findByRole('dialog');
+  await userEvent.click(await within(dialog).findByRole('button', { name: 'Ubah NIK' }));
+  const input = within(dialog).getByRole('textbox', { name: 'Ubah NIK' });
+  await userEvent.clear(input);
+  await userEvent.type(input, '3507010101010001');
+  await userEvent.click(within(dialog).getByRole('button', { name: /Simpan/ }));
+  await waitFor(() => expect(calls.some((c) => c.path === '/api/v1/monitoring/slots/7/data?schedule_id=s1')).toBe(true));
+  expect(JSON.parse(calls.find((c) => c.path.includes('/7/data'))!.init!.body as string)).toEqual({ field: 'nik', value: '3507010101010001' });
+  await waitFor(() => expect(within(dialog).queryByRole('textbox', { name: 'Ubah NIK' })).toBeNull());
+});
+
 test('drags a block to new dates, paints a day, and saves the calendar', async () => {
   const calls = renderPage('/monitoring-distribusi?tab=jadwal');
   await screen.findAllByRole('table');

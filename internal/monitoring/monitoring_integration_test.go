@@ -413,6 +413,42 @@ func TestCompletedRecipientIsFixedInPlace(t *testing.T) {
 	}
 }
 
+// The central team corrects data itself: the completed recipient stays
+// completed, a flag on the field clears, serials change without a flag, and
+// every correction is audited with its old and new value.
+func TestCentralCorrectsDataDirectly(t *testing.T) {
+	pool := testPool(t)
+	f := seed(t, pool)
+	ctx := context.Background()
+	repo := distribution.NewRepository(pool)
+	service := NewService(pool, repo, nil).WithEditor(distribution.NewService(repo, nil, nil))
+	admin := auth.Principal{UserID: f.admin}
+	_, err := service.RequestRevision(ctx, admin, f.scheduleID, 1, RevisionInput{Flags: []FlagInput{{Field: "full_name", Reason: "Salah ketik"}}}, all, auth.ClientMeta{})
+	must(t, err)
+
+	if _, err := service.EditData(ctx, admin, f.scheduleID, 1, EditDataInput{Field: "favourite_colour", Value: "x"}, all, auth.ClientMeta{}); !errors.Is(err, ErrFieldUnknown) {
+		t.Fatalf("unknown field err = %v", err)
+	}
+	if _, err := service.EditData(ctx, admin, f.scheduleID, 1, EditDataInput{Field: "nik", Value: "123"}, all, auth.ClientMeta{}); !errors.Is(err, distribution.ErrNIKInvalid) {
+		t.Fatalf("short NIK err = %v", err)
+	}
+	detail, err := service.EditData(ctx, admin, f.scheduleID, 1, EditDataInput{Field: "full_name", Value: "  budi   santoso "}, all, auth.ClientMeta{})
+	must(t, err)
+	if detail.Slot.Status != "completed" || detail.Slot.FullName != "BUDI SANTOSO" || len(detail.Slot.RevisionFlags) != 0 {
+		t.Fatalf("after name correction: %+v", detail.Slot)
+	}
+	detail, err = service.EditData(ctx, admin, f.scheduleID, 1, EditDataInput{Field: "converter_serial_number", Value: "kk-77"}, all, auth.ClientMeta{})
+	must(t, err)
+	if detail.Slot.ConverterSerialNumber != "KK-77" || detail.Slot.MachineSerialNumber != "SN-001" {
+		t.Fatalf("after serial correction: machine=%q converter=%q", detail.Slot.MachineSerialNumber, detail.Slot.ConverterSerialNumber)
+	}
+	var audited int
+	must(t, pool.QueryRow(ctx, `SELECT count(*) FROM audit_logs WHERE action='monitoring.data_corrected' AND resource_id=$1::text AND metadata->>'old_value' IS NOT NULL`, f.slotID).Scan(&audited))
+	if audited != 2 {
+		t.Fatalf("audited corrections = %d, want 2", audited)
+	}
+}
+
 func newUUID(t *testing.T, pool *pgxpool.Pool) string {
 	t.Helper()
 	var id string

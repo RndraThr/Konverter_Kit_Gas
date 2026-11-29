@@ -21,6 +21,7 @@ type MonitoringService interface {
 	Slot(ctx context.Context, scheduleID string, slotNumber int, scope auth.RegencyScope) (monitoring.SlotDetail, error)
 	Approve(ctx context.Context, actor auth.Principal, scheduleID string, slotNumber int, input monitoring.ApproveInput, scope auth.RegencyScope, meta auth.ClientMeta) (monitoring.SlotDetail, error)
 	RequestRevision(ctx context.Context, actor auth.Principal, scheduleID string, slotNumber int, input monitoring.RevisionInput, scope auth.RegencyScope, meta auth.ClientMeta) (monitoring.SlotDetail, error)
+	EditData(ctx context.Context, actor auth.Principal, scheduleID string, slotNumber int, input monitoring.EditDataInput, scope auth.RegencyScope, meta auth.ClientMeta) (monitoring.SlotDetail, error)
 	ActivityOverview(ctx context.Context, programID string, scope auth.RegencyScope) ([]monitoring.ActivityCell, error)
 	ActivityAlbum(ctx context.Context, ref monitoring.ActivityRef, scope auth.RegencyScope) (monitoring.ActivityAlbum, error)
 	ApproveActivity(ctx context.Context, actor auth.Principal, input monitoring.ActivityApproveInput, scope auth.RegencyScope, meta auth.ClientMeta) (monitoring.ActivityAlbum, error)
@@ -44,6 +45,7 @@ type MonitoringService interface {
 //	GET  slots/{n}?schedule_id=            one recipient with photos and latest check
 //	POST slots/{n}/approve?schedule_id=    approve photos, default every unchecked one (monitoring.review)
 //	POST slots/{n}/revision?schedule_id=   reject photos and tell the field (monitoring.review)
+//	POST slots/{n}/data?schedule_id=       correct one recipient field directly (monitoring.review)
 //	GET  activities?program_id=            activity photo counts per kabupaten and type
 //	GET  activities/album?schedule_id=&activity_type=   one album with its checks
 //	POST activities/approve                approve activity photos (monitoring.review)
@@ -197,6 +199,13 @@ func (h *Handler) handleMonitoring(w http.ResponseWriter, r *http.Request, rc re
 			}
 			result, err := service.RequestRevision(r.Context(), rc.principal, scheduleID, number, input, scope, clientMeta(r))
 			writeMonitoringResult(w, result, err)
+		case action == "data" && r.Method == http.MethodPost:
+			var input monitoring.EditDataInput
+			if !decodeJSON(w, r, &input) {
+				return
+			}
+			result, err := service.EditData(r.Context(), rc.principal, scheduleID, number, input, scope, clientMeta(r))
+			writeMonitoringResult(w, result, err)
 		default:
 			writeError(w, http.StatusNotFound, "not_found", "Endpoint tidak ditemukan")
 		}
@@ -233,6 +242,10 @@ func writeMonitoringResult(w http.ResponseWriter, result any, err error) {
 		writeError(w, http.StatusUnprocessableEntity, "monitoring_rotate_unsupported", "File ini tidak dapat diputar")
 	case errors.Is(err, media.ErrRotateDegrees):
 		writeError(w, http.StatusUnprocessableEntity, "monitoring_rotate_degrees", "Putaran harus kelipatan 90 derajat")
+	case errors.Is(err, monitoring.ErrFieldUnknown):
+		writeError(w, http.StatusUnprocessableEntity, "monitoring_field_unknown", "Data ini tidak dapat diubah dari monitoring")
+	case errors.Is(err, monitoring.ErrValueRequired):
+		writeError(w, http.StatusUnprocessableEntity, "monitoring_value_required", "Nama tidak boleh kosong")
 	case errors.Is(err, monitoring.ErrFlagUnknown):
 		writeError(w, http.StatusUnprocessableEntity, "monitoring_flag_unknown", "Foto yang ditandai bukan milik pelanggan ini")
 	default:

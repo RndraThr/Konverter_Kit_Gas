@@ -912,9 +912,10 @@ func (r *Repository) UpdateEquipmentSerials(ctx context.Context, actor auth.Prin
 		return DistributionSlot{}, fmt.Errorf("lock equipment serials: %w", err)
 	}
 	// A completed distribution keeps its serials, unless the central
-	// monitoring marked one wrong: then they are corrected in place.
+	// monitoring marked one wrong (or corrects it itself): then they are
+	// corrected in place.
 	completed := status == "completed"
-	if completed && !serialFlagged {
+	if completed && !serialFlagged && !input.Central {
 		return DistributionSlot{}, ErrAlreadyCompleted
 	}
 	if _, err := tx.Exec(ctx, `

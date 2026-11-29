@@ -48,7 +48,11 @@ export const approvePhotos = (scheduleId: string, slot: number, mediaIds: string
 export const requestRevision = (scheduleId: string, slot: number, body: { flags: { media_id?: string; field?: string; reason: string }[]; note: string }) =>
   apiRequest<DataResponse<SlotDetail>>(`/api/v1/monitoring/slots/${slot}/revision?schedule_id=${scheduleId}`, { method: 'POST', body: JSON.stringify(body) }).then((r) => r.data);
 
-export const saveCalendar = (body: { program_id: string; rows: { schedule_id: string; days: PhaseDay[] }[]; rakornas?: string[] }) =>
+/** The central team corrects one piece of the recipient's data itself. */
+export const editSlotData = (scheduleId: string, slot: number, field: string, value: string) =>
+  apiRequest<DataResponse<SlotDetail>>(`/api/v1/monitoring/slots/${slot}/data?schedule_id=${scheduleId}`, { method: 'POST', body: JSON.stringify({ field, value }) }).then((r) => r.data);
+
+export const saveCalendar =(body: { program_id: string; rows: { schedule_id: string; days: PhaseDay[] }[]; rakornas?: string[] }) =>
   apiRequest(`/api/v1/monitoring/calendar`, { method: 'PUT', body: JSON.stringify(body) });
 
 export const saveAssignments = (body: { schedule_id: string; reviewers: string[]; leaders: string[] }) =>

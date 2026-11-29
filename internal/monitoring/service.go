@@ -32,6 +32,7 @@ type Service struct {
 	slots    Slots
 	notifier Notifier
 	storage  media.Storage
+	editor   Editor
 }
 
 func NewService(pool *pgxpool.Pool, slots Slots, notifier Notifier) *Service {

@@ -174,7 +174,8 @@ func run(ctx context.Context, cfg config.Config) error {
 	realtimeHub := realtime.NewHub()
 	go realtime.Listen(ctx, cfg.DatabaseURL, realtimeHub)
 
-	monitoringService := monitoring.NewService(pool, distributionRepository, notificationService).WithStorage(mediaStorage)
+	distributionService := distribution.NewService(distributionRepository, mediaStorage, videoLimiter)
+	monitoringService := monitoring.NewService(pool, distributionRepository, notificationService).WithStorage(mediaStorage).WithEditor(distributionService)
 	go monitoringService.RunProgress(ctx)
 	apiHandler := apihttp.NewHandler(apihttp.Dependencies{
 		Auth:                  authService,
@@ -189,7 +190,7 @@ func run(ctx context.Context, cfg config.Config) error {
 		Audit:                 audit.NewRepository(pool),
 		Programs:              programService,
 		DCP3:                  dcp3.NewImportService(dcp3.NewRepository(pool), dcp3.ParseLimits{MaxBytes: 10 << 20, MaxRows: 5000, MaxColumns: 100}),
-		Distribution:          distribution.NewService(distributionRepository, mediaStorage, videoLimiter),
+		Distribution:          distributionService,
 		Reports:               reportsService,
 		Recipients:            recipients.NewService(recipients.NewRepository(pool)),
 		DistributionMap:       distmap.NewService(distmapRepository),
