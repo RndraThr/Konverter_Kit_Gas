@@ -84,7 +84,7 @@ export const pendistribusian: GuideTopic = {
       shots: [{ id: 'ds-dokumen-peralatan', title: 'Data peralatan', legend: ['Merk/tipe mesin', 'Merk konkit/reducer', 'Merk/spesifikasi selang', 'Simpan data peralatan'] }],
       steps: [
         { n: 1, text: <>Pilih merk/tipe sesuai barang yang diserahkan (pilihan berasal dari template paket jadwal), lengkapi nomor seri bila belum, lalu <ButtonSample>Simpan data peralatan</ButtonSample>.</>, permissions: ['distribution.pos_dokumen', 'distribution.manage'] },
-        { text: <>Isi foto wajib: KTP, KK, kartu tani/surat keterangan, surat keterangan luas lahan (boleh sampai 5 foto bila suratnya lebih dari satu lembar), dan foto penerima dengan KTP. Bila penerima diwakili orang lain, klik <b>+ Surat Kuasa</b> di bawah foto KTP untuk menambah slot foto surat kuasa; slot itu menjadi wajib dan bisa dihapus lagi selama belum berisi foto. Foto bertanda <b>Wajib</b> harus lengkap sebelum POS Penyerahan terbuka.</>, permissions: ['distribution.pos_dokumen', 'distribution.manage'] },
+        { text: <>Isi foto wajib: KTP, KK, kartu tani/surat keterangan, surat keterangan luas lahan (boleh sampai 5 foto bila suratnya lebih dari satu lembar), dan foto penerima dengan KTP. Saat memilih penerima, jawab <b>Siapa yang hadir</b>: penerima sendiri, diwakilkan, atau pengganti (pengganti memilih dulu menggantikan siapa). Begitu foto KTP diambil, muncul <b>Konfirmasi KTP</b>: wajib pilih <b>Petani</b> atau <b>Bukan petani</b>, dan centang bila nama di data beda dengan KTP. Slot suratnya langsung muncul di bawah KTP. Foto bertanda <b>Wajib</b> harus lengkap sebelum POS Penyerahan terbuka.</>, permissions: ['distribution.pos_dokumen', 'distribution.manage'] },
       ],
     },
     {
@@ -92,12 +92,12 @@ export const pendistribusian: GuideTopic = {
       title: 'POS Penyerahan',
       summary: 'Serah terima paket ke penerima. Terbuka setelah POS Dokumen lengkap.',
       shots: [
-        { id: 'ds-penyerahan-terkunci', title: 'POS Penyerahan terkunci', legend: ['Menunggu POS Dokumen lengkap'] },
+        { id: 'ds-penyerahan-terkunci', title: 'Sebelum nomor bagi dibuat', legend: ['Terbuka begitu nomor bagi dibuat'] },
         { id: 'ds-selesai', title: 'Distribusi selesai (foto disamarkan)', legend: ['Status selesai dan tanggal serah terima', 'Buka revisi bila ada data yang perlu diperbaiki'] },
       ],
       steps: [
-        { n: 1, text: <>Selama dokumen belum lengkap, POS Penyerahan menampilkan <i>Menunggu dokumen selesai</i>.</> },
-        { text: <>Setelah terbuka: unggah foto serah terima (penerima dengan paket, dengan teknisi, untuk training, dengan mesin lama), lalu <ButtonSample>Selesaikan Distribusi</ButtonSample>.</>, permissions: ['distribution.pos_penyerahan', 'distribution.manage'] },
+        { n: 1, text: <>Foto penyerahan boleh diambil sebelum penerima dihubungkan. Tombol <i>Selesaikan Distribusi</i> baru aktif setelah dokumen lengkap.</> },
+        { text: <>Unggah foto serah terima (penerima dengan paket, dengan teknisi, untuk training, dengan mesin lama), lalu <ButtonSample>Selesaikan Distribusi</ButtonSample>.</>, permissions: ['distribution.pos_penyerahan', 'distribution.manage'] },
         { text: <>Periksa kembali, lalu <ButtonSample>Konfirmasi Penyerahan</ButtonSample>. Aksi ini tidak dapat dibatalkan dari halaman ini.</>, permissions: ['distribution.pos_penyerahan', 'distribution.manage'] },
       ],
       doneWhen: 'Nomor bagi berwarna hijau (Selesai) dan semua foto wajib Lengkap.',

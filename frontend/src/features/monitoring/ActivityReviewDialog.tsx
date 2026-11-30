@@ -9,11 +9,12 @@ import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { useCan } from '@/lib/permissions';
 import { cn } from '@/lib/utils';
-import { albumKey, approveActivityPhotos, monitoringKey, requestActivityRevision, useActivityAlbum } from './api';
+import { albumKey, approveActivityPhotos, monitoringKey, requestActivityRevision, useActivityAlbum, useQuickReasons } from './api';
 import { activityLabel, type ActivityAlbum, type ActivityPhoto } from './types';
 import { ZoomableImage, type ZoomHandle } from './ZoomableImage';
 import { BADocument } from './BADocument';
 import { useRotateFile } from './useRotateFile';
+import { ApproveAllConfirm, ReasonChips, ShortcutHelp, togglePhrase } from './QuickActions';
 import { nextOpenIndex } from './nextOpen';
 
 const formatTime = (value?: string | null) => value ? new Date(value).toLocaleString('id-ID', { day: 'numeric', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' }) : '-';
@@ -37,7 +38,11 @@ export function ActivityReviewDialog({ scheduleId, activity, onClose }: { schedu
   const [note, setNote] = useState('');
   const [confirming, setConfirming] = useState(false);
   const rotation = useRotateFile(scheduleId);
-  useEffect(() => { setIndex(0); setFlags({}); setNote(''); setConfirming(false); }, [scheduleId, activity]);
+  const photoReasons = useQuickReasons().data?.photo ?? [];
+  const [picker, setPicker] = useState<number | null>(null);
+  const [confirmAll, setConfirmAll] = useState(false);
+  const [help, setHelp] = useState(false);
+  useEffect(() => { setIndex(0); setFlags({}); setNote(''); setConfirming(false); setPicker(null); setConfirmAll(false); }, [scheduleId, activity]);
 
   const photos = album.data?.photos ?? [];
   const current = photos[Math.min(index, Math.max(photos.length - 1, 0))];
@@ -61,7 +66,7 @@ export function ActivityReviewDialog({ scheduleId, activity, onClose }: { schedu
   };
   const approve = useMutation({
     mutationFn: (ids: string[]) => approveActivityPhotos(scheduleId, activity, ids),
-    onSuccess: (result, ids) => settle(result, '', ids.length === 1 ? ids[0] : undefined),
+    onSuccess: (result, ids) => { setConfirmAll(false); settle(result, '', ids.length === 1 ? ids[0] : undefined); },
     onError: (e) => toast.error(e.message),
   });
   const revise = useMutation({
@@ -78,32 +83,51 @@ export function ActivityReviewDialog({ scheduleId, activity, onClose }: { schedu
   // Photos and PDFs turn and are saved so; videos not.
   const canRotate = canReview && !!current && !current.mime_type.startsWith('video/');
 
+  const toggleFlag = (id: string, on: boolean) => setFlags((value) => {
+    const next = { ...value };
+    if (on) next[id] = next[id] ?? photos.find((p) => p.id === id)?.review?.reason ?? ''; else delete next[id];
+    return next;
+  });
   useEffect(() => {
     if (!open) return;
+    const kind = current?.mime_type === 'application/pdf' ? 'pdf' : 'image';
     const onKey = (event: KeyboardEvent) => {
       const target = event.target as HTMLElement;
-      if (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA') return;
-      if (event.key === 'ArrowRight') setIndex((i) => Math.min(i + 1, photos.length - 1));
-      else if (event.key === 'ArrowLeft') setIndex((i) => Math.max(i - 1, 0));
-      else if (event.key === '+' || event.key === '=') zoom.current?.zoomIn();
-      else if (event.key === '-') zoom.current?.zoomOut();
-      else if (event.key === '0') zoom.current?.reset();
-      else if ((event.key === 'r' || event.key === 'R') && canRotate) rotation.rotate('activity', current.id, event.shiftKey ? -90 : 90, current.mime_type === 'application/pdf' ? 'pdf' : 'image');
-      else if ((event.key === 'a' || event.key === 'A') && event.shiftKey && canReview && fresh.length > 0 && !busy) approve.mutate(fresh.map((p) => p.id));
-      else if ((event.key === 'a' || event.key === 'A') && canApproveCurrent && !busy) approve.mutate([current.id]);
+      // Browser shortcuts (Ctrl+R, Ctrl+A) stay the browser's.
+      if (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || event.ctrlKey || event.metaKey || event.altKey) return;
+      const key = event.key.length === 1 ? event.key.toLowerCase() : event.key;
+      if (confirmAll) {
+        if (key === 'Enter' && !busy) approve.mutate(fresh.map((p) => p.id));
+        else if (key === 'Escape') setConfirmAll(false);
+        else return;
+      } else if (help && (key === 'Escape' || key === '?')) setHelp(false);
+      else if (picker !== null && key === 'Escape') setPicker(null);
+      else if (picker !== null && (key === 'ArrowUp' || key === 'ArrowDown') && photoReasons.length) setPicker((picker + (key === 'ArrowDown' ? 1 : photoReasons.length - 1)) % photoReasons.length);
+      else if (picker !== null && current && (key === ' ' || (key === 'Enter' && !event.shiftKey))) {
+        const phrase = photoReasons[picker];
+        if (phrase) setFlags((value) => (value[current.id] === undefined ? value : { ...value, [current.id]: togglePhrase(value[current.id], phrase) }));
+      } else if (key === 'ArrowRight') { setPicker(null); setIndex((i) => Math.min(i + 1, photos.length - 1)); }
+      else if (key === 'ArrowLeft') { setPicker(null); setIndex((i) => Math.max(i - 1, 0)); }
+      else if (key === '+' || key === '=') zoom.current?.zoomIn();
+      else if (key === '-') zoom.current?.zoomOut();
+      else if (key === '0') zoom.current?.reset();
+      else if (key === 'q' && canRotate) rotation.rotate('activity', current.id, -90, kind);
+      else if (key === 'e' && canRotate) rotation.rotate('activity', current.id, 90, kind);
+      else if (key === 'r' && !event.repeat && canReview && current && checkable(current)) {
+        const marked = flags[current.id] !== undefined;
+        if (marked && picker !== null) { toggleFlag(current.id, false); setPicker(null); } else { if (!marked) toggleFlag(current.id, true); setPicker(0); }
+      } else if (key === '?') setHelp(true);
+      else if (key === 'Enter' && event.shiftKey && canReview && flagged.length > 0 && !busy) { if (confirming) revise.mutate(); else setConfirming(true); }
+      else if (key === 'a' && event.shiftKey && canReview && fresh.length > 0 && !busy) setConfirmAll(true);
+      else if (key === 'a' && canApproveCurrent && !busy) approve.mutate([current.id]);
       else return;
       event.preventDefault();
       event.stopPropagation();
     };
     window.addEventListener('keydown', onKey, true);
     return () => window.removeEventListener('keydown', onKey, true);
-  }, [open, photos.length, canReview, canApproveCurrent, canRotate, rotation, current, fresh, busy, approve]);
-
-  const toggleFlag = (id: string, on: boolean) => setFlags((value) => {
-    const next = { ...value };
-    if (on) next[id] = next[id] ?? photos.find((p) => p.id === id)?.review?.reason ?? ''; else delete next[id];
-    return next;
   });
+
   const video = current?.mime_type.startsWith('video/');
   const pdf = current?.mime_type === 'application/pdf';
   const missingSlots = (album.data?.slots ?? []).filter((slot) => slot.files === 0);
@@ -123,6 +147,7 @@ export function ActivityReviewDialog({ scheduleId, activity, onClose }: { schedu
         : <div className="grid min-h-0 flex-1 lg:grid-cols-[minmax(0,1fr)_360px]">
           <div className="flex min-h-0 flex-col bg-neutral-950">
             <div className="relative flex min-h-0 flex-1 items-center justify-center overflow-hidden">
+              <ShortcutHelp open={help} onClose={() => setHelp(false)} />
               {current ? (pdf
                 ? <div className="relative size-full bg-neutral-900"><BADocument ref={zoom} key={current.id} item={{ key: current.id, type: activity, label: current.slot || current.display_name, date: '', source: 'archive', content_url: rotation.src('activity', current.id, current.content_url), mime_type: current.mime_type, uploaded_by: current.uploaded_by, uploaded_at: current.uploaded_at, review: null }}
                   rotation={rotation.angle('activity', current.id)} rotating={rotation.saving('activity', current.id)}
@@ -171,10 +196,13 @@ export function ActivityReviewDialog({ scheduleId, activity, onClose }: { schedu
                     <Check />{current.review?.status === 'approved' ? 'Sudah disetujui' : 'Setujui foto ini'}
                   </Button>
                   <Label className="flex items-center gap-2 font-normal">
-                    <Checkbox checked={flags[current.id] !== undefined} onCheckedChange={(checked) => toggleFlag(current.id, checked === true)} />Tandai salah, minta diganti
+                    <Checkbox checked={flags[current.id] !== undefined} onCheckedChange={(checked) => toggleFlag(current.id, checked === true)} />Tandai salah, minta diganti <kbd className="ml-auto text-[10px] text-muted-foreground">R</kbd>
                   </Label>
-                  {flags[current.id] !== undefined ? <Input autoFocus value={flags[current.id]} maxLength={300} placeholder="Alasan, mis. bukan foto rakor" aria-label="Alasan revisi foto"
-                    onChange={(e) => setFlags((value) => ({ ...value, [current.id]: e.target.value }))} /> : null}
+                  {flags[current.id] !== undefined ? <>
+                    <ReasonChips options={photoReasons} value={flags[current.id]} cursor={picker ?? undefined} onChange={(reason) => setFlags((value) => ({ ...value, [current.id]: reason }))} />
+                    <Input value={flags[current.id]} maxLength={300} placeholder="Alasan lain, mis. bukan foto rakor" aria-label="Alasan revisi foto"
+                      onChange={(e) => setFlags((value) => ({ ...value, [current.id]: e.target.value }))} />
+                  </> : null}
                 </div> : null}
               </section> : null}
               {album.data?.slots ? <section>
@@ -194,7 +222,8 @@ export function ActivityReviewDialog({ scheduleId, activity, onClose }: { schedu
             </div>
             {canReview ? <div className="space-y-2 border-t p-3">
               {flagged.length > 0 ? <Input value={note} onChange={(e) => setNote(e.target.value)} maxLength={300} placeholder="Catatan revisi (opsional)" aria-label="Catatan revisi" /> : null}
-              {confirming ? <div className="space-y-2 rounded-lg bg-destructive/5 p-2.5 text-xs">
+              {confirmAll ? <ApproveAllConfirm count={fresh.length} what="foto baru" busy={busy} onCancel={() => setConfirmAll(false)} onConfirm={() => approve.mutate(fresh.map((p) => p.id))} />
+              : confirming ? <div className="space-y-2 rounded-lg bg-destructive/5 p-2.5 text-xs">
                 <p>Pengunggah dan leader kabupaten mendapat notifikasi untuk mengganti {flagged.length} foto.</p>
                 <div className="flex gap-2">
                   <Button variant="outline" size="sm" className="flex-1" onClick={() => setConfirming(false)} disabled={busy}>Batal</Button>
@@ -202,11 +231,11 @@ export function ActivityReviewDialog({ scheduleId, activity, onClose }: { schedu
                 </div>
               </div> : <div className="flex gap-2">
                 <Button variant="outline" className="flex-1" disabled={busy || flagged.length === 0} onClick={() => setConfirming(true)}><Flag />Kirim revisi{flagged.length ? ` (${flagged.length})` : ''}</Button>
-                <Button className="flex-1" disabled={busy || fresh.length === 0} onClick={() => approve.mutate(fresh.map((p) => p.id))} title="Pintasan: Shift + A">
+                <Button className="flex-1" disabled={busy || fresh.length === 0} onClick={() => setConfirmAll(true)} title="Pintasan: Shift + A">
                   <CheckCheck />{fresh.length ? `Setujui ${fresh.length} foto baru` : 'Semua sudah dicek'}
                 </Button>
               </div>}
-              <p className="text-center text-[11px] text-muted-foreground">← → ganti foto · A setujui foto · Shift+A setujui semua baru · scroll zoom</p>
+              <p className="text-center text-[11px] text-muted-foreground">← → foto · Q/E putar · R revisi · A setujui · ? bantuan</p>
             </div> : null}
           </aside>
         </div>}

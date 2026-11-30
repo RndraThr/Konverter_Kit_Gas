@@ -40,6 +40,8 @@ export type SlotDetail = {
   completed_at: string | null; completed_by: string; state: ReviewState; reviews: Record<string, MediaReview>;
   /** The recipient's BA Perorangan once final, checked last. */
   ba?: BAItem | null;
+  /** The last time the recipient was replaced. */
+  replacement?: { old_name: string; reason: string; replaced_by: string; replaced_at: string } | null;
 };
 
 /** Phases in calendar order, with the colors of the "Jadwal Pendistribusian" sheet. */
@@ -140,12 +142,14 @@ export type BAState = 'pending' | 'approved' | 'rejected';
 export type BAItem = {
   key: string; type: string; label: string; date: string; source: 'scan' | 'wet' | 'archive' | 'digital';
   content_url: string; mime_type: string; uploaded_by: string; uploaded_at: string; review: MediaReview | null;
+  /** Whose BA Perorangan it is. */
+  recipient?: string;
   individual?: { program_id: string; regency_id: string; local_date: string; slot_id: string; slot_number: number };
 };
 
 export type BACell = { schedule_id: string; type: string; items: number; approved: number; rejected: number; pending: number };
 
-/** BA checked in the BA tab, in the app's order; BA Perorangan is checked in the recipient's review. */
+/** BA checked in the BA tab, in the app's order; BA Perorangan also shows in each recipient's review. */
 export const baTypes: { code: string; label: string; short: string }[] = [
   { code: 'gas-elpiji', label: 'BA Gas LPG', short: 'Gas LPG' },
   { code: 'rakorda', label: 'Rakorda', short: 'Rakorda' },
@@ -163,3 +167,6 @@ export const baTypes: { code: string; label: string; short: string }[] = [
 ];
 export const baLabel = (code: string) => baTypes.find((t) => t.code === code)?.label ?? code;
 export const baSourceLabels: Record<BAItem['source'], string> = { scan: 'Pindaian lengkap', wet: 'Halaman tanda tangan', archive: 'Lembar bertanda tangan', digital: 'BA digital' };
+
+/** Dokumen Pendukung is checked in the BA tab, the other activity types in Kegiatan. */
+export const supportingDocs = 'dokumen_pendukung';

@@ -33,19 +33,26 @@ var myActivityActions = []string{
 
 // MyActivity lists the slots of scheduleID changed by userID (at most 100).
 // Media events point at a documentation slot; it is mapped to its
-// distribution slot.
+// distribution slot by a join: a lookup per event read the whole
+// documentation_slots table for each uploaded photo.
 func (r *Repository) MyActivity(ctx context.Context, userID, scheduleID string, scope auth.RegencyScope) ([]MyActivity, error) {
 	rows, err := r.pool.Query(ctx, `
-		SELECT ds.slot_number, max(al.created_at) AS last_activity_at
-		FROM audit_logs al
-		JOIN distribution_slots ds ON ds.id::text = CASE
-			WHEN al.resource_type = 'distribution_slot' THEN al.resource_id
-			ELSE (SELECT dcs.distribution_slot_id::text FROM documentation_slots dcs WHERE dcs.id::text = al.metadata->>'slot_id')
-		END
+		WITH work AS MATERIALIZED (
+			SELECT al.resource_type, al.resource_id, al.metadata->>'slot_id' AS media_slot_id, al.created_at
+			FROM audit_logs al
+			WHERE al.actor_user_id = $1 AND al.action = ANY($2)
+		), touched AS (
+			SELECT w.resource_id AS slot_id, w.created_at FROM work w WHERE w.resource_type = 'distribution_slot'
+			UNION ALL
+			SELECT dcs.distribution_slot_id::text, w.created_at
+			FROM work w JOIN documentation_slots dcs ON dcs.id::text = w.media_slot_id
+			WHERE w.resource_type IS DISTINCT FROM 'distribution_slot'
+		)
+		SELECT ds.slot_number, max(t.created_at) AS last_activity_at
+		FROM touched t
+		JOIN distribution_slots ds ON ds.id::text = t.slot_id
 		JOIN program_schedules ps ON ps.id = ds.schedule_id
-		WHERE al.actor_user_id = $1
-		  AND al.action = ANY($2)
-		  AND ds.schedule_id = $3
+		WHERE ds.schedule_id = $3
 		  AND ($4 OR ps.regency_id::text = ANY($5))
 		GROUP BY ds.slot_number
 		ORDER BY last_activity_at DESC, ds.slot_number DESC

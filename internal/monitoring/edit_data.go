@@ -16,6 +16,9 @@ import (
 type Editor interface {
 	UpdateRecipient(ctx context.Context, actor auth.Principal, input distribution.UpdateRecipientInput, meta auth.ClientMeta, scope auth.RegencyScope) (distribution.DistributionSlot, error)
 	UpdateEquipmentSerials(ctx context.Context, actor auth.Principal, input distribution.UpdateEquipmentSerialsInput, meta auth.ClientMeta, scope auth.RegencyScope) (distribution.DistributionSlot, error)
+	CopyMedia(ctx context.Context, actor auth.Principal, distributionSlotID, mediaID, documentationSlotID string, meta auth.ClientMeta, scope auth.RegencyScope) (distribution.MediaFile, error)
+	RemoveMedia(ctx context.Context, actor auth.Principal, distributionSlotID, mediaID string, meta auth.ClientMeta) error
+	UndoRemoveMedia(ctx context.Context, actor auth.Principal, distributionSlotID, mediaID string, meta auth.ClientMeta) error
 }
 
 // ErrFieldUnknown: the field cannot be corrected from monitoring.

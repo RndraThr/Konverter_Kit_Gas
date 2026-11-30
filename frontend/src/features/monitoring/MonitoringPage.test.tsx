@@ -76,9 +76,17 @@ const baItems: BAItem[] = ['2026-11-28', '2026-11-29'].map((date) => ({
   key: `wet:dp3:${date}`, type: 'dp3', label: 'DP3', date, source: 'wet', content_url: `/scan/${date}`, mime_type: 'image/png', uploaded_by: 'Reza', uploaded_at: '2026-11-28T09:00:00Z', review: null,
 }));
 
+// The BA Perorangan of Malang's recipients #1 (checked), #2 and #10.
+const individualItems: BAItem[] = [1, 2, 10].map((n) => ({
+  key: `individual:slot-${n}`, type: 'individual', label: 'BA Perorangan', date: '2026-11-28', source: 'digital', content_url: '/api/v1/bast/individual/bundles/preview', mime_type: 'application/pdf',
+  uploaded_by: 'Reza', uploaded_at: '2026-11-28T09:00:00Z', recipient: `PETANI ${n}`, individual: { program_id: 'p1', regency_id: 'r1', local_date: '2026-11-28', slot_id: `slot-${n}`, slot_number: n },
+  review: n === 1 ? { status: 'approved', reason: '', reviewed_by: 'Rendra', reviewed_at: '2026-11-28T05:00:00Z' } : null,
+}));
+
 afterEach(() => vi.clearAllMocks());
 
-function renderPage(path: string, permissions = ['monitoring.view', 'monitoring.review', 'monitoring.manage']) {
+function renderPage(path: string, permissions = ['monitoring.view', 'monitoring.review', 'monitoring.manage'], emptySlot = false) {
+  const copies = new Set<string>();
   const calls: { path: string; init?: RequestInit }[] = [];
   // The photo checks made during the test, by slot, as the server would keep them.
   const reviews: Record<number, Record<string, MediaReview>> = {};
@@ -91,18 +99,29 @@ function renderPage(path: string, permissions = ['monitoring.view', 'monitoring.
     calls.push({ path: url, init });
     if (url.startsWith('/api/v1/monitoring/overview')) return Promise.resolve({ data: overview });
     if (url === '/api/v1/monitoring/queue?schedule_id=s1') return Promise.resolve({ data: queue });
-    const slot = /slots\/(\d+)(\/\w+)?\?/.exec(url);
+    const slot = /slots\/(\d+)(\/[\w-]+)?\?/.exec(url);
     if (slot) {
       const n = Number(slot[1]);
       const body = init?.body ? JSON.parse(init.body as string) : {};
       if (slot[2] === '/approve') check(n, body.media_ids, 'approved');
       if (slot[2] === '/revision') check(n, body.flags.map((f: { media_id: string }) => f.media_id), 'rejected');
-      return Promise.resolve({ data: detail(n, reviews[n]) });
+      const result = detail(n, reviews[n]);
+      // An SK Profesi slot of #7, without a photo until one is copied to it.
+      if (n === 7 && emptySlot) {
+        if (slot[2] === '/media-copy') copies.add(body.media_id);
+        if (slot[2] === '/media-remove') copies.clear();
+        if (slot[2] === '/media-restore') copies.add(body.media_id);
+        result.slot.documentation.push({ id: 'doc-sk', code: 'profession_certificate', label: 'SK Profesi', stage: 'dokumen', status: 'missing', required: true, min_files: 1, max_files: 1, media_kind: 'image',
+          files: copies.size ? [{ ...result.slot.documentation[0].files![0], id: 'copy-7', content_url: '/media/copy-7' }] : [] });
+      }
+      return Promise.resolve({ data: result });
     }
     if (url === '/api/v1/monitoring/calendar') return Promise.resolve({ data: { saved: true } });
+    if (url === '/api/v1/monitoring/reasons') return Promise.resolve({ data: { by_slot: { ktp: ['Bukan orang yang bersangkutan'] }, photo: ['Foto buram / gelap'], data: ['Salah ketik'] } });
     if (url === '/api/v1/monitoring/activities?program_id=p1') return Promise.resolve({ data: activityCells });
     if (url === '/api/v1/monitoring/serial-duplicates?program_id=p1') return Promise.resolve({ data: serialDuplicates });
     if (url === '/api/v1/monitoring/ba?program_id=p1') return Promise.resolve({ data: baCells });
+    if (url === '/api/v1/monitoring/ba/items?schedule_id=s1&type=individual') return Promise.resolve({ data: individualItems.map((item) => ({ ...item, review: baReviews[item.key] ?? item.review })) });
     if (url.startsWith('/api/v1/monitoring/ba/items')) return Promise.resolve({ data: baItems.map((item) => ({ ...item, review: baReviews[item.key] ?? null })) });
     if (url === '/api/v1/monitoring/ba/approve' || url === '/api/v1/monitoring/ba/revision') {
       const body = JSON.parse(init!.body as string);
@@ -203,21 +222,97 @@ test('checks photos one by one, sends a marked photo back, then approves every n
   expect(JSON.parse(calls.find((c) => c.path.includes('/7/approve'))!.init!.body as string)).toEqual({ media_ids: ['mesin-7'] });
   expect(await within(dialog).findByAltText('Foto KTP')).toBeVisible();
 
-  await userEvent.click(within(dialog).getByRole('checkbox', { name: /Tandai salah/ }));
-  await userEvent.type(within(dialog).getByRole('textbox', { name: 'Alasan revisi foto' }), 'KTP buram');
+  // R marks the photo shown; the arrows pick a quick reason and Space ticks it, the note can still be typed.
+  fireEvent.keyDown(window, { key: 'r' });
+  fireEvent.keyUp(window, { key: 'r' });
+  expect(await within(dialog).findByRole('button', { name: 'Bukan orang yang bersangkutan' })).toBeVisible();
+  fireEvent.keyDown(window, { key: 'ArrowDown' });
+  fireEvent.keyDown(window, { key: ' ' });
+  expect(within(dialog).getByRole('button', { name: 'Foto buram / gelap' })).toHaveAttribute('aria-pressed', 'true');
+  await userEvent.type(within(dialog).getByRole('textbox', { name: 'Alasan revisi foto' }), '; KTP terpotong');
   expect(within(dialog).getByRole('button', { name: 'Semua sudah dicek' })).toBeDisabled();
   await userEvent.click(within(dialog).getByRole('button', { name: /Kirim revisi \(1\)/ }));
   // A completed recipient stays completed: the marks are fixed in place.
   expect(within(dialog).getByText(/Nomor bagi tetap selesai/)).toBeVisible();
-  await userEvent.click(within(dialog).getByRole('button', { name: /^Kirim revisi$/ }));
+  await userEvent.click(within(dialog).getByRole('button', { name: /^Kirim revisi Shift\+Enter$/ }));
   await waitFor(() => expect(calls.some((c) => c.path === '/api/v1/monitoring/slots/7/revision?schedule_id=s1')).toBe(true));
-  expect(JSON.parse(calls.find((c) => c.path.includes('/revision'))!.init!.body as string)).toEqual({ flags: [{ media_id: 'ktp-7', reason: 'KTP buram' }], note: '' });
+  expect(JSON.parse(calls.find((c) => c.path.includes('/revision'))!.init!.body as string)).toEqual({ flags: [{ media_id: 'ktp-7', reason: 'Foto buram / gelap; KTP terpotong' }], note: '' });
 
   // Every photo of Budi is checked: on to the next recipient with new photos, all approved with Shift + A.
   expect(await within(await screen.findByRole('dialog')).findByText('#9 · Siti')).toBeVisible();
+  // Shift + A asks first (it is easy to hit by accident); Enter approves.
   fireEvent.keyDown(window, { key: 'A', shiftKey: true });
+  expect(await screen.findByRole('alertdialog', { name: 'Konfirmasi setujui semua' })).toBeVisible();
+  expect(calls.some((c) => c.path.includes('/9/approve'))).toBe(false);
+  fireEvent.keyDown(window, { key: 'Enter' });
   await waitFor(() => expect(calls.some((c) => c.path === '/api/v1/monitoring/slots/9/approve?schedule_id=s1')).toBe(true));
   expect(JSON.parse(calls.find((c) => c.path.includes('/9/approve'))!.init!.body as string).media_ids.sort()).toEqual(['ktp-9', 'mesin-9']);
+});
+
+test('shows a slot without a photo, copies one to it by drag and drop, removes it and undoes that', async () => {
+  const calls = renderPage('/monitoring-distribusi?tab=antrean&schedule=s1', undefined, true);
+  const sent = (action: string) => calls.filter((c) => c.path === `/api/v1/monitoring/slots/7/media-${action}?schedule_id=s1`).map((c) => JSON.parse(c.init!.body as string));
+  await userEvent.click(within(await screen.findByRole('table')).getByRole('button', { name: 'Budi' }));
+  const dialog = await screen.findByRole('dialog');
+  // It opens on a photo; the empty slot is listed and counted.
+  expect(await within(dialog).findByAltText('Foto Mesin')).toBeVisible();
+  expect(within(dialog).getByText(/1 slot wajib kosong/)).toBeVisible();
+  const empty = within(dialog).getByTitle('SK Profesi: belum ada foto');
+  const dataTransfer = { setData: () => undefined, effectAllowed: '', dropEffect: '' };
+  fireEvent.dragStart(within(dialog).getByTitle('Foto KTP'), { dataTransfer });
+  fireEvent.dragOver(empty, { dataTransfer });
+  fireEvent.drop(empty, { dataTransfer });
+  await waitFor(() => expect(sent('copy')).toEqual([{ media_id: 'ktp-7', documentation_slot_id: 'doc-sk' }]));
+  // The copy is shown, to be checked on its own.
+  expect(await within(dialog).findByAltText('SK Profesi')).toBeVisible();
+  expect(within(dialog).queryByText(/slot wajib kosong/)).toBeNull();
+
+  // Dropping on a slot that is full copies nothing.
+  fireEvent.dragStart(within(dialog).getByTitle('Foto KTP'), { dataTransfer });
+  fireEvent.drop(within(dialog).getByTitle('SK Profesi'), { dataTransfer });
+  expect(sent('copy')).toHaveLength(1);
+
+  // Del asks first; Esc cancels, Enter removes.
+  fireEvent.keyDown(window, { key: 'Delete' });
+  expect(await within(dialog).findByRole('alertdialog', { name: 'Konfirmasi hapus foto' })).toBeVisible();
+  fireEvent.keyDown(window, { key: 'Escape' });
+  await waitFor(() => expect(within(dialog).queryByRole('alertdialog')).toBeNull());
+  expect(sent('remove')).toEqual([]);
+  fireEvent.keyDown(window, { key: 'Delete' });
+  fireEvent.keyDown(window, { key: 'Enter' });
+  await waitFor(() => expect(sent('remove')).toEqual([{ media_id: 'copy-7' }]));
+  expect(await within(dialog).findByText('Belum ada foto, slot ini wajib diisi.')).toBeVisible();
+  // An empty slot is not approved or marked.
+  fireEvent.keyDown(window, { key: 'a' });
+  fireEvent.keyDown(window, { key: 'r' });
+  fireEvent.keyUp(window, { key: 'r' });
+  expect(calls.some((c) => c.path.includes('/7/approve'))).toBe(false);
+  expect(within(dialog).queryByRole('textbox', { name: 'Alasan revisi foto' })).toBeNull();
+  // Without dragging: the photos that fit are offered in the empty slot.
+  await userEvent.click(within(dialog).getByRole('button', { name: 'Salin Foto Mesin' }));
+  await waitFor(() => expect(sent('copy')[1]).toEqual({ media_id: 'mesin-7', documentation_slot_id: 'doc-sk' }));
+});
+
+test('without the review permission photos are neither copied nor removed', async () => {
+  renderPage('/monitoring-distribusi?tab=antrean&schedule=s1', ['monitoring.view'], true);
+  await userEvent.click(within(await screen.findByRole('table')).getByRole('button', { name: 'Budi' }));
+  const dialog = await screen.findByRole('dialog');
+  await userEvent.click(await within(dialog).findByTitle('SK Profesi: belum ada foto'));
+  expect(await within(dialog).findByText('Belum ada foto, slot ini wajib diisi.')).toBeVisible();
+  expect(within(dialog).queryByRole('button', { name: /^Salin/ })).toBeNull();
+  expect(within(dialog).getByTitle('Foto KTP')).not.toHaveAttribute('draggable', 'true');
+});
+
+test('Shift with the arrows goes to the next and previous recipient, the arrows alone to the photo', async () => {
+  renderPage('/monitoring-distribusi?tab=antrean&schedule=s1');
+  await userEvent.click(within(await screen.findByRole('table')).getByRole('button', { name: 'Budi' }));
+  expect(await screen.findByAltText('Foto Mesin')).toBeVisible();
+  fireEvent.keyDown(window, { key: 'ArrowRight' });
+  expect(await screen.findByAltText('Foto KTP')).toBeVisible();
+  fireEvent.keyDown(window, { key: 'ArrowRight', shiftKey: true });
+  expect(await screen.findByText('#9 · Siti')).toBeVisible();
+  fireEvent.keyDown(window, { key: 'ArrowLeft', shiftKey: true });
+  expect(await screen.findByText('#7 · Budi')).toBeVisible();
 });
 
 test('corrects the recipient data in the review without asking the field', async () => {
@@ -314,7 +409,7 @@ test('an activity revision notification opens the album, or the activity page fo
   expect(webLink('/kegiatan/training_10?schedule=s1&revisi=1', false)).toBe('/dokumentasi/training-10');
   expect(webLink('/ba/dp3/2026-11-28?schedule=s1&revisi=1', true)).toBe('/monitoring-distribusi?tab=ba&schedule=s1&ba=dp3');
   expect(webLink('/ba/dp3/2026-11-28?schedule=s1&revisi=1', false)).toBe('/berita-acara');
-  expect(webLink('/dokumen-pendukung?schedule=s1&revisi=1', true)).toBe('/monitoring-distribusi?tab=kegiatan&schedule=s1&activity=dokumen_pendukung');
+  expect(webLink('/dokumen-pendukung?schedule=s1&revisi=1', true)).toBe('/monitoring-distribusi?tab=ba&schedule=s1&activity=dokumen_pendukung');
   expect(webLink('/dokumen-pendukung?schedule=s1&revisi=1', false)).toBe('/dokumen-pendukung');
 });
 
@@ -351,6 +446,27 @@ test('lists serials recorded twice, copies them for the group, and opens a slot'
 test('live marks a kabupaten with a serial recorded twice', async () => {
   renderPage('/monitoring-distribusi');
   expect(await screen.findByText('1 serial dobel')).toBeVisible();
+});
+
+test('checks BA Perorangan one recipient after the other in the BA tab, by slot number', async () => {
+  baCells.push({ schedule_id: 's1', type: 'individual', items: 3, approved: 1, rejected: 0, pending: 2 });
+  try {
+    const calls = renderPage('/monitoring-distribusi?tab=ba');
+    await userEvent.click(await screen.findByRole('button', { name: 'BA Perorangan KAB. MALANG' }));
+    const dialog = await screen.findByRole('dialog');
+    const rows = within(await within(dialog).findByRole('list', { name: 'Dokumen BA' })).getAllByRole('button');
+    expect(rows.map((row) => row.textContent?.match(/#\d+ PETANI \d+/)?.[0])).toEqual(['#1 PETANI 1', '#2 PETANI 2', '#10 PETANI 10']);
+    // It opens on the first one not checked yet, and A goes on to the next number.
+    await waitFor(() => expect(rows[1]).toHaveAttribute('aria-current', 'true'));
+    fireEvent.keyDown(window, { key: 'a' });
+    await waitFor(() => expect(calls.some((c) => c.path === '/api/v1/monitoring/ba/approve')).toBe(true));
+    expect(JSON.parse(calls.find((c) => c.path === '/api/v1/monitoring/ba/approve')!.init!.body as string)).toEqual({ schedule_id: 's1', keys: ['individual:slot-2'] });
+    await waitFor(() => expect(within(dialog).getByText('BA Perorangan · #10 PETANI 10')).toBeVisible());
+    // Still in the BA tab, not in the queue.
+    expect(screen.getByRole('tab', { name: /^BA/, hidden: true })).toHaveAttribute('aria-selected', 'true');
+  } finally {
+    baCells.pop();
+  }
 });
 
 test('checks the signed BA of a kabupaten: approves one day, sends the other back', async () => {

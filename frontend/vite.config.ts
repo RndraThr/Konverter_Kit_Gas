@@ -1,13 +1,29 @@
-import { defineConfig } from 'vite';
+import { readFileSync } from 'node:fs';
+import { defineConfig, type Plugin } from 'vite';
 import react from '@vitejs/plugin-react';
 import path from 'node:path';
 import tailwindcss from '@tailwindcss/vite';
+
+// The KTP reader (features/distribution/ktpReader.ts) fetches its files by name
+// from our own origin; a photo never leaves the browser.
+const ocrFiles: Plugin = {
+  name: 'konkit-ocr-files',
+  apply: 'build',
+  generateBundle() {
+    const modules = path.resolve(__dirname, 'node_modules');
+    for (const file of [
+      'tesseract.js/dist/worker.min.js',
+      ...['', '-simd', '-relaxedsimd'].map((kind) => `tesseract.js-core/tesseract-core${kind}-lstm.wasm.js`),
+      '@tesseract.js-data/ind/4.0.0_best_int/ind.traineddata.gz',
+    ]) this.emitFile({ type: 'asset', fileName: `ocr/${path.basename(file)}`, source: readFileSync(path.join(modules, file)) });
+  },
+};
 
 export default defineConfig(({ command }) => ({
   // Build disajikan Go di /static/app/; base ini dipakai Vite untuk URL aset
   // runtime (mis. worker pdf.js lewat ?url dan preload chunk lazy).
   base: command === 'build' ? '/static/app/' : '/',
-  plugins: [react(), tailwindcss()],
+  plugins: [react(), tailwindcss(), ocrFiles],
   resolve: {
     alias: [
       { find: '@', replacement: path.resolve(__dirname, './src') },

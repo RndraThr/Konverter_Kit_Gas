@@ -30,7 +30,19 @@ export type DistributionSlot = {
   needs_recompletion: boolean; reopened_at?: string; reopened_by?: string; reopened_stage?: RevisionStage; revision_reason?: string;
   recipient_signed_at?: string;
   revision_flags?: RevisionFlag[];
+  /** POS Dokumen confirmation: KTP occupation, representative, land owner (null = not answered). */
+  confirmation?: Confirmation;
   created_at: string; updated_at: string;
+};
+
+export type Confirmation = {
+  ktp_farmer: boolean | null; ktp_occupation: string;
+  /** The registered name is not the one on the KTP, which replaced it. */
+  name_differs?: boolean | null; ktp_name: string; registered_name: string;
+  represented: boolean | null; representative_relation: string; representative_name: string;
+  /** The right moved to another person. */
+  substitute?: boolean | null;
+  land_owner: '' | 'self' | 'family' | 'other'; land_owner_relation: string;
 };
 
 export type CreateSlotInput = {
@@ -44,7 +56,7 @@ export type ReopenSlotInput = { schedule_id: string; slot_number: number; stage:
 // A photo (media_id) or a piece of data (field) the central monitoring sent back.
 export type RevisionFlag = { media_id: string; field?: string; slot_code: string; label: string; stage: string; reason: string };
 export type UpdateRecipientInput = { schedule_id: string; slot_number: number; full_name?: string; nik?: string; address: string; village: string; district: string; phone_number: string; sector_identifier: string };
-export type ReplaceRecipientInput = UpdateRecipientInput & { nik: string; full_name: string; reason: string };
+export type ReplaceRecipientInput = UpdateRecipientInput & { nik: string; full_name: string; reason: string; substitute: boolean };
 
 // Mirrors distribution.CandidateLookup. "not_registered" is the only state that invites creating
 // recipient data; every other state must be explained instead, otherwise the officer would try to

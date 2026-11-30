@@ -85,7 +85,11 @@ func (h *Handler) handleDistributionCandidateSuggestions(w http.ResponseWriter, 
 	if !ok {
 		return
 	}
-	result, err := h.deps.Distribution.SuggestCandidates(r.Context(), r.URL.Query().Get("schedule_id"), r.URL.Query().Get("nik_prefix"), scope)
+	search := h.deps.Distribution.SuggestCandidates
+	if r.URL.Query().Get("similar") == "1" {
+		search = h.deps.Distribution.SimilarCandidates
+	}
+	result, err := search(r.Context(), r.URL.Query().Get("schedule_id"), r.URL.Query().Get("nik_prefix"), scope)
 	if err != nil {
 		writeServiceError(w, err)
 		return
@@ -293,11 +297,17 @@ func (h *Handler) handleDistributionSlot(w http.ResponseWriter, r *http.Request,
 		case parts[1] == "replace-recipient" && r.Method == http.MethodPost:
 			h.handleDistributionRecipientReplace(w, r, rc, slotNumber)
 			return
+		case parts[1] == "link-substitute" && r.Method == http.MethodPost:
+			h.handleDistributionLinkSubstitute(w, r, rc, slotNumber)
+			return
 		case parts[1] == "replacements" && r.Method == http.MethodGet:
 			h.handleDistributionSlotReplacements(w, r, rc, slotNumber)
 			return
 		case parts[1] == "signature":
 			h.handleDistributionSignature(w, r, rc, slotNumber)
+			return
+		case parts[1] == "confirmation" && r.Method == http.MethodPut:
+			h.handleDistributionConfirmation(w, r, rc, slotNumber)
 			return
 		case parts[1] == "reopen" && r.Method == http.MethodPost:
 			h.handleDistributionSlotReopen(w, r, rc, slotNumber)
@@ -334,6 +344,29 @@ func (h *Handler) handleDistributionExtraSlot(w http.ResponseWriter, r *http.Req
 	} else {
 		result, err = h.deps.Distribution.RemoveExtraSlot(r.Context(), rc.principal, input, clientMeta(r), scope)
 	}
+	if err != nil {
+		writeServiceError(w, err)
+		return
+	}
+	writeData(w, http.StatusOK, result)
+}
+
+// handleDistributionConfirmation: PUT slots/{n}/confirmation saves the
+// occupation / representative / land owner answers of POS Dokumen.
+func (h *Handler) handleDistributionConfirmation(w http.ResponseWriter, r *http.Request, rc requestContext, slotNumber int) {
+	if !h.authorize(w, r, rc.principal, "distribution.pos_dokumen") {
+		return
+	}
+	scope, ok := h.regencyScope(w, r, rc.principal)
+	if !ok {
+		return
+	}
+	var input distribution.ConfirmationInput
+	if !decodeJSON(w, r, &input) {
+		return
+	}
+	input.ScheduleID, input.SlotNumber = r.URL.Query().Get("schedule_id"), slotNumber
+	result, err := h.deps.Distribution.SetConfirmation(r.Context(), rc.principal, input, clientMeta(r), scope)
 	if err != nil {
 		writeServiceError(w, err)
 		return
@@ -421,6 +454,29 @@ func (h *Handler) handleDistributionRecipientUpdate(w http.ResponseWriter, r *ht
 		return
 	}
 	result, err := h.deps.Distribution.UpdateRecipient(r.Context(), rc.principal, input, clientMeta(r), scope)
+	if err != nil {
+		writeServiceError(w, err)
+		return
+	}
+	writeData(w, http.StatusOK, result)
+}
+
+// handleDistributionLinkSubstitute: POST slots/{n}/link-substitute puts a
+// substitute in the place of a registered recipient, in one step.
+func (h *Handler) handleDistributionLinkSubstitute(w http.ResponseWriter, r *http.Request, rc requestContext, slotNumber int) {
+	if !h.authorize(w, r, rc.principal, "distribution.pos_dokumen") {
+		return
+	}
+	var input distribution.LinkSubstituteInput
+	if !decodeJSON(w, r, &input) {
+		return
+	}
+	input.ScheduleID, input.SlotNumber = r.URL.Query().Get("schedule_id"), slotNumber
+	scope, ok := h.regencyScope(w, r, rc.principal)
+	if !ok {
+		return
+	}
+	result, err := h.deps.Distribution.LinkSubstitute(r.Context(), rc.principal, input, clientMeta(r), scope)
 	if err != nil {
 		writeServiceError(w, err)
 		return

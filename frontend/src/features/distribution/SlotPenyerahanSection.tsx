@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { Lock, PackageCheck, Pencil, TriangleAlert } from 'lucide-react';
+import { PackageCheck, Pencil, TriangleAlert } from 'lucide-react';
 import { useMutation } from '@tanstack/react-query';
 import { apiRequest, ApiError } from '../../lib/api';
 import { useCan } from '../../lib/permissions';
@@ -31,7 +31,11 @@ export function SlotPenyerahanSection({ slot, onChanged }: { slot: DistributionS
   const missingDocumentation = required.some((item) => item.status !== 'complete');
   const unsigned = !currentSlot.recipient_signed_at;
   const missingLocation = !currentSlot.handover_location_id;
-  const blocked = missingDocumentation || hasPendingMove || hasFailedMove || missingLocation;
+  // Petani or bukan petani must be picked before the handover is completed.
+  const missingKTP = currentSlot.documentation.some((item) => item.code === 'recipient_id_card') && typeof currentSlot.confirmation?.ktp_farmer !== 'boolean';
+  // The photos may be taken before POS Dokumen links the recipient; completing waits for it.
+  const unlinked = currentSlot.status === 'open';
+  const blocked = unlinked || missingKTP || missingDocumentation || hasPendingMove || hasFailedMove || missingLocation;
 
   const complete = useMutation({
     mutationFn: () => apiRequest<DataResponse<DistributionSlot>>(`/api/v1/distribution/slots/${currentSlot.slot_number}/complete?schedule_id=${encodeURIComponent(currentSlot.schedule_id)}`, { method: 'POST' }),
@@ -49,23 +53,23 @@ export function SlotPenyerahanSection({ slot, onChanged }: { slot: DistributionS
     </PosSectionShell>;
   }
 
-  if (currentSlot.status !== 'linked') {
-    return <PosSectionShell label="POS Penyerahan" badge="POS Penyerahan" icon={<Lock aria-hidden="true" />} title="Menunggu dokumen selesai" state="locked" />;
-  }
-
-  const readinessCopy = hasFailedMove
+  const readinessCopy = unlinked
+    ? 'Foto penyerahan boleh diambil dulu. Distribusi bisa diselesaikan setelah POS Dokumen menghubungkan penerima.'
+    : hasFailedMove
     ? 'Pemindahan media gagal. Coba lagi dari POS Dokumen sebelum menyelesaikan distribusi.'
     : hasPendingMove
       ? 'Media masih dipindahkan ke folder final. Tunggu hingga proses selesai.'
       : missingDocumentation
         ? 'Lengkapi seluruh bukti wajib sebelum konfirmasi.'
+        : missingKTP
+          ? 'Pilih petani atau bukan petani di Konfirmasi KTP (POS Dokumen).'
         : missingLocation
           ? 'Isi titik serah di POS Dokumen sebelum konfirmasi.'
         : unsigned
           ? 'Semua bukti wajib terpenuhi. Penerima belum tanda tangan digital; kolom tanda tangan di Berita Acara dibiarkan kosong untuk tanda tangan basah.'
           : 'Semua bukti wajib terpenuhi dan penerima sudah tanda tangan.';
 
-  return <PosSectionShell label="POS Penyerahan" badge="POS Penyerahan" icon={<PackageCheck aria-hidden="true" />} title="Siap diserahkan" state="active">
+  return <PosSectionShell label="POS Penyerahan" badge="POS Penyerahan" icon={<PackageCheck aria-hidden="true" />} title={unlinked ? 'Foto penyerahan' : 'Siap diserahkan'} state="active">
     {currentSlot.needs_recompletion && <Alert variant="destructive"><TriangleAlert aria-hidden="true" /><AlertDescription>Perlu diselesaikan ulang</AlertDescription></Alert>}
     {docGrid}
     {canComplete && <footer className="flex flex-col gap-3 border-t pt-4 sm:flex-row sm:items-center sm:justify-between">

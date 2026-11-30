@@ -348,7 +348,7 @@ test('opens the watermark camera and uploads the real capture time and GPS', asy
 
   await captureWithCamera(-6.2, 106.8);
 
-  expect(camera.props).toMatchObject({ title: 'BAST bertanda tangan', programId: 'program-1' });
+  expect(camera.props).toMatchObject({ title: 'BAST bertanda tangan', programId: 'program-1', watermark: false });
   await waitFor(() => expect(uploadRequest).toHaveBeenCalledOnce());
   const body = vi.mocked(uploadRequest).mock.calls[0][1];
   expect(body.get('source')).toBe('camera');

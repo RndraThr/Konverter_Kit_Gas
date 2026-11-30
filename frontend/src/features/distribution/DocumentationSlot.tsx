@@ -14,6 +14,8 @@ import type { CapturedPhoto } from '../camera/types';
 import { shrinkGalleryImage } from '../camera/shrinkGalleryImage';
 import { useWatermarkProgram } from '../camera/WatermarkProgramContext';
 import { type SlotExample, useSlotExample } from './slotExamples';
+import { usesPhoneCamera } from '../camera/distributionCamera';
+import { getFix, type Fix } from '../camera/location';
 
 const WatermarkCamera = lazy(() => import('../camera/WatermarkCamera'));
 
@@ -39,6 +41,8 @@ type Props = {
   flags?: Record<string, string>;
   /** May replace a marked photo, also once the distribution is completed. */
   canReplace?: boolean;
+  /** A photo was taken or picked and is now being uploaded. */
+  onPhoto?: (photo: File) => void;
 };
 
 const storageStateCopy: Record<MediaStorageState, { label: string; detail?: string }> = {
@@ -48,7 +52,7 @@ const storageStateCopy: Record<MediaStorageState, { label: string; detail?: stri
   move_failed: { label: 'Pemindahan gagal — akan dicoba kembali' },
 };
 
-export function DocumentationSlot({ slot, canManage, canRetryMove = false, onChanged, onRetryMove, actions, flags = {}, canReplace = false }: Props) {
+export function DocumentationSlot({ slot, canManage, canRetryMove = false, onChanged, onRetryMove, actions, flags = {}, canReplace = false, onPhoto }: Props) {
   const [files, setFiles] = useState<MediaFile[]>(slot.files ?? []);
   const [previewIndex, setPreviewIndex] = useState<number | null>(null);
   const [dragging, setDragging] = useState(false);
@@ -146,6 +150,8 @@ export function DocumentationSlot({ slot, canManage, canRetryMove = false, onCha
       if (replace) fields.push(['replace_media_id', replace]);
       uploadQueue.enqueue({ target, label: `Pendistribusian · ${slot.label}`, fields, file: item.file });
     }
+    const photo = accepted.find((item) => acceptedImageTypes.has(item.file.type));
+    if (photo) onPhoto?.(photo.file);
   };
 
   const fromFiles = (list: File[], source: 'camera' | 'gallery'): Incoming[] =>
@@ -164,9 +170,26 @@ export function DocumentationSlot({ slot, canManage, canRetryMove = false, onCha
       .then((prepared) => enqueue(fromFiles(prepared, source), replace));
   };
 
+  // The phone's own camera: the position is looked up while it is open.
+  const phoneCamera = useRef<HTMLInputElement>(null);
+  const phoneFix = useRef<Promise<Fix | null>>(Promise.resolve(null));
+  const takePhonePhoto = async (file?: File) => {
+    const replace = replaceRef.current;
+    replaceRef.current = null;
+    if (!file) return;
+    const [photo, fix] = await Promise.all([shrinkGalleryImage(file), phoneFix.current]);
+    if (requireLocation && !fix) { setFileError(LOCATION_REQUIRED_CAMERA); return; }
+    enqueue([{ file: photo, source: 'camera', capturedAt: new Date(), latitude: fix?.latitude ?? null, longitude: fix?.longitude ?? null }], replace);
+  };
+
   const openCamera = (replace: string | null = null) => {
     setFileError('');
     replaceRef.current = replace;
+    if (phoneCamera.current && usesPhoneCamera()) {
+      phoneFix.current = getFix().catch(() => null);
+      phoneCamera.current.click();
+      return;
+    }
     setCameraOpen(true);
   };
   const capturePhoto = (photo: CapturedPhoto) => {
@@ -251,6 +274,7 @@ export function DocumentationSlot({ slot, canManage, canRetryMove = false, onCha
       <CircleAlert className="mt-px size-3.5 shrink-0" aria-hidden="true" />Revisi pusat: {flags[file.id] || 'foto perlu diganti'}
     </p>)}
     <input ref={replaceInput} className="sr-only" aria-hidden="true" tabIndex={-1} type="file" accept={acceptedTypes} onChange={(event) => { chooseMany(event.target.files, 'gallery', replaceRef.current); replaceRef.current = null; event.target.value = ''; }} />
+    <input ref={phoneCamera} className="sr-only" aria-hidden="true" tabIndex={-1} data-testid="phone-camera" type="file" accept={imageAccept} capture="environment" onChange={(event) => { void takePhonePhoto(event.target.files?.[0]); event.target.value = ''; }} />
     {files.length > 0 && <StorageSummary files={files} />}
     {files.filter((file) => file.storage_state === 'move_failed').map((file) => <div key={file.id} className="flex flex-wrap items-center gap-2 rounded-md bg-destructive/5 px-3 py-2 text-xs text-destructive">
       <CircleAlert className="size-3.5 shrink-0" aria-hidden="true" />
@@ -276,7 +300,7 @@ export function DocumentationSlot({ slot, canManage, canRetryMove = false, onCha
     {fileError && <p role="alert" className="text-sm text-destructive">{fileError}</p>}
     {moveError && <p role="alert" className="text-sm text-destructive">{moveError}</p>}
     {actions}
-    {cameraOpen && <Suspense fallback={null}><WatermarkCamera title={slot.label} programId={programId} onCapture={capturePhoto} onClose={() => { replaceRef.current = null; setCameraOpen(false); }} /></Suspense>}
+    {cameraOpen && <Suspense fallback={null}><WatermarkCamera title={slot.label} programId={programId} watermark={false} onCapture={capturePhoto} onClose={() => { replaceRef.current = null; setCameraOpen(false); }} /></Suspense>}
     {example && <SlotExampleDialog label={slot.label} example={example} open={exampleOpen} onOpenChange={setExampleOpen} />}
     <MediaPreviewDialog items={files.map((mediaFile) => ({ id: mediaFile.id, url: mediaFile.content_url, title: mediaFile.original_filename, mediaType: mediaFile.mime_type.startsWith('video/') ? 'video' : 'image' }))} index={previewIndex} onIndexChange={setPreviewIndex} />
   </article>;

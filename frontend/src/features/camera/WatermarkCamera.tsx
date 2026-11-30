@@ -58,8 +58,10 @@ function canvasToBlob(canvas: HTMLCanvasElement, type: string, quality: number):
  * matching the mobile app. The live overlay and the captured photo are drawn by the same layout and
  * render functions on a frame cropped to the displayed box, so the photo matches the preview. Lazy-load it.
  */
-export default function WatermarkCamera({ title, programId, onCapture, onClose }: {
+export default function WatermarkCamera({ title, programId, watermark = true, onCapture, onClose }: {
   title: string
+  /** Off for the distribution: its photos never carry the logo, date and place, so they cannot be switched on. */
+  watermark?: boolean
   programId?: string
   onCapture: (photo: CapturedPhoto) => void
   onClose: () => void
@@ -180,7 +182,7 @@ export default function WatermarkCamera({ title, programId, onCapture, onClose }
     ctx.setTransform(1, 0, 0, 1, 0, 0)
     ctx.clearRect(0, 0, overlay.width, overlay.height)
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0)
-    layoutRef.current = paintWatermark(ctx, box.width, box.height, settings, lines, logo)
+    layoutRef.current = paintWatermark(ctx, box.width, box.height, watermark ? settings : { ...settings, showLogo: false, showTimestamp: false }, lines, logo)
     // `lines` changes every second through `now`; its text is the dependency that matters.
   }, [overlay, box, settings, lines.join('\n'), logo]) // eslint-disable-line react-hooks/exhaustive-deps
 
@@ -247,7 +249,7 @@ export default function WatermarkCamera({ title, programId, onCapture, onClose }
       }
       const capturedAt = new Date()
       const shotFix = fixRef.current
-      const current = settingsRef.current
+      const current = watermark ? settingsRef.current : { ...settingsRef.current, showLogo: false, showTimestamp: false }
       const sourceW = video.videoWidth
       const sourceH = video.videoHeight
       // Crop the frame to what the user saw; without a measured box keep the whole frame.
@@ -352,7 +354,7 @@ export default function WatermarkCamera({ title, programId, onCapture, onClose }
         </div>
         <div className="flex items-center justify-between gap-2 p-4">
           <div className="flex gap-2">
-            {([['showLogo', 'Logo'], ['showTimestamp', 'Waktu']] as const).map(([key, label]) => (
+            {([['showLogo', 'Logo'], ['showTimestamp', 'Waktu']] as const).filter(() => watermark).map(([key, label]) => (
               <Button
                 key={key}
                 type="button"

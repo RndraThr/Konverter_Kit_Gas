@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 
@@ -94,6 +95,18 @@ func (r *Repository) SaveMedia(ctx context.Context, actor auth.Principal, input 
 		return MediaFile{}, fmt.Errorf("begin media metadata: %w", err)
 	}
 	defer func() { _ = tx.Rollback(ctx) }()
+	if input.MaxFiles > 0 {
+		var accepted int
+		if _, err := tx.Exec(ctx, `SELECT 1 FROM documentation_slots WHERE id = $1 FOR UPDATE`, input.SlotID); err != nil {
+			return MediaFile{}, fmt.Errorf("lock documentation slot: %w", err)
+		}
+		if err := tx.QueryRow(ctx, `SELECT count(*) FROM media_files WHERE documentation_slot_id = $1 AND status = 'accepted'`, input.SlotID).Scan(&accepted); err != nil {
+			return MediaFile{}, fmt.Errorf("count documentation files: %w", err)
+		}
+		if accepted >= input.MaxFiles {
+			return MediaFile{}, ErrMediaLimitReached
+		}
+	}
 	if input.ReplaceMediaID != "" {
 		// The photo it replaces leaves in the same step, so the slot never
 		// lacks a required photo. On a completed distribution that photo must
@@ -134,7 +147,7 @@ func (r *Repository) SaveMedia(ctx context.Context, actor auth.Principal, input 
 			return MediaFile{}, err
 		}
 	}
-	if err := audit.Record(ctx, tx, audit.Event{ActorUserID: actor.UserID, Action: "documentation.media_uploaded", ResourceType: "media_file", ResourceID: result.ID, Metadata: map[string]any{"slot_id": input.SlotID, "mime_type": input.MimeType, "byte_size": input.ByteSize, "source": input.Source, "replaced_media_id": input.ReplaceMediaID}, IPAddress: meta.IPAddress, UserAgent: meta.UserAgent}); err != nil {
+	if err := audit.Record(ctx, tx, audit.Event{ActorUserID: actor.UserID, Action: "documentation.media_uploaded", ResourceType: "media_file", ResourceID: result.ID, Metadata: map[string]any{"slot_id": input.SlotID, "mime_type": input.MimeType, "byte_size": input.ByteSize, "source": input.Source, "replaced_media_id": input.ReplaceMediaID, "copied_from": input.CopiedFrom}, IPAddress: meta.IPAddress, UserAgent: meta.UserAgent}); err != nil {
 		return MediaFile{}, err
 	}
 	if err := tx.Commit(ctx); err != nil {
@@ -658,6 +671,9 @@ func (r *Repository) getSlotByID(ctx context.Context, id string) (DistributionSl
 	if slot.RecipientSignedAt, err = r.recipientSignedAt(ctx, id); err != nil {
 		return DistributionSlot{}, err
 	}
+	if slot.Confirmation, err = r.confirmation(ctx, id); err != nil {
+		return DistributionSlot{}, err
+	}
 	if slot.RevisionFlags, err = r.revisionFlags(ctx, id); err != nil {
 		return DistributionSlot{}, err
 	}
@@ -775,16 +791,11 @@ func (r *Repository) AddExtraSlot(ctx context.Context, actor auth.Principal, inp
 	if err != nil {
 		return DistributionSlot{}, err
 	}
-	tag, err := tx.Exec(ctx, `
-		INSERT INTO documentation_slots(distribution_slot_id,slot_code,label_snapshot,stage,is_required,min_files,max_files,input_source,media_kind,require_location,require_captured_at,sort_order)
-		SELECT distribution_slot_id,$3,$4,stage,true,1,$5,input_source,media_kind,require_location,require_captured_at,sort_order+1
-		FROM documentation_slots WHERE distribution_slot_id=$1 AND slot_code=$2
-		ON CONFLICT DO NOTHING
-	`, slotID, extra.AnchorCode, extra.Code, extra.Label, extra.MaxFiles)
+	added, err := addExtraSlot(ctx, tx, slotID, extra, slices.Index(ExtraSlots, extra))
 	if err != nil {
-		return DistributionSlot{}, fmt.Errorf("add extra slot: %w", err)
+		return DistributionSlot{}, err
 	}
-	if tag.RowsAffected() == 0 {
+	if !added {
 		var exists bool
 		if err := tx.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM documentation_slots WHERE distribution_slot_id=$1 AND slot_code=$2)`, slotID, extra.Code).Scan(&exists); err != nil {
 			return DistributionSlot{}, fmt.Errorf("check extra slot: %w", err)
@@ -815,6 +826,13 @@ func (r *Repository) RemoveExtraSlot(ctx context.Context, actor auth.Principal, 
 	slotID, err := lockOpenSlot(ctx, tx, input.ScheduleID, input.SlotNumber, scope)
 	if err != nil {
 		return DistributionSlot{}, err
+	}
+	confirmed, err := readConfirmation(ctx, tx, slotID)
+	if err != nil {
+		return DistributionSlot{}, err
+	}
+	if said(confirmed.extraAnswer(input.Code)) {
+		return DistributionSlot{}, ErrExtraSlotRequired
 	}
 	// Only photos the officer sees count: deleted ones are kept as marked
 	// rows and go with the slot (ON DELETE CASCADE).
@@ -1068,10 +1086,18 @@ func (r *Repository) ListSlotCatalog(ctx context.Context, scheduleID string, sco
 	return entries, rows.Err()
 }
 
+// listSlotDocumentation lists the slots in the order they are photographed and
+// checked: the KTP, SK Profesi, what the confirmation asks for, the kartu tani,
+// the KK, then the rest in template order.
 func (r *Repository) listSlotDocumentation(ctx context.Context, distributionSlotID string) ([]SlotSummary, error) {
 	rows, err := r.pool.Query(ctx, `
 		SELECT ds.id::text, ds.slot_code, ds.label_snapshot, ds.stage, ds.status, ds.is_required, ds.min_files, ds.max_files, ds.input_source, ds.media_kind, ds.require_location, ds.require_captured_at
-		FROM documentation_slots ds WHERE ds.distribution_slot_id=$1 ORDER BY ds.sort_order
+		FROM documentation_slots ds
+		LEFT JOIN documentation_slots anchor ON anchor.distribution_slot_id = ds.distribution_slot_id AND (
+			(ds.slot_code = 'profession_certificate' AND anchor.slot_code = 'recipient_id_card')
+			OR (ds.slot_code = 'farmer_card_or_certificate' AND anchor.slot_code = 'family_card'))
+		WHERE ds.distribution_slot_id=$1
+		ORDER BY COALESCE(anchor.sort_order + CASE ds.slot_code WHEN 'profession_certificate' THEN 0.5 ELSE -0.5 END, ds.sort_order), ds.sort_order, ds.id
 	`, distributionSlotID)
 	if err != nil {
 		return nil, fmt.Errorf("list slot documentation: %w", err)
@@ -1083,35 +1109,51 @@ func (r *Repository) listSlotDocumentation(ctx context.Context, distributionSlot
 		if err := rows.Scan(&summary.ID, &summary.Code, &summary.Label, &summary.Stage, &summary.Status, &summary.Required, &summary.MinFiles, &summary.MaxFiles, &summary.InputSource, &summary.MediaKind, &summary.RequireLocation, &summary.RequireCapturedAt); err != nil {
 			return nil, fmt.Errorf("scan slot documentation: %w", err)
 		}
-		files, err := r.listMediaFiles(ctx, summary.ID)
-		if err != nil {
-			return nil, err
-		}
-		summary.Files = files
 		summaries = append(summaries, summary)
 	}
-	return summaries, rows.Err()
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("list slot documentation: %w", err)
+	}
+	// The connection goes back before the files are read: asking the pool for
+	// a second one while holding the first stalls every request once enough
+	// of them run at the same time.
+	rows.Close()
+	ids := make([]string, len(summaries))
+	for i := range summaries {
+		ids[i] = summaries[i].ID
+	}
+	files, err := r.listMediaFiles(ctx, ids)
+	if err != nil {
+		return nil, err
+	}
+	for i := range summaries {
+		summaries[i].Files = files[summaries[i].ID]
+	}
+	return summaries, nil
 }
 
-// listMediaFiles is a minimal stand-in for the shared media-listing helper Task 8 introduces;
-// it exists so this file compiles in isolation while POS Mesin lands ahead of the other POS stations.
-func (r *Repository) listMediaFiles(ctx context.Context, documentationSlotID string) ([]MediaFile, error) {
+// listMediaFiles reads the accepted files of several documentation slots in
+// one query, keyed by documentation slot and oldest first.
+func (r *Repository) listMediaFiles(ctx context.Context, documentationSlotIDs []string) (map[string][]MediaFile, error) {
+	files := map[string][]MediaFile{}
+	if len(documentationSlotIDs) == 0 {
+		return files, nil
+	}
 	rows, err := r.pool.Query(ctx, `
 		SELECT id::text, documentation_slot_id::text, storage_key::text, original_filename, mime_type, byte_size, source, captured_at, latitude, longitude, status, storage_state, storage_last_error, uploaded_at, content_version
-		FROM media_files WHERE documentation_slot_id=$1 AND status='accepted' ORDER BY uploaded_at
-	`, documentationSlotID)
+		FROM media_files WHERE documentation_slot_id=ANY($1::uuid[]) AND status='accepted' ORDER BY uploaded_at
+	`, documentationSlotIDs)
 	if err != nil {
 		return nil, fmt.Errorf("list media files: %w", err)
 	}
 	defer rows.Close()
-	var files []MediaFile
 	for rows.Next() {
 		var file MediaFile
 		if err := rows.Scan(&file.ID, &file.SlotID, &file.StorageKey, &file.OriginalFilename, &file.MimeType, &file.ByteSize, &file.Source, &file.CapturedAt, &file.Latitude, &file.Longitude, &file.Status, &file.StorageState, &file.StorageLastError, &file.UploadedAt, &file.ContentVersion); err != nil {
 			return nil, fmt.Errorf("scan media file: %w", err)
 		}
 		file.ContentURL = MediaContentURL(file.ID, file.ContentVersion)
-		files = append(files, file)
+		files[file.SlotID] = append(files[file.SlotID], file)
 	}
 	return files, rows.Err()
 }
@@ -1150,7 +1192,7 @@ const notPreviouslyReceivedPredicate = `NOT EXISTS (
 	WHERE done.recipient_person_id = p.id AND done.status='completed'
 )`
 
-func (r *Repository) SuggestCandidates(ctx context.Context, scheduleID, nikPrefix string, limit int, scope auth.RegencyScope) ([]CandidateMatch, error) {
+func (r *Repository) SuggestCandidates(ctx context.Context, scheduleID, query string, limit int, scope auth.RegencyScope) ([]CandidateMatch, error) {
 	rows, err := r.pool.Query(ctx, `
 		SELECT pa.id::text, p.full_name, COALESCE(p.nik,''), COALESCE(psi.identifier_type,''), COALESCE(psi.normalized_value,''),
 			COALESCE(p.address,''), COALESCE(p.village,''), COALESCE(p.district,''), COALESCE(p.phone_number,''), cn.program_type
@@ -1159,13 +1201,13 @@ func (r *Repository) SuggestCandidates(ctx context.Context, scheduleID, nikPrefi
 		JOIN program_schedules ps ON ps.id = pa.schedule_id
 		JOIN people p ON p.id = cn.person_id
 		LEFT JOIN LATERAL (SELECT identifier_type, normalized_value FROM person_sector_identifiers WHERE person_id = p.id LIMIT 1) psi ON true
-		WHERE pa.schedule_id = $1 AND p.nik LIKE $2 || '%'
+		WHERE pa.schedule_id = $1 AND CASE WHEN $2 ~ '[A-Z]' THEN strpos(upper(p.full_name), $2) > 0 ELSE p.nik LIKE $2 || '%' END
 			AND `+receivableAllocationPredicate+`
 			AND `+notPreviouslyReceivedPredicate+`
 			AND ($3 OR ps.regency_id::text = ANY($4))
 		ORDER BY p.nik, p.full_name
 		LIMIT $5
-	`, scheduleID, nikPrefix, scope.Unrestricted, scope.RegencyIDs, limit)
+	`, scheduleID, query, scope.Unrestricted, scope.RegencyIDs, limit)
 	if err != nil {
 		return nil, fmt.Errorf("suggest candidates: %w", err)
 	}
@@ -1295,12 +1337,19 @@ func previousReceiptError(ctx context.Context, tx pgx.Tx, personID, excludeSlotI
 }
 
 func (r *Repository) LinkSlot(ctx context.Context, actor auth.Principal, input LinkSlotInput, meta auth.ClientMeta, scope auth.RegencyScope) (DistributionSlot, error) {
-	tx, err := r.pool.Begin(ctx)
+	var slotID string
+	err := pgx.BeginFunc(ctx, r.pool, func(tx pgx.Tx) (err error) {
+		slotID, err = r.linkSlot(ctx, tx, actor, input, meta, scope)
+		return err
+	})
 	if err != nil {
-		return DistributionSlot{}, fmt.Errorf("begin link slot: %w", err)
+		return DistributionSlot{}, err
 	}
-	defer func() { _ = tx.Rollback(ctx) }()
+	return r.getSlotByID(ctx, slotID)
+}
 
+// linkSlot is LinkSlot inside a transaction; it returns the slot's id.
+func (r *Repository) linkSlot(ctx context.Context, tx pgx.Tx, actor auth.Principal, input LinkSlotInput, meta auth.ClientMeta, scope auth.RegencyScope) (string, error) {
 	var slotID, slotStatus string
 	if err := tx.QueryRow(ctx, `
 		SELECT ds.id::text, ds.status FROM distribution_slots ds
@@ -1309,28 +1358,28 @@ func (r *Repository) LinkSlot(ctx context.Context, actor auth.Principal, input L
 		FOR UPDATE OF ds
 	`, input.ScheduleID, input.SlotNumber, scope.Unrestricted, scope.RegencyIDs).Scan(&slotID, &slotStatus); err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
-			return DistributionSlot{}, ErrSlotNotFound
+			return "", ErrSlotNotFound
 		}
-		return DistributionSlot{}, fmt.Errorf("lock distribution slot: %w", err)
+		return "", fmt.Errorf("lock distribution slot: %w", err)
 	}
 	if slotStatus != "open" {
-		return DistributionSlot{}, ErrSlotNotOpen
+		return "", ErrSlotNotOpen
 	}
 
 	candidate, err := lockCandidateByNIK(ctx, tx, input.ScheduleID, input.NIK)
 	if err != nil {
-		return DistributionSlot{}, err
+		return "", err
 	}
 	if err := receivableCandidateError(candidate); err != nil {
-		return DistributionSlot{}, err
+		return "", err
 	}
 	if err := previousReceiptError(ctx, tx, candidate.PersonID, ""); err != nil {
-		return DistributionSlot{}, err
+		return "", err
 	}
 	allocationID, personID, programType := candidate.AllocationID, candidate.PersonID, candidate.ProgramType
 
 	if _, err := tx.Exec(ctx, `UPDATE people SET address=COALESCE(NULLIF($2,''),address), village=COALESCE(NULLIF($3,''),village), district=COALESCE(NULLIF($4,''),district), phone_number=COALESCE(NULLIF($5,''),phone_number), updated_at=now() WHERE id=$1`, personID, input.Address, input.Village, input.District, input.PhoneNumber); err != nil {
-		return DistributionSlot{}, fmt.Errorf("update person: %w", err)
+		return "", fmt.Errorf("update person: %w", err)
 	}
 	if input.SectorIdentifier != "" {
 		identifierType := "kusuka"
@@ -1341,7 +1390,7 @@ func (r *Repository) LinkSlot(ctx context.Context, actor auth.Principal, input L
 			INSERT INTO person_sector_identifiers(person_id,identifier_type,normalized_value,display_value) VALUES($1,$2,$3,$3)
 			ON CONFLICT (person_id,identifier_type) DO UPDATE SET normalized_value=EXCLUDED.normalized_value, display_value=EXCLUDED.display_value, updated_at=now()
 		`, personID, identifierType, input.SectorIdentifier); err != nil {
-			return DistributionSlot{}, fmt.Errorf("upsert sector identifier: %w", err)
+			return "", fmt.Errorf("upsert sector identifier: %w", err)
 		}
 	}
 
@@ -1350,24 +1399,21 @@ func (r *Repository) LinkSlot(ctx context.Context, actor auth.Principal, input L
 			// This constraint is (schedule_id, distribution_number), not an identifier — the slot's own
 			// FOR UPDATE lock above should make this unreachable in normal operation, so treat it as an
 			// unexpected infrastructure-level failure rather than a user-facing identifier conflict.
-			return DistributionSlot{}, fmt.Errorf("distribution number %d already allocated for schedule %s: %w", input.SlotNumber, input.ScheduleID, err)
+			return "", fmt.Errorf("distribution number %d already allocated for schedule %s: %w", input.SlotNumber, input.ScheduleID, err)
 		}
-		return DistributionSlot{}, fmt.Errorf("update package allocation: %w", err)
+		return "", fmt.Errorf("update package allocation: %w", err)
 	}
-	if _, err := tx.Exec(ctx, `UPDATE distribution_slots SET allocation_id=$2, recipient_person_id=$3, status='linked', updated_at=now() WHERE id=$1`, slotID, allocationID, personID); err != nil {
-		return DistributionSlot{}, fmt.Errorf("link distribution slot: %w", err)
+	if _, err := tx.Exec(ctx, `UPDATE distribution_slots SET allocation_id=$2, recipient_person_id=$3, status='linked', substitute=CASE WHEN substitute THEN NULL ELSE substitute END, updated_at=now() WHERE id=$1`, slotID, allocationID, personID); err != nil {
+		return "", fmt.Errorf("link distribution slot: %w", err)
 	}
 	if err := r.queueMediaMovesForSlot(ctx, tx, slotID); err != nil {
-		return DistributionSlot{}, err
+		return "", err
 	}
 
 	if err := audit.Record(ctx, tx, audit.Event{ActorUserID: actor.UserID, Action: "distribution.slot_linked", ResourceType: "distribution_slot", ResourceID: slotID, Metadata: map[string]any{"allocation_id": allocationID, "slot_number": input.SlotNumber}, IPAddress: meta.IPAddress, UserAgent: meta.UserAgent}); err != nil {
-		return DistributionSlot{}, err
+		return "", err
 	}
-	if err := tx.Commit(ctx); err != nil {
-		return DistributionSlot{}, fmt.Errorf("commit link slot: %w", err)
-	}
-	return r.getSlotByID(ctx, slotID)
+	return slotID, nil
 }
 
 func (r *Repository) UpdateRecipient(ctx context.Context, actor auth.Principal, input UpdateRecipientInput, meta auth.ClientMeta, scope auth.RegencyScope) (DistributionSlot, error) {
@@ -1470,76 +1516,88 @@ func staleSlotBA(ctx context.Context, tx pgx.Tx, scheduleID, slotID string) erro
 }
 
 func (r *Repository) ReplaceRecipient(ctx context.Context, actor auth.Principal, input ReplaceRecipientInput, meta auth.ClientMeta, scope auth.RegencyScope) (DistributionSlot, error) {
-	tx, err := r.pool.Begin(ctx)
+	var slotID string
+	err := pgx.BeginFunc(ctx, r.pool, func(tx pgx.Tx) (err error) {
+		slotID, err = r.replaceRecipient(ctx, tx, actor, input, meta, scope)
+		return err
+	})
 	if err != nil {
-		return DistributionSlot{}, fmt.Errorf("begin recipient replacement: %w", err)
+		return DistributionSlot{}, err
 	}
-	defer func() { _ = tx.Rollback(ctx) }()
+	return r.getSlotByID(ctx, slotID)
+}
 
+// replaceRecipient is ReplaceRecipient inside a transaction; it returns the slot's id.
+func (r *Repository) replaceRecipient(ctx context.Context, tx pgx.Tx, actor auth.Principal, input ReplaceRecipientInput, meta auth.ClientMeta, scope auth.RegencyScope) (string, error) {
 	var slotID, status string
 	var oldAllocationID, oldPersonID *string
-	err = tx.QueryRow(ctx, `
+	err := tx.QueryRow(ctx, `
 		SELECT ds.id::text,ds.status,ds.allocation_id::text,ds.recipient_person_id::text
 		FROM distribution_slots ds JOIN program_schedules ps ON ps.id=ds.schedule_id
 		WHERE ds.schedule_id=$1 AND ds.slot_number=$2 AND ($3 OR ps.regency_id::text=ANY($4))
 		FOR UPDATE OF ds
 	`, input.ScheduleID, input.SlotNumber, scope.Unrestricted, scope.RegencyIDs).Scan(&slotID, &status, &oldAllocationID, &oldPersonID)
 	if errors.Is(err, pgx.ErrNoRows) {
-		return DistributionSlot{}, ErrSlotNotFound
+		return "", ErrSlotNotFound
 	}
 	if err != nil {
-		return DistributionSlot{}, fmt.Errorf("lock recipient replacement slot: %w", err)
+		return "", fmt.Errorf("lock recipient replacement slot: %w", err)
 	}
 	if status == "completed" {
-		return DistributionSlot{}, ErrAlreadyCompleted
+		return "", ErrAlreadyCompleted
 	}
 	if status != "linked" || oldAllocationID == nil || oldPersonID == nil {
-		return DistributionSlot{}, ErrRecipientNotLinked
+		return "", ErrRecipientNotLinked
 	}
 
 	reason := strings.TrimSpace(input.Reason)
 	if reason == "" {
-		return DistributionSlot{}, ErrReplacementReasonRequired
+		return "", ErrReplacementReasonRequired
 	}
 
+	before, err := readConfirmation(ctx, tx, slotID)
+	if err != nil {
+		return "", err
+	}
 	newAllocationID, newPersonID, programType, origin, err := r.resolveReplacementAllocation(ctx, tx, input, *oldAllocationID)
 	if err != nil {
-		return DistributionSlot{}, err
+		return "", err
 	}
 	if err := previousReceiptError(ctx, tx, newPersonID, slotID); err != nil {
-		return DistributionSlot{}, err
+		return "", err
 	}
 	if err := updateRecipientDetails(ctx, tx, newPersonID, programType, input.Address, input.Village, input.District, input.PhoneNumber, input.SectorIdentifier); err != nil {
-		return DistributionSlot{}, err
+		return "", err
 	}
 	// The original allocation is released from the slot and marked replaced, so it stops appearing
 	// as the recipient of this number while remaining visible in Data Penerima and reports as a
 	// replaced allocation rather than disappearing entirely.
 	if _, err := tx.Exec(ctx, `UPDATE package_allocations SET distribution_number=NULL,status='replaced',actual_recipient_person_id=NULL,updated_at=now() WHERE id=$1`, *oldAllocationID); err != nil {
-		return DistributionSlot{}, fmt.Errorf("release previous allocation: %w", err)
+		return "", fmt.Errorf("release previous allocation: %w", err)
 	}
 	if _, err := tx.Exec(ctx, `UPDATE package_allocations SET distribution_number=$2,status='ready',actual_recipient_person_id=$3,updated_at=now() WHERE id=$1`, newAllocationID, input.SlotNumber, newPersonID); err != nil {
-		return DistributionSlot{}, fmt.Errorf("assign replacement allocation: %w", err)
+		return "", fmt.Errorf("assign replacement allocation: %w", err)
 	}
 	if _, err := tx.Exec(ctx, `UPDATE distribution_slots SET allocation_id=$2,recipient_person_id=$3,updated_at=now() WHERE id=$1`, slotID, newAllocationID, newPersonID); err != nil {
-		return DistributionSlot{}, fmt.Errorf("replace slot recipient: %w", err)
+		return "", fmt.Errorf("replace slot recipient: %w", err)
+	}
+	// A substitute picked wrong and corrected is still a substitute.
+	if err := resetConfirmation(ctx, tx, slotID, input.Substitute || said(before.Substitute)); err != nil {
+		return "", err
 	}
 	if _, err := tx.Exec(ctx, `
 		INSERT INTO recipient_replacements(distribution_slot_id,old_allocation_id,old_person_id,new_allocation_id,new_person_id,origin,reason,replaced_by)
 		VALUES($1,$2,$3,$4,$5,$6,$7,NULLIF($8,'')::uuid)
 	`, slotID, *oldAllocationID, *oldPersonID, newAllocationID, newPersonID, origin, reason, actor.UserID); err != nil {
-		return DistributionSlot{}, fmt.Errorf("record recipient replacement: %w", err)
+		return "", fmt.Errorf("record recipient replacement: %w", err)
 	}
 	if err := r.queueMediaMovesForSlot(ctx, tx, slotID); err != nil {
-		return DistributionSlot{}, err
+		return "", err
 	}
-	if err := audit.Record(ctx, tx, audit.Event{ActorUserID: actor.UserID, Action: "distribution.recipient_replaced", ResourceType: "distribution_slot", ResourceID: slotID, Metadata: map[string]any{"old_allocation_id": *oldAllocationID, "new_allocation_id": newAllocationID, "old_person_id": *oldPersonID, "new_person_id": newPersonID, "origin": origin, "reason": reason}, IPAddress: meta.IPAddress, UserAgent: meta.UserAgent}); err != nil {
-		return DistributionSlot{}, err
+	if err := audit.Record(ctx, tx, audit.Event{ActorUserID: actor.UserID, Action: "distribution.recipient_replaced", ResourceType: "distribution_slot", ResourceID: slotID, Metadata: map[string]any{"old_allocation_id": *oldAllocationID, "new_allocation_id": newAllocationID, "old_person_id": *oldPersonID, "new_person_id": newPersonID, "origin": origin, "reason": reason, "substitute": input.Substitute}, IPAddress: meta.IPAddress, UserAgent: meta.UserAgent}); err != nil {
+		return "", err
 	}
-	if err := tx.Commit(ctx); err != nil {
-		return DistributionSlot{}, fmt.Errorf("commit recipient replacement: %w", err)
-	}
-	return r.getSlotByID(ctx, slotID)
+	return slotID, nil
 }
 
 // resolveReplacementAllocation decides which allocation the replacement recipient will hold.

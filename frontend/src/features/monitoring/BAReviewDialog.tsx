@@ -7,8 +7,10 @@ import { Dialog, DialogContent, DialogDescription, DialogTitle } from '@/compone
 import { Input } from '@/components/ui/input';
 import { useCan } from '@/lib/permissions';
 import { cn } from '@/lib/utils';
-import { approveBA, monitoringKey, requestBARevision, useBAItems } from './api';
+import { approveBA, monitoringKey, requestBARevision, useBAItems, useQuickReasons } from './api';
+import { ApproveAllConfirm, ReasonChips, ShortcutHelp, togglePhrase } from './QuickActions';
 import { BADocument } from './BADocument';
+import { prefetchPdfPages } from './pdfPages';
 import { useRotateFile } from './useRotateFile';
 import type { ZoomHandle } from './ZoomableImage';
 import { baLabel, baSourceLabels, type BAItem } from './types';
@@ -24,8 +26,12 @@ function StateBadge({ item }: { item: BAItem }) {
     : <span className="rounded bg-destructive px-1.5 text-[11px] font-semibold text-white">Revisi</span>;
 }
 
+/** What names an item in the list: its date, or the recipient of a BA Perorangan. */
+const itemTitle = (item: BAItem) => (item.individual ? `#${item.individual.slot_number} ${item.recipient ?? ''}`.trim() : formatDate(item.date));
+
 /**
- * Check of one BA type of a kabupaten: its uploads (per date) on the left,
+ * Check of one BA type of a kabupaten: its uploads (per date; BA Perorangan
+ * per recipient, from slot 1 to the last) on the left,
  * the document in the middle, the check on the right. A approves the shown
  * BA; a revision tells the uploader and the kabupaten's leaders.
  */
@@ -37,9 +43,15 @@ export function BAReviewDialog({ scheduleId, type, regencyName, onClose }: { sch
   const [index, setIndex] = useState(0);
   const [reason, setReason] = useState('');
   const [flagging, setFlagging] = useState(false);
+  const reasonData = useQuickReasons().data;
+  const baReasons = [...new Set([...(reasonData?.by_slot.ba ?? []), ...(reasonData?.photo ?? [])])];
+  const [cursor, setCursor] = useState(0);
+  const [confirmAll, setConfirmAll] = useState(false);
+  const [help, setHelp] = useState(false);
   const rotation = useRotateFile(scheduleId);
   const zoom = useRef<ZoomHandle>(null);
-  useEffect(() => { setIndex(0); setReason(''); setFlagging(false); }, [scheduleId, type]);
+  useEffect(() => { setIndex(0); setReason(''); setFlagging(false); setConfirmAll(false); }, [scheduleId, type]);
+  useEffect(() => { setReason(''); setFlagging(false); }, [index]);
 
   const list = items.data ?? [];
   const current = list[Math.min(index, Math.max(list.length - 1, 0))];
@@ -47,12 +59,27 @@ export function BAReviewDialog({ scheduleId, type, regencyName, onClose }: { sch
   const focusRotation = rotation.focus;
   useEffect(() => focusRotation('ba', current?.key), [focusRotation, current?.key]);
   const fresh = list.filter((item) => !item.review);
+  // A BA Perorangan run opens on the first one still to check.
+  const individual = type === 'individual';
+  const loaded = items.isSuccess;
+  useEffect(() => {
+    if (individual && loaded) setIndex(Math.max(list.findIndex((item) => !item.review), 0));
+    // Only once the list is there, not after each check.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [individual, loaded, scheduleId]);
+  // The next recipient's page is drawn ahead, so moving on is instant.
+  const following = individual ? list[index + 1] : undefined;
+  useEffect(() => {
+    if (following?.individual) void prefetchPdfPages(queryClient, following.content_url, following.individual);
+  }, [queryClient, following?.key, following?.content_url, following?.individual]);
+  const currentRow = useRef<HTMLButtonElement>(null);
+  useEffect(() => { currentRow.current?.scrollIntoView?.({ block: 'nearest' }); }, [index, current?.key]);
   const refresh = () => void queryClient.invalidateQueries({ queryKey: [...monitoringKey] });
   // On to the next BA still to check after this one (skipped ones come last).
   const next = () => { const i = nextOpenIndex(list.length, index, (j) => j !== index && !list[j].review); if (i >= 0) setIndex(i); };
   const approve = useMutation({
     mutationFn: (keys: string[]) => approveBA(scheduleId, keys),
-    onSuccess: () => { refresh(); next(); },
+    onSuccess: () => { setConfirmAll(false); refresh(); next(); },
     onError: (e) => toast.error(e.message),
   });
   const revise = useMutation({
@@ -69,20 +96,37 @@ export function BAReviewDialog({ scheduleId, type, regencyName, onClose }: { sch
     if (!open) return;
     const onKey = (event: KeyboardEvent) => {
       const target = event.target as HTMLElement;
-      if (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA') return;
-      if (event.key === 'ArrowDown' || event.key === 'ArrowRight') setIndex((i) => Math.min(i + 1, list.length - 1));
-      else if (event.key === 'ArrowUp' || event.key === 'ArrowLeft') setIndex((i) => Math.max(i - 1, 0));
-      else if ((event.key === 'a' || event.key === 'A') && canApprove && !busy) approve.mutate([current.key]);
-      else if ((event.key === 'r' || event.key === 'R') && canRotate) rotation.rotate('ba', current.key, event.shiftKey ? -90 : 90, current.mime_type.startsWith('image/') ? 'image' : 'pdf');
-      else if (event.key === '+' || event.key === '=') zoom.current?.zoomIn();
-      else if (event.key === '-') zoom.current?.zoomOut();
-      else if (event.key === '0') zoom.current?.reset();
+      // Browser shortcuts (Ctrl+R, Ctrl+A) stay the browser's.
+      if (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || event.ctrlKey || event.metaKey || event.altKey) return;
+      const key = event.key.length === 1 ? event.key.toLowerCase() : event.key;
+      const kind = current?.mime_type.startsWith('image/') ? 'image' : 'pdf';
+      if (confirmAll) {
+        if (key === 'Enter' && !busy) approve.mutate(fresh.map((item) => item.key));
+        else if (key === 'Escape') setConfirmAll(false);
+        else return;
+      } else if (help && (key === 'Escape' || key === '?')) setHelp(false);
+      else if (flagging && key === 'Escape') setFlagging(false);
+      else if (flagging && (key === 'ArrowUp' || key === 'ArrowDown') && baReasons.length) setCursor((c) => (c + (key === 'ArrowDown' ? 1 : baReasons.length - 1)) % baReasons.length);
+      else if (flagging && key === ' ' && baReasons[cursor]) setReason((value) => togglePhrase(value, baReasons[cursor]));
+      else if (flagging && key === 'Enter' && event.shiftKey && reason.trim() && !busy) revise.mutate();
+      else if (key === 'ArrowDown' || key === 'ArrowRight') setIndex((i) => Math.min(i + 1, list.length - 1));
+      else if (key === 'ArrowUp' || key === 'ArrowLeft') setIndex((i) => Math.max(i - 1, 0));
+      else if (key === 'a' && event.shiftKey && canReview && fresh.length > 0 && !busy) setConfirmAll(true);
+      else if (key === 'a' && canApprove && !busy) approve.mutate([current.key]);
+      else if (key === 'q' && canRotate) rotation.rotate('ba', current.key, -90, kind);
+      else if (key === 'e' && canRotate) rotation.rotate('ba', current.key, 90, kind);
+      else if (key === 'r' && !event.repeat && canReview && current) { setFlagging((on) => !on); setCursor(0); }
+      else if (key === '?') setHelp(true);
+      else if (key === '+' || key === '=') zoom.current?.zoomIn();
+      else if (key === '-') zoom.current?.zoomOut();
+      else if (key === '0') zoom.current?.reset();
       else return;
       event.preventDefault();
+      event.stopPropagation();
     };
     window.addEventListener('keydown', onKey, true);
     return () => window.removeEventListener('keydown', onKey, true);
-  }, [open, list.length, canApprove, canRotate, rotation, busy, current, approve]);
+  });
 
   return <Dialog open={open} onOpenChange={(value) => { if (!value) onClose(); }}>
     <DialogContent className="flex h-dvh w-screen max-w-none flex-col gap-0 overflow-hidden rounded-none p-0 ring-0 sm:max-w-none">
@@ -96,13 +140,13 @@ export function BAReviewDialog({ scheduleId, type, regencyName, onClose }: { sch
         : <div className="grid min-h-0 flex-1 lg:grid-cols-[15rem_minmax(0,1fr)_20rem]">
           <ul className="min-h-0 overflow-y-auto border-r p-2" aria-label="Dokumen BA">
             {list.map((item, i) => <li key={item.key}>
-              <button type="button" onClick={() => setIndex(i)} className={cn('mb-1 w-full rounded-md px-2.5 py-2 text-left text-sm hover:bg-muted', i === index && 'bg-muted ring-1 ring-primary/40')}>
-                <span className="flex items-center justify-between gap-2"><span className="font-medium">{formatDate(item.date)}</span><StateBadge item={item} /></span>
-                <span className="block truncate text-xs text-muted-foreground">{baSourceLabels[item.source]}</span>
+              <button ref={i === index ? currentRow : undefined} type="button" onClick={() => setIndex(i)} aria-current={i === index} className={cn('mb-1 w-full rounded-md px-2.5 py-2 text-left text-sm hover:bg-muted', i === index && 'bg-muted ring-1 ring-primary/40')}>
+                <span className="flex items-center justify-between gap-2"><span className="min-w-0 truncate font-medium">{itemTitle(item)}</span><StateBadge item={item} /></span>
+                <span className="block truncate text-xs text-muted-foreground">{item.individual ? `${formatDate(item.date)} · ` : ''}{baSourceLabels[item.source]}</span>
               </button>
             </li>)}
           </ul>
-          <div className="relative flex min-h-0 bg-neutral-900">{current ? <>
+          <div className="relative flex min-h-0 bg-neutral-900"><ShortcutHelp open={help} onClose={() => setHelp(false)} />{current ? <>
             <BADocument ref={zoom} key={current.key} item={{ ...current, content_url: rotation.src('ba', current.key, current.content_url) }}
               rotation={rotation.angle('ba', current.key)} rotating={rotation.saving('ba', current.key)}
               onRotate={canRotate ? (delta) => rotation.rotate('ba', current.key, delta, current.mime_type.startsWith('image/') ? 'image' : 'pdf') : undefined} />
@@ -110,7 +154,8 @@ export function BAReviewDialog({ scheduleId, type, regencyName, onClose }: { sch
           <aside className="flex min-h-0 flex-col border-l">
             {current ? <div className="min-h-0 flex-1 space-y-3 overflow-y-auto p-4 text-sm">
               <div>
-                <p className="font-medium">{current.label} · {formatDate(current.date)}</p>
+                <p className="font-medium">{current.label} · {itemTitle(current)}</p>
+                {current.individual ? <p className="text-xs text-muted-foreground">{formatDate(current.date)} · {index + 1} dari {list.length}</p> : null}
                 <p className="text-xs text-muted-foreground">{baSourceLabels[current.source]} · diunggah {current.uploaded_by || '-'}, {formatTime(current.uploaded_at)}</p>
               </div>
               {current.review ? <p className={cn('rounded-md px-2 py-1 text-xs', current.review.status === 'approved' ? 'bg-emerald-50 text-emerald-900 dark:bg-emerald-950/40 dark:text-emerald-200' : 'bg-destructive/10 text-destructive')}>
@@ -119,8 +164,10 @@ export function BAReviewDialog({ scheduleId, type, regencyName, onClose }: { sch
               <p className="text-xs text-muted-foreground">Periksa tanda tangan, stempel, tanggal, dan isi. Dokumen yang diganti lapangan perlu dicek ulang.</p>
             </div> : null}
             {canReview && current ? <div className="space-y-2 border-t p-3">
-              {flagging ? <div className="space-y-2 rounded-lg bg-destructive/5 p-2.5">
-                <Input autoFocus value={reason} maxLength={300} placeholder="Alasan, mis. stempel dinas belum ada" aria-label="Alasan revisi BA" onChange={(e) => setReason(e.target.value)} />
+              {confirmAll ? <ApproveAllConfirm count={fresh.length} what="BA baru" busy={busy} onCancel={() => setConfirmAll(false)} onConfirm={() => approve.mutate(fresh.map((item) => item.key))} />
+              : flagging ? <div className="space-y-2 rounded-lg bg-destructive/5 p-2.5">
+                <ReasonChips options={baReasons} value={reason} cursor={cursor} onChange={setReason} />
+                <Input value={reason} maxLength={300} placeholder="Alasan lain, mis. stempel dinas belum ada" aria-label="Alasan revisi BA" onChange={(e) => setReason(e.target.value)} />
                 <p className="text-xs">Pengunggah dan leader kabupaten mendapat notifikasi.</p>
                 <div className="flex gap-2">
                   <Button variant="outline" size="sm" className="flex-1" onClick={() => setFlagging(false)} disabled={busy}>Batal</Button>
@@ -130,10 +177,10 @@ export function BAReviewDialog({ scheduleId, type, regencyName, onClose }: { sch
                 <Button className="w-full" disabled={busy || !canApprove} onClick={() => approve.mutate([current.key])} title="Pintasan: A"><Check />{current.review?.status === 'approved' ? 'Sudah disetujui' : 'Setujui BA ini'}</Button>
                 <div className="flex gap-2">
                   <Button variant="outline" className="flex-1" disabled={busy} onClick={() => setFlagging(true)}><Flag />Minta revisi</Button>
-                  <Button variant="outline" className="flex-1" disabled={busy || fresh.length === 0} onClick={() => approve.mutate(fresh.map((item) => item.key))}><CheckCheck />Setujui {fresh.length || ''} baru</Button>
+                  <Button variant="outline" className="flex-1" disabled={busy || fresh.length === 0} onClick={() => setConfirmAll(true)}><CheckCheck />Setujui {fresh.length || ''} baru</Button>
                 </div>
               </>}
-              <p className="text-center text-[11px] text-muted-foreground">↑ ↓ ganti dokumen · A setujui · R putar · scroll zoom</p>
+              <p className="text-center text-[11px] text-muted-foreground">↑ ↓ dokumen · Q/E putar · R revisi · A setujui · ? bantuan</p>
             </div> : null}
           </aside>
         </div>}
