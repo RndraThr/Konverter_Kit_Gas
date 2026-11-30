@@ -1083,35 +1083,51 @@ func (r *Repository) listSlotDocumentation(ctx context.Context, distributionSlot
 		if err := rows.Scan(&summary.ID, &summary.Code, &summary.Label, &summary.Stage, &summary.Status, &summary.Required, &summary.MinFiles, &summary.MaxFiles, &summary.InputSource, &summary.MediaKind, &summary.RequireLocation, &summary.RequireCapturedAt); err != nil {
 			return nil, fmt.Errorf("scan slot documentation: %w", err)
 		}
-		files, err := r.listMediaFiles(ctx, summary.ID)
-		if err != nil {
-			return nil, err
-		}
-		summary.Files = files
 		summaries = append(summaries, summary)
 	}
-	return summaries, rows.Err()
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("list slot documentation: %w", err)
+	}
+	// The connection goes back before the files are read: asking the pool for
+	// a second one while holding the first stalls every request once enough
+	// of them run at the same time.
+	rows.Close()
+	ids := make([]string, len(summaries))
+	for i := range summaries {
+		ids[i] = summaries[i].ID
+	}
+	files, err := r.listMediaFiles(ctx, ids)
+	if err != nil {
+		return nil, err
+	}
+	for i := range summaries {
+		summaries[i].Files = files[summaries[i].ID]
+	}
+	return summaries, nil
 }
 
-// listMediaFiles is a minimal stand-in for the shared media-listing helper Task 8 introduces;
-// it exists so this file compiles in isolation while POS Mesin lands ahead of the other POS stations.
-func (r *Repository) listMediaFiles(ctx context.Context, documentationSlotID string) ([]MediaFile, error) {
+// listMediaFiles reads the accepted files of several documentation slots in
+// one query, keyed by documentation slot and oldest first.
+func (r *Repository) listMediaFiles(ctx context.Context, documentationSlotIDs []string) (map[string][]MediaFile, error) {
+	files := map[string][]MediaFile{}
+	if len(documentationSlotIDs) == 0 {
+		return files, nil
+	}
 	rows, err := r.pool.Query(ctx, `
 		SELECT id::text, documentation_slot_id::text, storage_key::text, original_filename, mime_type, byte_size, source, captured_at, latitude, longitude, status, storage_state, storage_last_error, uploaded_at, content_version
-		FROM media_files WHERE documentation_slot_id=$1 AND status='accepted' ORDER BY uploaded_at
-	`, documentationSlotID)
+		FROM media_files WHERE documentation_slot_id=ANY($1::uuid[]) AND status='accepted' ORDER BY uploaded_at
+	`, documentationSlotIDs)
 	if err != nil {
 		return nil, fmt.Errorf("list media files: %w", err)
 	}
 	defer rows.Close()
-	var files []MediaFile
 	for rows.Next() {
 		var file MediaFile
 		if err := rows.Scan(&file.ID, &file.SlotID, &file.StorageKey, &file.OriginalFilename, &file.MimeType, &file.ByteSize, &file.Source, &file.CapturedAt, &file.Latitude, &file.Longitude, &file.Status, &file.StorageState, &file.StorageLastError, &file.UploadedAt, &file.ContentVersion); err != nil {
 			return nil, fmt.Errorf("scan media file: %w", err)
 		}
 		file.ContentURL = MediaContentURL(file.ID, file.ContentVersion)
-		files = append(files, file)
+		files[file.SlotID] = append(files[file.SlotID], file)
 	}
 	return files, rows.Err()
 }
