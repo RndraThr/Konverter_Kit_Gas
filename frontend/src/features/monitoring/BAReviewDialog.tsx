@@ -52,7 +52,7 @@ export function BAReviewDialog({ scheduleId, type, regencyName, onClose }: { sch
   const next = () => { const i = nextOpenIndex(list.length, index, (j) => j !== index && !list[j].review); if (i >= 0) setIndex(i); };
   const approve = useMutation({
     mutationFn: (keys: string[]) => approveBA(scheduleId, keys),
-    onSuccess: (_, keys) => { toast.success(keys.length === 1 ? 'BA disetujui' : `${keys.length} BA disetujui`); refresh(); next(); },
+    onSuccess: () => { refresh(); next(); },
     onError: (e) => toast.error(e.message),
   });
   const revise = useMutation({
