@@ -10,6 +10,7 @@ import (
 	"strings"
 
 	"konkit/internal/auth"
+	"konkit/internal/ink"
 	"konkit/internal/textnorm"
 )
 
@@ -104,7 +105,11 @@ func (s *SignatoryService) OpenAsset(ctx context.Context, scheduleID, role, kind
 	if strings.TrimSpace(scheduleID) == "" || !validSignatoryRole(role) || !validSignatoryKind(kind) {
 		return nil, ErrInvalidInput
 	}
-	return s.repository.OpenSignatoryAsset(ctx, strings.TrimSpace(scheduleID), role, kind, scope)
+	image, err := s.repository.OpenSignatoryAsset(ctx, strings.TrimSpace(scheduleID), role, kind, scope)
+	if err == nil && kind == SignatoryKindSignature {
+		image = ink.Blue(image)
+	}
+	return image, err
 }
 
 // normalizeSignatoryPNG menyimpan ulang gambar sebagai PNG 8-bit RGBA tanpa

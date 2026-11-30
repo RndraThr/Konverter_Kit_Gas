@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"konkit/internal/auth"
+	"konkit/internal/ink"
 )
 
 func signaturePNG(t *testing.T, width, height int) []byte {
@@ -84,8 +85,8 @@ func TestIntegrationRecipientSignature(t *testing.T) {
 		t.Fatal("slot does not report the signature")
 	}
 	content, err := service.OpenRecipientSignature(ctx, fixture.scheduleID, fixture.slotNumber, scope)
-	if err != nil || !bytes.Equal(content.ImagePNG, image) {
-		t.Fatalf("open signature err=%v same=%v", err, bytes.Equal(content.ImagePNG, image))
+	if err != nil || !bytes.Equal(content.ImagePNG, ink.Blue(image)) {
+		t.Fatalf("open signature err=%v same=%v", err, bytes.Equal(content.ImagePNG, ink.Blue(image)))
 	}
 
 	// Another person on the slot: the old signature is ignored.
