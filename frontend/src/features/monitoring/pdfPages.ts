@@ -49,9 +49,13 @@ export function usePdfPages(source: PdfSource | null) {
     staleTime: 5 * 60_000,
     // A rotated PDF: the old pages stay until the new ones are drawn.
     placeholderData: keepPreviousData,
+    // A BA Perorangan run is hundreds of large pages: only those around are kept.
+    gcTime: source?.individual ? 60_000 : undefined,
   });
 }
 
 /** Draws a PDF ahead (e.g. just rotated) so showing it is instant. */
-export const prefetchPdfPages = (queryClient: QueryClient, contentURL: string) =>
-  queryClient.prefetchQuery({ queryKey: pdfPagesKey({ content_url: contentURL }), queryFn: loadPages({ content_url: contentURL }), staleTime: 5 * 60_000 });
+export const prefetchPdfPages = (queryClient: QueryClient, contentURL: string, individual?: BAItem['individual']) => {
+  const source = { content_url: contentURL, individual };
+  return queryClient.prefetchQuery({ queryKey: pdfPagesKey(source), queryFn: loadPages(source), staleTime: 5 * 60_000 });
+};

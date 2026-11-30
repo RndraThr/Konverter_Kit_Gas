@@ -7,7 +7,10 @@ import { Label } from '@/components/ui/label';
 import { cn } from '@/lib/utils';
 import { todayWIB, useActivityCells, useActivitySignals } from './api';
 import { ActivityReviewDialog } from './ActivityReviewDialog';
-import { activityCellState, activityTypes, phaseInfo, type ActivityCell, type ActivityCellState, type Overview } from './types';
+import { activityCellState, activityTypes as allActivityTypes, phaseInfo, supportingDocs, type ActivityCell, type ActivityCellState, type Overview } from './types';
+
+// Dokumen Pendukung is checked with the BA.
+const activityTypes = allActivityTypes.filter((type) => type.code !== supportingDocs);
 
 const cellTone: Record<ActivityCellState, string> = {
   revision: 'bg-destructive/10 text-destructive hover:bg-destructive/20',
@@ -67,12 +70,12 @@ export function ActivitiesPanel({ overview, userId, scheduleId, activity, onOpen
         <Checkbox checked={onlyMine} onCheckedChange={(checked) => setOnlyMine(checked === true)} />Hanya kabupaten saya ({mine.length})
       </Label> : null}
     </div>
-    <Card className="overflow-x-auto p-0">
+    <Card className="max-h-[calc(100dvh-13rem)] overflow-auto p-0">
       <table className="w-full border-collapse text-sm">
         <thead>
-          <tr className="border-b bg-muted/40 text-xs">
-            <th className="sticky left-0 z-10 bg-muted px-3 py-2 text-left font-medium">Kabupaten</th>
-            {activityTypes.map((type) => <th key={type.code} title={type.label} className="px-1 py-2 text-center font-medium whitespace-nowrap">
+          <tr className="border-b text-xs">
+            <th className="sticky top-0 left-0 z-30 bg-muted px-3 py-2 text-left font-medium">Kabupaten</th>
+            {activityTypes.map((type) => <th key={type.code} title={type.label} className="sticky top-0 z-20 bg-muted px-1 py-2 text-center font-medium whitespace-nowrap">
               <span className={cn('mx-auto mb-1 block h-1 w-6 rounded-full', phaseInfo(type.phase)?.dot)} />{type.short}
             </th>)}
           </tr>

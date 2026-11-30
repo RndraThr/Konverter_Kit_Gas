@@ -103,6 +103,7 @@ type distributionDateRepository interface {
 type extraSlotRepository interface {
 	AddExtraSlot(ctx context.Context, actor auth.Principal, input ExtraSlotInput, meta auth.ClientMeta, scope auth.RegencyScope) (DistributionSlot, error)
 	RemoveExtraSlot(ctx context.Context, actor auth.Principal, input ExtraSlotInput, meta auth.ClientMeta, scope auth.RegencyScope) (DistributionSlot, error)
+	SetConfirmation(ctx context.Context, actor auth.Principal, input ConfirmationInput, meta auth.ClientMeta, scope auth.RegencyScope) (DistributionSlot, error)
 }
 
 type Service struct {
@@ -195,6 +196,21 @@ func (s *Service) RemoveExtraSlot(ctx context.Context, actor auth.Principal, inp
 	return s.extraSlotRepository.RemoveExtraSlot(ctx, actor, input, meta, scope)
 }
 
+// SetConfirmation saves the POS Dokumen confirmation (occupation, representative, land owner).
+func (s *Service) SetConfirmation(ctx context.Context, actor auth.Principal, input ConfirmationInput, meta auth.ClientMeta, scope auth.RegencyScope) (DistributionSlot, error) {
+	input.ScheduleID = strings.TrimSpace(input.ScheduleID)
+	if input.ScheduleID == "" {
+		return DistributionSlot{}, ErrScheduleRequired
+	}
+	if input.SlotNumber < 1 {
+		return DistributionSlot{}, ErrSlotNumberRequired
+	}
+	if s.extraSlotRepository == nil {
+		return DistributionSlot{}, ErrSlotNotFound
+	}
+	return s.extraSlotRepository.SetConfirmation(ctx, actor, input, meta, scope)
+}
+
 func normalizeExtraSlotInput(input *ExtraSlotInput) error {
 	input.ScheduleID = strings.TrimSpace(input.ScheduleID)
 	input.Code = strings.TrimSpace(input.Code)
@@ -258,13 +274,18 @@ func (s *Service) SearchCandidate(ctx context.Context, scheduleID, nik string, s
 }
 
 func (s *Service) SuggestCandidates(ctx context.Context, scheduleID, nikPrefix string, scope auth.RegencyScope) ([]CandidateMatch, error) {
-	scheduleID, nikPrefix = strings.TrimSpace(scheduleID), stripNonDigits.ReplaceAllString(nikPrefix, "")
+	scheduleID, nikPrefix = strings.TrimSpace(scheduleID), strings.Join(strings.Fields(strings.ToUpper(nikPrefix)), " ")
+	// With a letter it is (part of) a name, else the first digits of a NIK.
+	byName := strings.ContainsFunc(nikPrefix, unicode.IsLetter)
+	if !byName {
+		nikPrefix = stripNonDigits.ReplaceAllString(nikPrefix, "")
+	}
 	if scheduleID == "" {
 		return nil, ErrScheduleRequired
 	}
 	// An empty or short prefix is allowed so the picker can list receivable candidates as soon as
 	// the officer focuses the field; the limit keeps that first list small.
-	if len(nikPrefix) > 16 {
+	if (!byName && len(nikPrefix) > 16) || len(nikPrefix) > 100 {
 		return nil, ErrQueryRequired
 	}
 	if s.posDokumenRepository == nil {
@@ -352,30 +373,39 @@ func (s *Service) UpdateRecipient(ctx context.Context, actor auth.Principal, inp
 }
 
 func (s *Service) ReplaceRecipient(ctx context.Context, actor auth.Principal, input ReplaceRecipientInput, meta auth.ClientMeta, scope auth.RegencyScope) (DistributionSlot, error) {
-	input.ScheduleID = strings.TrimSpace(input.ScheduleID)
-	if input.ScheduleID == "" {
-		return DistributionSlot{}, ErrScheduleRequired
-	}
-	if input.SlotNumber < 1 {
-		return DistributionSlot{}, ErrSlotNumberRequired
-	}
-	input.NIK = stripNonDigits.ReplaceAllString(input.NIK, "")
-	if len(input.NIK) != 16 {
-		return DistributionSlot{}, ErrNIKInvalid
-	}
-	input.FullName = textnorm.BusinessUpper(input.FullName)
-	input.Reason = strings.TrimSpace(input.Reason)
-	if input.Reason == "" {
-		return DistributionSlot{}, ErrReplacementReasonRequired
-	}
-	input.Address, input.Village, input.District, input.PhoneNumber, input.SectorIdentifier = normalizeRecipientFields(input.Address, input.Village, input.District, input.PhoneNumber, input.SectorIdentifier)
-	if !validPhoneNumber(input.PhoneNumber) {
-		return DistributionSlot{}, ErrPhoneInvalid
+	if err := normalizeReplacement(&input); err != nil {
+		return DistributionSlot{}, err
 	}
 	if s.posDokumenRecipient == nil {
 		return DistributionSlot{}, errors.New("distribution POS Dokumen is unavailable")
 	}
 	return s.posDokumenRecipient.ReplaceRecipient(ctx, actor, input, meta, scope)
+}
+
+// normalizeReplacement cleans and checks the form of a recipient put in the
+// place of another one.
+func normalizeReplacement(input *ReplaceRecipientInput) error {
+	input.ScheduleID = strings.TrimSpace(input.ScheduleID)
+	if input.ScheduleID == "" {
+		return ErrScheduleRequired
+	}
+	if input.SlotNumber < 1 {
+		return ErrSlotNumberRequired
+	}
+	input.NIK = stripNonDigits.ReplaceAllString(input.NIK, "")
+	if len(input.NIK) != 16 {
+		return ErrNIKInvalid
+	}
+	input.FullName = textnorm.BusinessUpper(input.FullName)
+	input.Reason = strings.TrimSpace(input.Reason)
+	if input.Reason == "" {
+		return ErrReplacementReasonRequired
+	}
+	input.Address, input.Village, input.District, input.PhoneNumber, input.SectorIdentifier = normalizeRecipientFields(input.Address, input.Village, input.District, input.PhoneNumber, input.SectorIdentifier)
+	if !validPhoneNumber(input.PhoneNumber) {
+		return ErrPhoneInvalid
+	}
+	return nil
 }
 
 func (s *Service) ReopenSlot(ctx context.Context, actor auth.Principal, input ReopenSlotInput, meta auth.ClientMeta, scope auth.RegencyScope) (DistributionSlot, error) {

@@ -185,7 +185,7 @@ export function DistributionPage() {
         {!slot && creating !== null && <div className={styles.slotSections}>
           <SlotMesinCreate scheduleID={scheduleID} slotNumber={creating} machineOptions={machineOptions} hoseOptions={hoseOptions} converterOptions={converterOptions} onCreated={onCreated} />
           <PosSectionShell label="POS Dokumen" badge="POS Dokumen" icon={<Lock aria-hidden="true" />} title="Menunggu nomor bagi disimpan" state="locked" />
-          <PosSectionShell label="POS Penyerahan" badge="POS Penyerahan" icon={<Lock aria-hidden="true" />} title="Menunggu dokumen selesai" state="locked" />
+          <PosSectionShell label="POS Penyerahan" badge="POS Penyerahan" icon={<Lock aria-hidden="true" />} title="Menunggu nomor bagi dibuat" state="locked" />
         </div>}
         {!slot && creating === null && !search.isPending && !search.isError && <div className={styles.emptyWorkspace}>
           <span><MousePointerClick aria-hidden="true" /></span>

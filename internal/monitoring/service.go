@@ -454,8 +454,27 @@ func (s *Service) Slot(ctx context.Context, scheduleID string, slotNumber int, s
 	if err != nil {
 		return SlotDetail{}, err
 	}
-	return SlotDetail{Slot: slot, ScheduleName: m.scheduleName, ProgramType: m.programType, RegencyName: m.regencyName, CompletedAt: m.completedAt, CompletedBy: m.completedBy,
+	replacement, err := s.lastReplacement(ctx, m.id)
+	if err != nil {
+		return SlotDetail{}, err
+	}
+	return SlotDetail{Slot: slot, Replacement: replacement, ScheduleName: m.scheduleName, ProgramType: m.programType, RegencyName: m.regencyName, CompletedAt: m.completedAt, CompletedBy: m.completedBy,
 		State: reviewState(photos, approved, rejected, m.status == "completed"), Reviews: reviews, BA: ba}, nil
+}
+
+// lastReplacement is the last time the slot's recipient was replaced, or nil.
+func (s *Service) lastReplacement(ctx context.Context, slotID string) (*Replacement, error) {
+	var rep Replacement
+	err := s.pool.QueryRow(ctx, `SELECT COALESCE(p.full_name, ''), x.reason, `+userName("u")+`, x.replaced_at
+		FROM recipient_replacements x LEFT JOIN people p ON p.id = x.old_person_id LEFT JOIN users u ON u.id = x.replaced_by
+		WHERE x.distribution_slot_id = $1::uuid ORDER BY x.replaced_at DESC LIMIT 1`, slotID).Scan(&rep.OldName, &rep.Reason, &rep.ReplacedBy, &rep.ReplacedAt)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, fmt.Errorf("read replacement: %w", err)
+	}
+	return &rep, nil
 }
 
 // currentMedia maps the slot's current photos to their check status ("" when not checked).

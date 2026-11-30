@@ -134,11 +134,11 @@ export const guideSteps: GuideStep[] = [
       { n: 2, text: <>Di <b>Katalog</b>, pilih nomor bagi (nomor urut paket). Nomor baru dibuat di POS Mesin dengan <ButtonSample>Mulai dokumentasi</ButtonSample></>, permissions: ['distribution.pos_mesin', 'distribution.manage'] },
       { n: 3, text: <><b>POS Mesin</b>: scan nomor seri mesin dengan <ButtonSample variant="outline" icon={<ScanBarcode />}>Scan</ButtonSample> atau ketik manual, <ButtonSample>Simpan nomor seri</ButtonSample>, lalu unggah foto mesin & nomor seri dengan <ButtonSample variant="outline" icon={<Camera />}>Ambil Foto</ButtonSample></>, permissions: ['distribution.pos_mesin', 'distribution.manage'] },
       { n: 4, text: <><b>POS Dokumen</b>: ketik awalan NIK, pilih penerima, lalu <ButtonSample>Hubungkan ke Nomor Bagi Ini</ButtonSample>. Isi tanggal (<ButtonSample variant="outline">Simpan tanggal distribusi</ButtonSample>), merk peralatan (<ButtonSample>Simpan data peralatan</ButtonSample>), tanda tangan penerima (opsional, bisa tanda tangan basah setelah dicetak), dan foto KTP/KK/kartu tani.</>, permissions: ['distribution.pos_dokumen', 'distribution.manage'] },
-      { text: <><b>POS Penyerahan</b>: setelah dokumen lengkap, unggah foto serah terima lalu <ButtonSample>Selesaikan Distribusi</ButtonSample> dan konfirmasi.</>, permissions: ['distribution.pos_penyerahan', 'distribution.manage'] },
+      { text: <><b>POS Penyerahan</b>: unggah foto serah terima (boleh sebelum penerima dihubungkan). Setelah dokumen lengkap, <ButtonSample>Selesaikan Distribusi</ButtonSample> dan konfirmasi.</>, permissions: ['distribution.pos_penyerahan', 'distribution.manage'] },
       { text: <>Data yang sudah selesai bisa diperbaiki lewat <ButtonSample variant="outline">Buka revisi POS Dokumen</ButtonSample> (alasan revisi tercatat).</>, permissions: ['distribution.pos_mesin', 'distribution.pos_dokumen', 'distribution.pos_penyerahan'] },
     ],
     doneWhen: 'Nomor bagi berstatus Selesai dengan semua foto wajib Lengkap.',
-    tips: ['POS Penyerahan terkunci sampai POS Dokumen selesai.', 'Foto bisa langsung dari kamera HP; unggahan yang gagal bisa dicoba lagi tanpa memilih ulang.'],
+    tips: ['Foto POS Penyerahan boleh diambil dulu; distribusi diselesaikan setelah penerima dihubungkan dan dokumen lengkap.', 'Foto bisa langsung dari kamera HP; unggahan yang gagal bisa dicoba lagi tanpa memilih ulang.'],
   },
   {
     id: 'kegiatan',

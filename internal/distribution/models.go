@@ -68,10 +68,22 @@ type ExtraSlot struct {
 	MaxFiles   int
 }
 
-// ExtraSlots lists the slots that can be added on demand.
+// Codes of the on-demand slots.
+const (
+	SlotPowerOfAttorney = "power_of_attorney"
+	SlotNameDifference  = "name_difference_certificate"
+	SlotSubstitute      = "substitute_certificate"
+)
+
+// ExtraSlots lists the slots that can be added on demand, in the order they
+// follow the KTP.
 var ExtraSlots = []ExtraSlot{
 	// A recipient who sends a representative brings a signed power of attorney.
-	{Code: "power_of_attorney", AnchorCode: "recipient_id_card", Label: "Foto Surat Kuasa dan Nomor Urut", MaxFiles: 2},
+	{Code: SlotPowerOfAttorney, AnchorCode: "recipient_id_card", Label: "Foto Surat Kuasa dan Nomor Urut", MaxFiles: 2},
+	// The registered name is not the one on the KTP.
+	{Code: SlotNameDifference, AnchorCode: "recipient_id_card", Label: "Foto Suket Beda Nama dan Nomor Urut", MaxFiles: 2},
+	// The right moved to another person.
+	{Code: SlotSubstitute, AnchorCode: "recipient_id_card", Label: "Foto Suket Pengganti dan Nomor Urut", MaxFiles: 2},
 }
 
 func findExtraSlot(code string) (ExtraSlot, bool) {
@@ -153,8 +165,10 @@ type DistributionSlot struct {
 	// RecipientSignedAt is when the current recipient signed in POS Dokumen;
 	// the image is at /api/v1/distribution/slots/{n}/signature.
 	RecipientSignedAt *time.Time `json:"recipient_signed_at,omitempty"`
-	CreatedAt         time.Time  `json:"created_at"`
-	UpdatedAt         time.Time  `json:"updated_at"`
+	// Confirmation is the occupation / representative / land owner answer of POS Dokumen.
+	Confirmation Confirmation `json:"confirmation"`
+	CreatedAt    time.Time    `json:"created_at"`
+	UpdatedAt    time.Time    `json:"updated_at"`
 }
 
 // RevisionFlag is one photo marked wrong by the central monitoring.
@@ -236,6 +250,9 @@ type ReplaceRecipientInput struct {
 	PhoneNumber      string `json:"phone_number"`
 	SectorIdentifier string `json:"sector_identifier"`
 	Reason           string `json:"reason"`
+	// Substitute: the right moved to this person (Suket Pengganti); otherwise
+	// the wrong person was picked.
+	Substitute bool `json:"substitute"`
 }
 
 // CandidateLookup answers "why is this NIK not offered?" for a single NIK. It never carries the
@@ -363,6 +380,10 @@ type MediaFileInput struct {
 	CapturedAt                                                       *time.Time
 	Latitude, Longitude                                              *float64
 	ReplaceMediaID                                                   string
+	// CopiedFrom: the photo this one is a copy of (central monitoring).
+	CopiedFrom string
+	// MaxFiles, when set, is checked again under a lock while saving.
+	MaxFiles int
 	// Completed: the distribution is completed, so the replaced photo must be
 	// one marked wrong and the new photo goes to the final folder.
 	Completed bool

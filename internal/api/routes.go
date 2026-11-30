@@ -645,8 +645,16 @@ func writeServiceError(w http.ResponseWriter, err error) {
 		writeError(w, http.StatusConflict, "slot_not_linked", "Nomor bagi ini belum terhubung ke penerima")
 	case errors.Is(err, distribution.ErrExtraSlotUnknown):
 		writeError(w, http.StatusNotFound, "extra_slot_unknown", "Slot tambahan ini tidak tersedia untuk nomor bagi ini")
+	case errors.Is(err, distribution.ErrConfirmationInvalid):
+		writeError(w, http.StatusBadRequest, "confirmation_invalid", "Lengkapi jawaban konfirmasi penerima")
+	case errors.Is(err, distribution.ErrExtraSlotRequired):
+		writeError(w, http.StatusConflict, "extra_slot_required", "Slot ini wajib sesuai konfirmasi KTP. Ubah konfirmasinya dulu.")
 	case errors.Is(err, distribution.ErrExtraSlotHasMedia):
 		writeError(w, http.StatusConflict, "extra_slot_has_media", "Hapus foto di slot ini terlebih dahulu")
+	case errors.Is(err, distribution.ErrCopySameSlot):
+		writeError(w, http.StatusConflict, "copy_same_slot", "Foto sudah ada di slot ini")
+	case errors.Is(err, distribution.ErrCopyOtherRecipient):
+		writeError(w, http.StatusConflict, "copy_other_recipient", "Foto hanya bisa disalin dalam penerima yang sama")
 	case errors.Is(err, distribution.ErrReplaceNotFlagged):
 		writeError(w, http.StatusConflict, "replace_not_flagged", "Distribusi sudah selesai; hanya foto yang ditandai revisi yang bisa diganti")
 	case errors.Is(err, distribution.ErrAlreadyCompleted):

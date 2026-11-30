@@ -77,14 +77,14 @@ afterEach(() => {
   delete (HTMLVideoElement.prototype as unknown as Record<string, unknown>).videoHeight
 })
 
-function renderCamera(props: { onCapture?: (p: CapturedPhoto) => void; onClose?: () => void } = {}) {
+function renderCamera(props: { watermark?: boolean; onCapture?: (p: CapturedPhoto) => void; onClose?: () => void } = {}) {
   const onCapture = props.onCapture ?? vi.fn()
   const onClose = props.onClose ?? vi.fn()
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
   const view = render(
     <QueryClientProvider client={client}>
       <MemoryRouter>
-        <WatermarkCamera title="Foto Dokumentasi" onCapture={onCapture} onClose={onClose} />
+        <WatermarkCamera title="Foto Dokumentasi" watermark={props.watermark} onCapture={onCapture} onClose={onClose} />
       </MemoryRouter>
     </QueryClientProvider>,
   )
@@ -260,4 +260,17 @@ test('the flash lights the torch for the shot and turns it off after', async () 
 
   await waitFor(() => expect(screen.getByRole('img', { name: 'Pratinjau foto' })).toBeInTheDocument(), { timeout: 3000 })
   expect(applyConstraints.mock.calls.map(([c]) => c)).toEqual([{ advanced: [{ torch: true }] }, { advanced: [{ torch: false }] }])
+})
+
+test('without a watermark (distribution) there are no toggles and nothing is written on the photo', async () => {
+  const { onCapture } = renderCamera({ watermark: false })
+  await ready()
+  expect(screen.queryByRole('button', { name: 'Waktu' })).toBeNull()
+  expect(screen.queryByRole('button', { name: 'Logo' })).toBeNull()
+  fireEvent.click(screen.getByRole('button', { name: 'Ambil foto' }))
+  fireEvent.click(await screen.findByRole('button', { name: /Gunakan/ }))
+  await waitFor(() => expect(onCapture).toHaveBeenCalled())
+  expect(contexts.flatMap((ctx) => ctx.calls).filter((call) => call.name === 'fillText')).toEqual([])
+  // The setting of the other cameras stays.
+  expect(localStorage.getItem('konkit.watermark.v1') ?? '').not.toContain('"showTimestamp":false')
 })

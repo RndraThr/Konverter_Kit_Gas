@@ -122,6 +122,8 @@ export function useRotateFile(scheduleId: string) {
     focus,
     angle: (kind: RotateKind, id: string) => pending[`${kind}:${id}`] ?? 0,
     saving: (kind: RotateKind, id: string) => Boolean(saving[`${kind}:${id}`]),
+    /** A turn is shown that is not in the file yet. */
+    unsaved: (kind: RotateKind, id: string) => quarter((pending[`${kind}:${id}`] ?? 0) - (held[`${kind}:${id}`] ?? 0)) !== 0,
     /**
      * The file's URL: the rotated one until the loaded data is as new. While
      * a turn is shown on the file (saved or not), the URL it was turned on

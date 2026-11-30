@@ -32,6 +32,16 @@ export function useQueue(scheduleId: string) {
   });
 }
 
+/** Ready-made revision reasons, the same list as in the app. */
+export type QuickReasons = { by_slot: Record<string, string[]>; photo: string[]; data: string[] };
+export function useQuickReasons() {
+  return useQuery({
+    queryKey: [...monitoringKey, 'reasons'],
+    queryFn: () => apiRequest<DataResponse<QuickReasons>>('/api/v1/monitoring/reasons').then((r) => r.data),
+    staleTime: Infinity,
+  });
+}
+
 export function useSlotDetail(scheduleId: string, slot: number | null) {
   return useQuery({
     queryKey: slotKey(scheduleId, slot ?? 0),
@@ -47,6 +57,10 @@ export const approvePhotos = (scheduleId: string, slot: number, mediaIds: string
 /** A flag marks a photo (media_id) or a piece of the handover's data (field). */
 export const requestRevision = (scheduleId: string, slot: number, body: { flags: { media_id?: string; field?: string; reason: string }[]; note: string }) =>
   apiRequest<DataResponse<SlotDetail>>(`/api/v1/monitoring/slots/${slot}/revision?schedule_id=${scheduleId}`, { method: 'POST', body: JSON.stringify(body) }).then((r) => r.data);
+
+/** Copies a photo to another slot of the same recipient, removes one, or puts a removed one back. */
+export const changeSlotMedia = (scheduleId: string, slot: number, action: 'copy' | 'remove' | 'restore', body: { media_id: string; documentation_slot_id?: string }) =>
+  apiRequest<DataResponse<SlotDetail>>(`/api/v1/monitoring/slots/${slot}/media-${action}?schedule_id=${scheduleId}`, { method: 'POST', body: JSON.stringify(body) }).then((r) => r.data);
 
 /** The central team corrects one piece of the recipient's data itself. */
 export const editSlotData = (scheduleId: string, slot: number, field: string, value: string) =>

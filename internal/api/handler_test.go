@@ -1267,6 +1267,9 @@ func (f *fakeDistributionService) SuggestCandidates(_ context.Context, scheduleI
 	f.suggestionScheduleID, f.suggestionPrefix, f.seenRegencyScope = scheduleID, nikPrefix, scope
 	return f.suggestions, nil
 }
+func (f *fakeDistributionService) SimilarCandidates(_ context.Context, scheduleID, nik string, scope auth.RegencyScope) ([]distribution.CandidateMatch, error) {
+	return f.suggestions, nil
+}
 func (f *fakeDistributionService) LinkSlot(_ context.Context, _ auth.Principal, input distribution.LinkSlotInput, _ auth.ClientMeta, scope auth.RegencyScope) (distribution.DistributionSlot, error) {
 	f.linkInput, f.seenRegencyScope = input, scope
 	return f.linkedSlot, f.linkErr
@@ -1309,6 +1312,10 @@ func (f *fakeDistributionService) UpdateRecipient(_ context.Context, _ auth.Prin
 	f.recipientInput, f.seenRegencyScope = input, scope
 	return f.recipientSlot, nil
 }
+func (f *fakeDistributionService) LinkSubstitute(context.Context, auth.Principal, distribution.LinkSubstituteInput, auth.ClientMeta, auth.RegencyScope) (distribution.DistributionSlot, error) {
+	return distribution.DistributionSlot{}, nil
+}
+
 func (f *fakeDistributionService) ReplaceRecipient(_ context.Context, _ auth.Principal, input distribution.ReplaceRecipientInput, _ auth.ClientMeta, scope auth.RegencyScope) (distribution.DistributionSlot, error) {
 	f.replaceInput, f.seenRegencyScope = input, scope
 	return f.recipientSlot, nil

@@ -52,10 +52,12 @@ test('disables Selesaikan Distribusi when a required item is not complete', () =
   expect(screen.getByRole('button', { name: 'Selesaikan Distribusi' })).toBeDisabled();
 });
 
-test('renders the locked placeholder when the slot is still open', () => {
-  renderSection({ ...linkedSlot, status: 'open' });
-  expect(screen.getByText('Menunggu dokumen selesai')).toBeVisible();
-  expect(screen.queryByRole('button', { name: 'Selesaikan Distribusi' })).not.toBeInTheDocument();
+test('takes the photos before a recipient is linked, but is not completed', () => {
+  renderSection({ ...linkedSlot, status: 'open', documentation: [{ ...penyerahanDoc('missing'), id: 'doc-p' }] });
+  expect(screen.getByRole('button', { name: 'Buka kamera' })).toBeEnabled();
+  expect(screen.getAllByLabelText('Pilih galeri').length).toBeGreaterThan(0);
+  expect(screen.getByText(/Foto penyerahan boleh diambil dulu/)).toBeVisible();
+  expect(screen.getByRole('button', { name: 'Selesaikan Distribusi' })).toBeDisabled();
 });
 
 test('renders the read-only completed view once completed', () => {
@@ -114,3 +116,19 @@ test('shows recompletion attention and reopens a completed slot for handover edi
   await waitFor(() => expect(onChanged).toHaveBeenCalledWith(expect.objectContaining({ status: 'linked', reopened_stage: 'penyerahan' })));
   expect(await screen.findByRole('button', { name: 'Buka kamera' })).toBeVisible();
 });
+
+test('cannot be completed before petani or bukan petani is picked', () => {
+  const ktp = { id: 'd1', code: 'recipient_id_card', label: 'KTP', stage: 'dokumen' as const, status: 'complete', required: true, files: [] };
+  const base = { id: 'slot-1', schedule_id: 's1', slot_number: 7, distribution_date: '2026-11-30', status: 'linked' as const, handover_location_id: 'h', documentation: [ktp], needs_recompletion: false, created_at: '', updated_at: '' };
+  const answered = { ktp_farmer: false, ktp_occupation: '', ktp_name: '', registered_name: '', represented: null, representative_relation: '', representative_name: '', land_owner: '' as const, land_owner_relation: '' };
+  const { rerender } = render(<KtpRule slot={base} />);
+  expect(screen.getByRole('button', { name: 'Selesaikan Distribusi' })).toBeDisabled();
+  expect(screen.getByText(/Pilih petani atau bukan petani/)).toBeVisible();
+  rerender(<KtpRule slot={{ ...base, confirmation: answered }} />);
+  expect(screen.getByRole('button', { name: 'Selesaikan Distribusi' })).toBeEnabled();
+});
+
+const ktpRuleClient = new QueryClient();
+function KtpRule({ slot }: { slot: DistributionSlot }) {
+  return <QueryClientProvider client={ktpRuleClient}><PermissionsProvider permissions={['distribution.pos_penyerahan']}><SlotPenyerahanSection slot={slot} onChanged={() => undefined} /></PermissionsProvider></QueryClientProvider>;
+}

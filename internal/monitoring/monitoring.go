@@ -182,6 +182,16 @@ type SlotDetail struct {
 	Reviews map[string]MediaReview `json:"reviews"`
 	// BA is the recipient's BA Perorangan once final (checked last), else nil.
 	BA *BAItem `json:"ba"`
+	// Replacement is the last time the recipient was replaced, else nil.
+	Replacement *Replacement `json:"replacement"`
+}
+
+// Replacement is who the recipient replaced, and why.
+type Replacement struct {
+	OldName    string    `json:"old_name"`
+	Reason     string    `json:"reason"`
+	ReplacedBy string    `json:"replaced_by"`
+	ReplacedAt time.Time `json:"replaced_at"`
 }
 
 // CalendarInput saves the phase days of some kabupaten and the Rakornas days.

@@ -33,10 +33,10 @@ afterEach(() => { vi.clearAllMocks(); localStorage.clear(); });
 test('the ink colour can be picked and is kept for the next signature', async () => {
   const first = render(<QueryClientProvider client={new QueryClient()}><RecipientSignature slot={slot} editable onChanged={vi.fn()} /></QueryClientProvider>);
   await userEvent.click(screen.getByRole('button', { name: 'Pena & warna' }));
-  expect(screen.getByRole('button', { name: 'Tinta Biru tua' })).toHaveAttribute('aria-pressed', 'true');
+  expect(screen.getByRole('button', { name: 'Tinta Biru' })).toHaveAttribute('aria-pressed', 'true');
   await userEvent.click(screen.getByRole('button', { name: 'Tinta Merah' }));
   expect(screen.getByRole('button', { name: 'Tinta Merah' })).toHaveAttribute('aria-pressed', 'true');
-  expect(localStorage.getItem('konkit.signature.ink')).toBe('#d32f2f');
+  expect(localStorage.getItem('konkit.signature.v2.ink')).toBe('#d32f2f');
   first.unmount();
 
   renderSignature(slot);
@@ -104,7 +104,7 @@ test('the pen type and size can be picked like on the phone and are kept', async
   expect(screen.getByRole('button', { name: 'Pena tinta' })).toHaveAttribute('aria-pressed', 'true');
   await userEvent.click(screen.getByRole('button', { name: 'Kaligrafi' }));
   expect(screen.getByRole('button', { name: 'Kaligrafi' })).toHaveAttribute('aria-pressed', 'true');
-  expect(localStorage.getItem('konkit.signature.pen')).toBe('kaligrafi');
+  expect(localStorage.getItem('konkit.signature.v2.pen')).toBe('kaligrafi');
   first.unmount();
 
   renderSignature(slot);

@@ -1,11 +1,14 @@
-import { type FormEvent, type KeyboardEvent, lazy, Suspense, useEffect, useMemo, useState } from 'react';
-import { FileText, Pencil, Plus, ScanBarcode, Trash2, UserPlus } from 'lucide-react';
+import { type FormEvent, type KeyboardEvent, lazy, Suspense, useEffect, useMemo, useRef, useState } from 'react';
+import { FileText, Pencil, ScanBarcode, Trash2, UserPlus } from 'lucide-react';
 import { useMutation, useQuery } from '@tanstack/react-query';
 import { apiRequest, ApiError } from '../../lib/api';
 import { useCan } from '../../lib/permissions';
 import type { CandidateLookup, CandidateMatch, DataResponse, DistributionSlot, EquipmentOption, LinkSlotInput, MediaFile, RecipientReplacement, ReplaceRecipientInput, UpdateEquipmentInput, UpdateRecipientInput } from './types';
 import { DocumentationSlot } from './DocumentationSlot';
+import { confirmationDocs, ConfirmationSection, KtpConfirmationDialog, type KtpRead } from './KtpConfirmation';
+import { ktpOf, nikDistance, type KtpText } from './ktpText';
 import { HandoverLocationField } from './HandoverLocationField';
+import { OriginalPicker, type Presence, PresenceChips, presenceOf, PresenceSection, recipientSlotCodes, representedNote, saveConfirmation, substituteReasons } from './Presence';
 import { RecipientSignature } from './RecipientSignature';
 import { PosSectionShell } from './PosSectionShell';
 import { RevisionDialog } from './RevisionDialog';
@@ -52,6 +55,18 @@ export function recipientErrors(values: RecipientFields, programType?: 'farmer' 
   if (!values.district.trim()) errors.district = 'Kecamatan wajib diisi.';
   return errors;
 }
+/** A NIK keeps its digits only; with a letter it is (part of) a name. */
+const searchText = (value: string) => /[A-Za-z]/.test(value) ? uppercaseBusinessText(value) : value.replace(/\D/g, '');
+
+/** Says what the form of a new recipient was filled with. */
+function addNote({ ktp, missed }: { ktp?: KtpText; missed: boolean }): string {
+  const lead = 'Penerima yang tidak ada di DCP3. Setelah disimpan, penerima langsung dipilih untuk nomor bagi ini.';
+  if (missed) return `${lead} Foto KTP tidak terbaca atau NIK-nya berbeda, isi manual.`;
+  if (!ktp) return lead;
+  const missing = [!ktp.nik && 'NIK', !ktp.name && 'nama', !ktp.address && 'alamat', !ktp.village && 'desa', !ktp.district && 'kecamatan'].filter(Boolean);
+  return `${lead} Terisi dari foto KTP, cocokkan dulu.${missing.length ? ` Tidak terbaca, isi manual: ${missing.join(', ')}.` : ''}`;
+}
+
 const hasErrors = (errors: RecipientErrors) => Object.keys(errors).length > 0;
 
 // Camera barcode scanning is lazy-loaded so @zxing only downloads when an officer actually starts
@@ -61,12 +76,8 @@ const BarcodeScanner = lazy(() => import('./BarcodeScanner'));
 
 type SerialField = 'machine_serial_number' | 'converter_serial_number';
 
-// Slots the officer adds to one distribution only when they apply, keyed by
-// the slot they belong under (mirrors distribution.ExtraSlots on the server).
-const extraSlots: Record<string, { code: string; name: string; hint: string }> = {
-  recipient_id_card: { code: 'power_of_attorney', name: 'Surat Kuasa', hint: 'Bila penerima diwakili orang lain, tambahkan slot foto surat kuasa. Setelah ditambahkan, fotonya wajib diisi.' },
-};
-const extraSlotCodes = new Set(Object.values(extraSlots).map((extra) => extra.code));
+/** Quick reasons for correcting the recipient. */
+const correctionReasons = ['Salah pilih NIK', 'Urutan kedatangan'];
 
 type Props = {
   slot: DistributionSlot;
@@ -96,6 +107,29 @@ export function SlotDokumenSection({ slot, machineOptions = [], converterOptions
   const [date, setDate] = useState(slot.distribution_date ?? '');
   const [revisionOpen, setRevisionOpen] = useState(false);
   const [replaceMode, setReplaceMode] = useState(false);
+  // Why the recipient changes: a substitute (Suket Pengganti) or the wrong person picked.
+  const [substitute, setSubstitute] = useState<boolean | null>(null);
+  // Who comes, asked with the recipient; a substitute also names whose place they take.
+  const [presence, setPresence] = useState<Presence>(presenceOf(slot.confirmation) ?? 'self');
+  const [original, setOriginal] = useState<CandidateMatch | null>(null);
+  // The recipient in the slot turned out to be a substitute: only noted.
+  const [noting, setNoting] = useState(false);
+  // The KTP photo just taken, to be confirmed while it uploads.
+  const [ktpPhoto, setKtpPhoto] = useState<File | null>(null);
+  // What was read off it, in the browser itself; only helps filling in, never saved by itself.
+  const [ktpRead, setKtpRead] = useState<KtpRead | undefined>(undefined);
+  const reading = useRef<{ photo: unknown; result: Promise<KtpText[]> } | null>(null);
+  useEffect(() => () => { reading.current = null; }, []);
+  const startReading = (photo: unknown, load: () => Promise<Blob>) => {
+    const job = { photo, result: Promise.resolve([] as KtpText[]) };
+    reading.current = job;
+    setKtpRead({ reading: true });
+    job.result = Promise.all([load(), import('./ktpReader')])
+      .then(([blob, reader]) => reader.readKtp(blob, () => reading.current !== job))
+      .catch(() => [])
+      .then((texts) => { if (reading.current === job) setKtpRead({ reading: false, texts }); return texts; });
+    return job.result;
+  };
   const editable = canManage && currentSlot.status !== 'completed';
   // The recipient's data (name and NIK included) stays correctable after the
   // handover; its final BA is then marked to be made again.
@@ -107,6 +141,8 @@ export function SlotDokumenSection({ slot, machineOptions = [], converterOptions
   const [candidate, setCandidate] = useState<CandidateMatch | null>(null);
   const [suggestions, setSuggestions] = useState<CandidateMatch[]>([]);
   const [activeSuggestion, setActiveSuggestion] = useState(-1);
+  // Offered when the search finds nobody: a digit of the NIK may be wrong.
+  const [similar, setSimilar] = useState<{ nik: string; items: CandidateMatch[] }>({ nik: '', items: [] });
   const [isSearching, setIsSearching] = useState(false);
   const [hasSearched, setHasSearched] = useState(false);
   const [suggestionError, setSuggestionError] = useState<Error | null>(null);
@@ -149,7 +185,13 @@ export function SlotDokumenSection({ slot, machineOptions = [], converterOptions
     setDate(next.distribution_date ?? '');
     onChanged(next);
   };
-  const documentation = currentSlot.documentation.filter((item) => item.stage === 'dokumen');
+  // A letter that is not needed is not listed: SK Profesi shows once the KTP is confirmed as not a
+  // farmer's (or when a photo is in it already).
+  const hasKTP = currentSlot.documentation.some((item) => item.code === 'recipient_id_card');
+  // The KTP, its letters and what its confirmation asks for are photographed in their own sections;
+  // the rest is listed at the bottom.
+  const elsewhere = hasKTP ? new Set([...recipientSlotCodes, 'profession_certificate', 'name_difference_certificate']) : new Set<string>();
+  const documentation = currentSlot.documentation.filter((item) => item.stage === 'dokumen' && !elsewhere.has(item.code));
   const mediaStates = useMemo(() => currentSlot.documentation.flatMap((item) => item.files ?? []).map((file) => file.storage_state), [currentSlot.documentation]);
   const movingCount = mediaStates.filter((state) => state === 'moving' || state === 'staging').length;
   const failedCount = mediaStates.filter((state) => state === 'move_failed').length;
@@ -175,10 +217,20 @@ export function SlotDokumenSection({ slot, machineOptions = [], converterOptions
     return () => { cancelled = true; window.clearTimeout(timer); };
   }, [candidate?.nik, currentSlot.schedule_id, editable, nik, pickerOpen]);
 
+  const needsSimilar = editable && (/^\d+$/.test(nik) ? nik.length >= 15 : nik.replace(/[^A-Za-z]/g, '').length >= 4) && hasSearched && !isSearching && !suggestions.length && !candidate && !suggestionError;
+  useEffect(() => {
+    if (!needsSimilar) return;
+    let cancelled = false;
+    void apiRequest<DataResponse<CandidateMatch[]>>(`/api/v1/distribution/candidate-suggestions?schedule_id=${encodeURIComponent(currentSlot.schedule_id)}&nik_prefix=${encodeURIComponent(nik)}&similar=1`)
+      .then(({ data }) => { if (!cancelled && Array.isArray(data)) setSimilar({ nik, items: data }); })
+      .catch(() => undefined);
+    return () => { cancelled = true; };
+  }, [currentSlot.schedule_id, needsSimilar, nik]);
+
   // A replacement may target someone who is not in DCP3 at all. The suggestion list is empty both
   // for "not registered" and for "registered but not receivable", so ask the backend which one it
   // is before offering to create recipient data.
-  const needsLookup = replaceMode && editable && nik.length === 16 && hasSearched && !isSearching && !suggestions.length && !candidate;
+  const needsLookup = replaceMode && editable && /^\d{16}$/.test(nik) && hasSearched && !isSearching && !suggestions.length && !candidate;
   useEffect(() => {
     if (!needsLookup || lookupNIK === nik) return;
     let cancelled = false;
@@ -197,16 +249,36 @@ export function SlotDokumenSection({ slot, machineOptions = [], converterOptions
 
   const closeReplacement = () => {
     setReplaceMode(false); setCandidate(null); setNik(''); setLinkAttempted(false);
-    setReplacementName(''); setReplacementReason(''); setLookup(null); setLookupNIK('');
+    setReplacementName(''); setReplacementReason(''); setLookup(null); setLookupNIK(''); setSubstitute(null);
+    setPresence('self'); setOriginal(null); setNoting(false);
+  };
+  const openReplacement = (asSubstitute: boolean | null) => {
+    setReplaceMode(true); setNik(''); setCandidate(null); setLookup(null); setLookupNIK(''); setReplacementName(''); setReplacementReason(''); setSubstitute(asSubstitute);
+    document.getElementById(`recipient-heading-${currentSlot.id}`)?.scrollIntoView?.({ behavior: 'smooth', block: 'start' });
   };
   const unregisteredSubstitute = replaceMode && lookup?.state === 'not_registered';
   // A replacement form is offered for a matched candidate, for a substitute who is not registered
   // yet, and for a NIK the backend confirms is receivable but that the suggestion list missed.
   const substituteFormVisible = candidate !== null || unregisteredSubstitute || (replaceMode && lookup?.state === 'receivable');
-  const replacementReady = replacementReason.trim() !== '' && (!unregisteredSubstitute || replacementName.trim() !== '');
+  const replacementReady = substitute !== null && (currentSlot.status !== 'open' || original !== null) && replacementReason.trim() !== '' && (!unregisteredSubstitute || replacementName.trim() !== '');
 
   const dateUpdate = useMutation({ mutationFn: () => apiRequest<DataResponse<DistributionSlot>>(`/api/v1/distribution/slots/${currentSlot.slot_number}/date?schedule_id=${encodeURIComponent(currentSlot.schedule_id)}`, { method: 'PATCH', body: JSON.stringify({ distribution_date: date }) }), onSuccess: ({ data }) => publish(data) });
-  const link = useMutation({ mutationFn: () => apiRequest<DataResponse<DistributionSlot>>(`/api/v1/distribution/slots/${currentSlot.slot_number}/link?schedule_id=${encodeURIComponent(currentSlot.schedule_id)}`, { method: 'POST', body: JSON.stringify(linkInput) }), onSuccess: ({ data }) => publish(data) });
+  const link = useMutation({ mutationFn: () => apiRequest<DataResponse<DistributionSlot>>(`/api/v1/distribution/slots/${currentSlot.slot_number}/link?schedule_id=${encodeURIComponent(currentSlot.schedule_id)}`, { method: 'POST', body: JSON.stringify(linkInput) }), onSuccess: ({ data }) => {
+    publish(data);
+    // Who came follows the link.
+    if (hasKTP) void saveConfirmation(data, { represented: presence === 'represented', substitute: false }).then(publish).catch(() => undefined);
+  } });
+  // A substitute tied to the original recipient in one step; also notes the one already in the slot.
+  const linkSubstitute = useMutation({
+    mutationFn: () => apiRequest<DataResponse<DistributionSlot>>(`/api/v1/distribution/slots/${currentSlot.slot_number}/link-substitute?schedule_id=${encodeURIComponent(currentSlot.schedule_id)}`, {
+      method: 'POST',
+      body: JSON.stringify({
+        ...linkInput, slot_number: currentSlot.slot_number, original_nik: original?.nik ?? '', reason: replacementReason.trim(),
+        nik: noting ? currentSlot.nik ?? '' : nik, full_name: noting ? '' : candidate?.full_name ?? replacementName,
+      }),
+    }),
+    onSuccess: ({ data }) => { publish(data); closeReplacement(); void replacements.refetch(); },
+  });
   const recipientUpdate = useMutation({ mutationFn: () => apiRequest<DataResponse<DistributionSlot>>(`/api/v1/distribution/slots/${currentSlot.slot_number}/recipient?schedule_id=${encodeURIComponent(currentSlot.schedule_id)}`, { method: 'PATCH', body: JSON.stringify(recipient) }), onSuccess: ({ data }) => publish(data) });
   const recipientReplace = useMutation({
     mutationFn: () => apiRequest<DataResponse<DistributionSlot>>(`/api/v1/distribution/slots/${currentSlot.slot_number}/replace-recipient?schedule_id=${encodeURIComponent(currentSlot.schedule_id)}`, {
@@ -217,13 +289,15 @@ export function SlotDokumenSection({ slot, machineOptions = [], converterOptions
         nik,
         full_name: candidate?.full_name ?? replacementName,
         reason: replacementReason.trim(),
+        substitute: substitute === true,
       } satisfies ReplaceRecipientInput),
     }),
     onSuccess: ({ data }) => { publish(data); closeReplacement(); void replacements.refetch(); },
   });
+  const submitting = link.isPending || recipientReplace.isPending || linkSubstitute.isPending;
   const equipmentUpdate = useMutation({ mutationFn: () => apiRequest<DataResponse<DistributionSlot>>(`/api/v1/distribution/slots/${currentSlot.slot_number}/equipment?schedule_id=${encodeURIComponent(currentSlot.schedule_id)}`, { method: 'PATCH', body: JSON.stringify(equipment) }), onSuccess: ({ data }) => publish(data) });
   const extraSlot = useMutation({
-    mutationFn: ({ code, remove }: { code: string; remove: boolean }) => apiRequest<DataResponse<DistributionSlot>>(`/api/v1/distribution/slots/${currentSlot.slot_number}/extra-slots/${code}?schedule_id=${encodeURIComponent(currentSlot.schedule_id)}`, { method: remove ? 'DELETE' : 'POST' }),
+    mutationFn: ({ code }: { code: string }) => apiRequest<DataResponse<DistributionSlot>>(`/api/v1/distribution/slots/${currentSlot.slot_number}/extra-slots/${code}?schedule_id=${encodeURIComponent(currentSlot.schedule_id)}`, { method: 'DELETE' }),
     onSuccess: ({ data }) => publish(data),
   });
   const retryMove = useMutation({
@@ -244,6 +318,35 @@ export function SlotDokumenSection({ slot, machineOptions = [], converterOptions
     },
   });
   const addError = addRecipient.error as ApiError | null;
+
+  const digits = /^\d*$/.test(nik) ? nik : '';
+  const [addFrom, setAddFrom] = useState<{ ktp?: KtpText; missed: boolean }>({ missed: false });
+  const [waiting, setWaiting] = useState(false);
+  /** The form of a new recipient, filled from the photographed KTP. */
+  const openAdd = async () => {
+    addRecipient.reset();
+    const photo = currentSlot.documentation.find((item) => item.code === 'recipient_id_card')?.files?.at(-1);
+    let texts: KtpText[] = [];
+    if (reading.current || photo?.mime_type.startsWith('image/')) {
+      setWaiting(true);
+      // Read again when nothing is kept of it (the page was reloaded).
+      texts = await (reading.current?.result ?? startReading(photo!.id, () => fetch(photo!.content_url).then((r) => { if (!r.ok) throw new Error('photo'); return r.blob(); })));
+      setWaiting(false);
+    }
+    const full = digits.length === 16;
+    const ktp = ktpOf(texts, full ? digits : undefined);
+    // A digit the officer corrected is still the same card.
+    const same = !!ktp && !!(ktp.nik || ktp.name) && (!full || !ktp.nik || nikDistance(ktp.nik, digits) <= 2);
+    setAddFrom({ ktp: same ? ktp : undefined, missed: !same && !!photo });
+    setAddOpen(true);
+  };
+  // The NIK read off the KTP is searched for at once.
+  const readNik = ktpOf(ktpRead?.texts ?? [])?.nik;
+  useEffect(() => {
+    if (readNik && currentSlot.status === 'open' && presence !== 'substitute') { setNik((typed) => typed || readNik); setPickerOpen(true); }
+    // Only when a NIK was just read.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [readNik]);
 
   const selectCandidate = (next: CandidateMatch) => {
     setNik(next.nik); setCandidate(next); setSuggestions([]); setActiveSuggestion(-1); setPickerOpen(false); setLinkAttempted(false);
@@ -268,21 +371,23 @@ export function SlotDokumenSection({ slot, machineOptions = [], converterOptions
   const cardLabel = (type?: 'farmer' | 'fisherman') => type === 'fisherman' ? 'Nomor KUSUKA' : type === 'farmer' ? 'Nomor kartu tani' : 'Nomor kartu/KUSUKA';
   const updateDocumentation = (next: DistributionSlot['documentation'][number]) => publish({ ...currentSlot, documentation: currentSlot.documentation.map((item) => item.code === next.code ? next : item) });
   const extraSlotError = extraSlot.isError && <p role="alert" className="text-sm text-destructive">{extraSlot.error instanceof ApiError ? extraSlot.error.message : 'Slot belum dapat diubah.'}</p>;
-  // "+ Surat Kuasa" under KTP while it is not added yet; "Hapus slot" on the added slot while it is empty.
+  // "Hapus slot" on an empty Surat Kuasa added by hand, before the KTP confirmation existed.
   const documentationActions = (item: DistributionSlot['documentation'][number]) => {
+    if (item.code === 'recipient_id_card' && currentSlot.confirmation?.represented) return <p className="border-t pt-2 text-sm font-medium text-amber-700 dark:text-amber-300">{representedNote}</p>;
     if (!editable) return null;
-    const extra = extraSlots[item.code];
-    if (extra && !currentSlot.documentation.some((other) => other.code === extra.code)) return <div className="space-y-2 border-t pt-3">
-      <p className="text-xs text-muted-foreground">{extra.hint}</p>
-      <Button type="button" variant="outline" size="sm" disabled={extraSlot.isPending} onClick={() => extraSlot.mutate({ code: extra.code, remove: false })}><Plus aria-hidden="true" />{extra.name}</Button>
-      {extraSlot.variables?.code === extra.code && extraSlotError}
-    </div>;
-    if (extraSlotCodes.has(item.code) && !(item.files ?? []).length) return <div className="space-y-2 border-t pt-3">
-      <Button type="button" variant="ghost" size="sm" className="text-destructive" disabled={extraSlot.isPending} onClick={() => extraSlot.mutate({ code: item.code, remove: true })}><Trash2 aria-hidden="true" />Hapus slot</Button>
+    // Once the KTP is confirmed, the slots follow the confirmation.
+    if (typeof currentSlot.confirmation?.represented === 'boolean') return null;
+    if (item.code === 'power_of_attorney' && !(item.files ?? []).length) return <div className="space-y-2 border-t pt-3">
+      <Button type="button" variant="ghost" size="sm" className="text-destructive" disabled={extraSlot.isPending} onClick={() => extraSlot.mutate({ code: item.code })}><Trash2 aria-hidden="true" />Hapus slot</Button>
       {extraSlot.variables?.code === item.code && extraSlotError}
     </div>;
     return null;
   };
+  const slotCard = (item: DistributionSlot['documentation'][number]) => <DocumentationSlot key={item.code} slot={item} canManage={editable} canRetryMove={editable} flags={photoFlags(currentSlot)} canReplace={canManage} onChanged={updateDocumentation} actions={documentationActions(item)}
+    onPhoto={item.code === 'recipient_id_card' && editable ? (photo) => { setKtpPhoto(photo); void startReading(photo, () => Promise.resolve(photo)); } : undefined} />;
+  const recipientSlots = recipientSlotCodes.flatMap((code) => currentSlot.documentation.filter((item) => hasKTP && item.code === code)).map((item) => slotCard(item));
+  // Between the KTP photo and the search for the recipient.
+  const ktpConfirmation = hasKTP ? <ConfirmationSection slot={currentSlot} editable={editable} read={ktpPhoto ? undefined : ktpRead} onSaved={publish}>{confirmationDocs(currentSlot).map(slotCard)}</ConfirmationSection> : null;
 
   // Explains an empty suggestion list. Only "not_registered" invites creating recipient data;
   // every other state must steer the officer to fix the existing record instead, because a NIK that
@@ -309,15 +414,20 @@ export function SlotDokumenSection({ slot, machineOptions = [], converterOptions
 
   const candidatePicker = (replacement: boolean) => <div className="space-y-3">
     <div className="relative">
-      <FormField label={replacement ? 'NIK pengganti' : 'NIK Penerima'} name={replacement ? 'replacement_nik' : 'nik'} maxLength={16} inputMode="numeric" autoComplete="off" role="combobox" aria-autocomplete="list" aria-expanded={pickerOpen && suggestions.length > 0} aria-controls={`nik-suggestions-${currentSlot.id}`} aria-activedescendant={activeSuggestion >= 0 ? `nik-suggestion-${suggestions[activeSuggestion]?.allocation_id}` : undefined} value={nik} hint={isSearching ? 'Mencari penerima...' : candidate ? undefined : 'Ketik NIK atau pilih dari daftar penerima.'} onKeyDown={handleNIKKeyDown} onFocus={() => setPickerOpen(true)} onBlur={() => setPickerOpen(false)} onChange={(event) => { setPickerOpen(true); setNik(event.target.value.replace(/\D/g, '')); setCandidate(null); setLinkAttempted(false); setLookup(null); setLookupNIK(''); setLinkInput(emptyLinkInput(currentSlot.schedule_id, currentSlot.slot_number)); }} />
+      <FormField label={replacement ? 'NIK pengganti' : 'NIK Penerima'} name={replacement ? 'replacement_nik' : 'nik'} maxLength={/[A-Za-z]/.test(nik) ? 100 : 16} autoComplete="off" role="combobox" aria-autocomplete="list" aria-expanded={pickerOpen && suggestions.length > 0} aria-controls={`nik-suggestions-${currentSlot.id}`} aria-activedescendant={activeSuggestion >= 0 ? `nik-suggestion-${suggestions[activeSuggestion]?.allocation_id}` : undefined} value={nik} hint={isSearching ? 'Mencari penerima...' : candidate ? undefined : 'Ketik NIK atau nama, atau pilih dari daftar penerima.'} onKeyDown={handleNIKKeyDown} onFocus={() => setPickerOpen(true)} onBlur={() => setPickerOpen(false)} onChange={(event) => { setPickerOpen(true); setNik(searchText(event.target.value)); setCandidate(null); setLinkAttempted(false); setLookup(null); setLookupNIK(''); setLinkInput(emptyLinkInput(currentSlot.schedule_id, currentSlot.slot_number)); }} />
       {pickerOpen && suggestions.length > 0 && <div id={`nik-suggestions-${currentSlot.id}`} role="listbox" aria-label="Pilihan penerima" className="absolute z-20 mt-1 max-h-64 w-full overflow-y-auto rounded-lg border bg-popover p-1 text-popover-foreground shadow-md">{suggestions.map((item, index) => <button id={`nik-suggestion-${item.allocation_id}`} key={item.allocation_id} type="button" role="option" aria-label={`${item.nik} ${item.full_name}`} aria-selected={index === activeSuggestion} className="flex min-h-11 w-full flex-col items-start rounded-md px-3 py-2 text-left hover:bg-muted focus:bg-muted focus:outline-none aria-selected:bg-muted" onMouseEnter={() => setActiveSuggestion(index)} onMouseDown={(event) => event.preventDefault()} onClick={() => selectCandidate(item)}><span className="text-sm font-medium">{item.nik}</span><span className="text-xs text-muted-foreground">{item.full_name}</span></button>)}</div>}
     </div>
-    {nik.length > 0 && hasSearched && !isSearching && !suggestions.length && !candidate && !suggestionError && !replaceMode && <p className="text-sm text-muted-foreground" role="status">Penerima dengan awalan NIK tersebut tidak ditemukan.</p>}
-    {!replacement && !candidate && <Button type="button" variant={nik.length > 0 && hasSearched && !isSearching && !suggestions.length ? 'default' : 'outline'} className="w-full sm:w-auto" onClick={() => { addRecipient.reset(); setAddOpen(true); }}><UserPlus />Tambah penerima baru</Button>}
-    {!replacement && <RecipientDialog open={addOpen} onOpenChange={setAddOpen} schedules={[]} fixedSchedule={`nomor bagi #${currentSlot.slot_number}`} requireNIK initial={{ nik }} description="Penerima yang tidak ada di DCP3. Setelah disimpan, penerima langsung dipilih untuk nomor bagi ini." pending={addRecipient.isPending} fields={addError?.fields ?? {}} error={addRecipient.isError && !Object.keys(addError?.fields ?? {}).length ? addRecipient.error.message : undefined} onSave={(values) => addRecipient.mutate(values)} />}
+    {nik.length > 0 && hasSearched && !isSearching && !suggestions.length && !candidate && !suggestionError && !replaceMode && <p className="text-sm text-muted-foreground" role="status">{digits ? 'Penerima dengan awalan NIK tersebut tidak ditemukan.' : 'Penerima dengan nama tersebut tidak ditemukan.'}</p>}
+    {needsSimilar && similar.nik === nik && similar.items.length > 0 && <div className="space-y-1 rounded-lg border border-amber-300 p-3" role="group" aria-label="Mungkin maksudnya">
+      <p className="text-sm font-medium">Mungkin maksudnya:</p>
+      {similar.items.map((item) => <Button key={item.allocation_id} type="button" variant="outline" className="h-auto w-full justify-start py-1.5 text-left" onClick={() => selectCandidate(item)}><span>{item.full_name}<span className="block text-xs text-muted-foreground">{[...item.nik].map((digit, i) => !digits || digit === nik[i] ? digit : <b key={i} className="text-destructive">{digit}</b>)}{item.village ? ` · ${item.village}` : ''}</span></span></Button>)}
+      <p className="text-xs text-muted-foreground">Cocokkan dengan KTP dulu: NIK keluarga bisa sangat mirip.</p>
+    </div>}
+    {!replacement && !candidate && <Button type="button" variant={nik.length > 0 && hasSearched && !isSearching && !suggestions.length ? 'default' : 'outline'} className="w-full sm:w-auto" disabled={waiting} onClick={() => void openAdd()}><UserPlus />{waiting ? 'Membaca KTP...' : 'Tambah penerima baru'}</Button>}
+    {!replacement && <RecipientDialog open={addOpen} onOpenChange={setAddOpen} schedules={[]} fixedSchedule={`nomor bagi #${currentSlot.slot_number}`} requireNIK initial={addFrom.ktp ? { nik: digits.length === 16 ? digits : addFrom.ktp.nik || digits, full_name: addFrom.ktp.name, address: addFrom.ktp.address, village: addFrom.ktp.village, district: addFrom.ktp.district } : { nik: digits }} description={addNote(addFrom)} pending={addRecipient.isPending} fields={addError?.fields ?? {}} error={addRecipient.isError && !Object.keys(addError?.fields ?? {}).length ? addRecipient.error.message : undefined} onSave={(values) => addRecipient.mutate(values)} />}
     {suggestionError && <Alert variant="destructive"><AlertDescription>{suggestionError instanceof ApiError ? suggestionError.message : 'Pencarian penerima belum dapat dilakukan.'}</AlertDescription></Alert>}
     {replacement && lookupPanel()}
-    {substituteFormVisible && <form noValidate className="grid gap-3 sm:grid-cols-2" onSubmit={(event: FormEvent) => { event.preventDefault(); setLinkAttempted(true); if (hasErrors(linkErrors) || (replacement && !replacementReady)) return; replacement ? recipientReplace.mutate() : link.mutate(); }}>
+    {substituteFormVisible && <form noValidate className="grid gap-3 sm:grid-cols-2" onSubmit={(event: FormEvent) => { event.preventDefault(); setLinkAttempted(true); if (hasErrors(linkErrors) || (replacement && !replacementReady)) return; if (!replacement) link.mutate(); else if (currentSlot.status === 'open') linkSubstitute.mutate(); else recipientReplace.mutate(); }}>
       <p className="flex flex-wrap items-center gap-1.5 text-xs text-muted-foreground sm:col-span-2">Lengkapi kolom bertanda <RequirementMark requirement="required" /> sebelum menyimpan.</p>
       {candidate
         ? <FormField className="sm:col-span-2" label="Nama" name="candidate_full_name" value={candidate.full_name} disabled onChange={() => {}} />
@@ -330,11 +440,13 @@ export function SlotDokumenSection({ slot, machineOptions = [], converterOptions
       {replacement && <div className="grid gap-2 sm:col-span-2">
         <div className="flex items-center gap-2"><label className="text-sm font-medium" htmlFor={`replacement-reason-${currentSlot.id}`}>Alasan penggantian</label><RequirementMark requirement="required" /></div>
         <textarea id={`replacement-reason-${currentSlot.id}`} className="min-h-20 rounded-lg border border-input bg-transparent px-3 py-2 text-sm outline-none focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50" value={replacementReason} onChange={(event) => setReplacementReason(event.target.value)} />
+        <div className="flex flex-wrap gap-1.5">{(substitute ? substituteReasons : correctionReasons).map((reason) => <Button key={reason} type="button" size="sm" variant={replacementReason === reason ? 'default' : 'outline'} onClick={() => setReplacementReason(reason)}>{reason}</Button>)}</div>
         <p className="text-xs text-muted-foreground">Alasan disimpan pada riwayat penggantian dan tidak dapat dikosongkan.</p>
       </div>}
-      <Button className="sm:col-span-2" disabled={link.isPending || recipientReplace.isPending || (replacement && !replacementReady)} type="submit">{replacement ? 'Pasang penerima pengganti' : 'Hubungkan ke Nomor Bagi Ini'}</Button>
+      <Button className="sm:col-span-2" disabled={submitting || (replacement && !replacementReady)} type="submit">{replacement ? 'Pasang penerima pengganti' : 'Hubungkan ke Nomor Bagi Ini'}</Button>
       {linkAttempted && hasErrors(linkErrors) && <p role="alert" className="text-sm text-destructive sm:col-span-2">Data penerima belum lengkap. Periksa kolom bertanda merah.</p>}
       {link.isError && <p role="alert" className="text-sm text-destructive sm:col-span-2">{link.error instanceof ApiError ? link.error.message : 'Penerima belum dapat dihubungkan.'}</p>}
+      {linkSubstitute.isError && <p role="alert" className="text-sm text-destructive sm:col-span-2">{linkSubstitute.error instanceof ApiError ? linkSubstitute.error.message : 'Pengganti belum dapat dipasang.'}</p>}
       {recipientReplace.isError && <p role="alert" className="text-sm text-destructive sm:col-span-2">{recipientReplace.error instanceof ApiError ? recipientReplace.error.message : 'Penggantian penerima belum dapat disimpan.'}</p>}
     </form>}
   </div>;
@@ -362,7 +474,18 @@ export function SlotDokumenSection({ slot, machineOptions = [], converterOptions
     <HandoverLocationField slot={currentSlot} editable={editable} correctable={canCorrectHandover} onSaved={publish} />
 
     <section aria-labelledby={`recipient-heading-${currentSlot.id}`} className="space-y-3 rounded-lg border p-4"><h4 id={`recipient-heading-${currentSlot.id}`} className="font-medium">Penerima</h4>
-      {currentSlot.status === 'open' ? (editable ? candidatePicker(false) : <p className="text-sm text-muted-foreground">Menunggu penerima</p>) : <>
+      {currentSlot.status === 'open' && editable && hasKTP && <div className="space-y-3">
+        <PresenceChips value={presence} onPick={(next) => {
+          setPresence(next); setOriginal(null); setCandidate(null); setNik(''); setLookup(null); setLookupNIK(''); setReplacementReason('');
+          setReplaceMode(next === 'substitute'); setSubstitute(next === 'substitute' ? true : null);
+          // Kept at once, so its slot shows right here.
+          void saveConfirmation(currentSlot, { represented: next === 'represented', substitute: next === 'substitute' }).then(publish).catch(() => undefined);
+        }} />
+        {recipientSlots}
+        {ktpConfirmation}
+        {presence === 'substitute' && <OriginalPicker scheduleId={currentSlot.schedule_id} value={original} onPick={setOriginal} />}
+      </div>}
+      {currentSlot.status === 'open' ? (editable ? (presence === 'substitute' && hasKTP && !original ? null : candidatePicker(presence === 'substitute')) : <p className="text-sm text-muted-foreground">Menunggu penerima</p>) : <>
         <form noValidate className="grid gap-3 sm:grid-cols-2" onSubmit={(event) => { event.preventDefault(); setRecipientAttempted(true); if (hasErrors(recipientFormErrors)) return; recipientUpdate.mutate(); }}>
           <FormField className="sm:col-span-2" label="Nama lengkap" name="mounted_full_name" requirement="required" error={(recipientEditable && recipientAttempted ? recipientFormErrors.full_name : undefined) ?? revised('full_name')} value={recipient.full_name ?? ''} disabled={!recipientEditable} onChange={(event) => setRecipient({ ...recipient, full_name: uppercaseBusinessText(event.target.value) })} />
           <FormField className="sm:col-span-2" label="NIK terpasang" name="mounted_nik" requirement="required" inputMode="numeric" maxLength={16} autoComplete="off" hint={recipientEditable ? 'Perbaiki bila salah ketik. Penerima lain: pakai Ganti penerima.' : undefined} error={(recipientEditable && recipientAttempted ? (recipientFormErrors.nik ?? recipientUpdateErrors.nik) : undefined) ?? revised('nik')} value={recipient.nik ?? ''} disabled={!recipientEditable} onChange={(event) => setRecipient({ ...recipient, nik: event.target.value.replace(/\D/g, '') })} />
@@ -372,14 +495,28 @@ export function SlotDokumenSection({ slot, machineOptions = [], converterOptions
           <FormField className="sm:col-span-2" label="Alamat" name="mounted_address" requirement="required" error={(recipientEditable && recipientAttempted ? recipientFormErrors.address : undefined) ?? revised('address')} value={recipient.address} disabled={!recipientEditable} onChange={(event) => setRecipient({ ...recipient, address: uppercaseBusinessText(event.target.value) })} />
           <FormField label="Desa/kelurahan" name="mounted_village" requirement="required" error={(recipientEditable && recipientAttempted ? recipientFormErrors.village : undefined) ?? revised('village')} value={recipient.village} disabled={!recipientEditable} onChange={(event) => setRecipient({ ...recipient, village: uppercaseBusinessText(event.target.value) })} />
           <FormField label="Kecamatan" name="mounted_district" requirement="required" error={(recipientEditable && recipientAttempted ? recipientFormErrors.district : undefined) ?? revised('district')} value={recipient.district} disabled={!recipientEditable} onChange={(event) => setRecipient({ ...recipient, district: uppercaseBusinessText(event.target.value) })} />
-          {recipientEditable && <div className="flex flex-wrap gap-2 sm:col-span-2"><Button type="submit" disabled={recipientUpdate.isPending}>Simpan data penerima</Button>{editable && <Button type="button" variant="outline" onClick={() => { if (replaceMode) { closeReplacement(); return; } setReplaceMode(true); setNik(''); setCandidate(null); setLookup(null); setLookupNIK(''); setReplacementName(''); setReplacementReason(''); }}>Ganti penerima</Button>}</div>}
+          {recipientEditable && <div className="flex flex-wrap gap-2 sm:col-span-2"><Button type="submit" disabled={recipientUpdate.isPending}>Simpan data penerima</Button>{editable && <Button type="button" variant="outline" onClick={() => { if (replaceMode) closeReplacement(); else openReplacement(null); }}>Ganti penerima</Button>}</div>}
           {recipientEditable && !editable && <p className="text-xs text-muted-foreground sm:col-span-2">Distribusi sudah selesai: perubahan data penerima menandai BA-nya untuk dibuat ulang.</p>}
           {recipientEditable && recipientAttempted && hasErrors(recipientFormErrors) && <p role="alert" className="text-sm text-destructive sm:col-span-2">Data penerima belum lengkap. Periksa kolom bertanda merah.</p>}
           {recipientUpdate.isError && <p role="alert" className="text-sm text-destructive sm:col-span-2">{recipientUpdate.error instanceof ApiError ? recipientUpdate.error.message : 'Data penerima belum dapat disimpan.'}</p>}
         </form>
+        {hasKTP && <PresenceSection key={currentSlot.nik ?? ''} slot={currentSlot} editable={editable} onSaved={publish} onReplace={() => openReplacement(true)} onNoted={() => { closeReplacement(); setNoting(true); }}>{recipientSlots}{ktpConfirmation}</PresenceSection>}
+        {noting && editable && <div className="space-y-3 rounded-lg border p-3" role="group" aria-label="Catat pengganti">
+          <p className="text-sm"><b>{currentSlot.full_name}</b> dicatat sebagai pengganti.</p>
+          <OriginalPicker scheduleId={currentSlot.schedule_id} exclude={currentSlot.nik} value={original} onPick={setOriginal} />
+          <div className="flex flex-wrap gap-1.5">{substituteReasons.map((reason) => <Button key={reason} type="button" size="sm" variant={replacementReason === reason ? 'default' : 'outline'} onClick={() => setReplacementReason(reason)}>{reason}</Button>)}</div>
+          <Input value={replacementReason} maxLength={300} placeholder="Alasan lain" aria-label="Alasan pengganti" onChange={(event) => setReplacementReason(event.target.value)} />
+          {linkSubstitute.isError && <p role="alert" className="text-sm text-destructive">{linkSubstitute.error instanceof ApiError ? linkSubstitute.error.message : 'Pengganti belum dapat dicatat.'}</p>}
+          <div className="flex gap-2"><Button type="button" disabled={!original || !replacementReason.trim() || submitting} onClick={() => linkSubstitute.mutate()}>Catat pengganti</Button><Button type="button" variant="ghost" onClick={closeReplacement}>Batal</Button></div>
+        </div>}
+        {replaceMode && editable && <div className="space-y-2 rounded-lg border bg-muted/30 p-3" role="radiogroup" aria-label="Alasan ganti penerima">
+          <div className="flex flex-wrap gap-2">{([[false, 'Salah pilih penerima'], [true, 'Pengganti (hak pindah)']] as const).map(([value, label]) => <Button key={label} type="button" size="sm" role="radio" aria-checked={substitute === value} variant={substitute === value ? 'default' : 'outline'} onClick={() => setSubstitute(value)}>{label}</Button>)}</div>
+          <p className="text-xs text-muted-foreground">{substitute === null ? 'Pilih dulu salah satu.' : substitute ? 'Slot Suket Pengganti ditambahkan. KTP, KK, lahan, dan surat lain harus milik pengganti.' : 'Membetulkan data, tanpa suket pengganti.'}</p>
+        </div>}
         {replaceMode && editable && candidatePicker(true)}
       </>}
     </section>
+
 
     {currentSlot.status !== 'open' && <RecipientSignature key={currentSlot.nik ?? ''} slot={currentSlot} editable={editable} onChanged={publish} />}
 
@@ -405,7 +542,10 @@ export function SlotDokumenSection({ slot, machineOptions = [], converterOptions
     </form></section>
 
     {(movingCount > 0 || failedCount > 0) && <div className="space-y-2">{movingCount > 0 && <div role="status" className="rounded-lg border bg-muted/30 px-3 py-2 text-sm text-muted-foreground">{movingCount} media sedang dipindahkan ke folder final.</div>}{failedCount > 0 && <Alert variant="destructive"><AlertDescription className="space-y-2"><p>{failedCount} pemindahan media gagal. Gunakan tombol coba lagi pada media terkait.</p>{editable && failedMediaOutsideDocument.map((file) => <Button key={file.id} type="button" size="sm" variant="outline" aria-label={`Coba pindahkan lagi ${file.original_filename}`} disabled={retryMove.isPending} onClick={() => retryMove.mutate(file.id)}>Coba lagi: {file.original_filename}</Button>)}{retryMove.isError && <p>{retryMove.error instanceof ApiError ? retryMove.error.message : 'Pemindahan media belum dapat dicoba kembali.'}</p>}</AlertDescription></Alert>}</div>}
-    {documentation.length > 0 && <section aria-label="Dokumentasi" className="grid gap-4 sm:grid-cols-2">{documentation.map((item) => <DocumentationSlot key={item.code} slot={item} canManage={editable} canRetryMove={editable} flags={photoFlags(currentSlot)} canReplace={canManage} onChanged={updateDocumentation} actions={documentationActions(item)} />)}</section>}
+    {documentation.length > 0 && <section aria-label="Dokumentasi" className="grid gap-4 sm:grid-cols-2">{documentation.map(slotCard)}</section>}
+    <KtpConfirmationDialog slot={currentSlot} photo={ktpPhoto} read={ktpRead} onClose={() => setKtpPhoto(null)} onSaved={publish}>
+      {confirmationDocs(currentSlot).map(slotCard)}
+    </KtpConfirmationDialog>
     {scanning && <Suspense fallback={null}>
       <BarcodeScanner onResult={(text) => { setEquipment((prev) => ({ ...prev, [scanning]: uppercaseBusinessText(text) })); setScanning(null); }} onClose={() => setScanning(null)} />
     </Suspense>}

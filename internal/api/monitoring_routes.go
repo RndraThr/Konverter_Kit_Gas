@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	"konkit/internal/auth"
+	"konkit/internal/distribution"
 	"konkit/internal/media"
 	"konkit/internal/monitoring"
 )
@@ -22,6 +23,7 @@ type MonitoringService interface {
 	Approve(ctx context.Context, actor auth.Principal, scheduleID string, slotNumber int, input monitoring.ApproveInput, scope auth.RegencyScope, meta auth.ClientMeta) (monitoring.SlotDetail, error)
 	RequestRevision(ctx context.Context, actor auth.Principal, scheduleID string, slotNumber int, input monitoring.RevisionInput, scope auth.RegencyScope, meta auth.ClientMeta) (monitoring.SlotDetail, error)
 	EditData(ctx context.Context, actor auth.Principal, scheduleID string, slotNumber int, input monitoring.EditDataInput, scope auth.RegencyScope, meta auth.ClientMeta) (monitoring.SlotDetail, error)
+	ChangeMedia(ctx context.Context, actor auth.Principal, scheduleID string, slotNumber int, action string, input monitoring.MediaActionInput, scope auth.RegencyScope, meta auth.ClientMeta) (monitoring.SlotDetail, error)
 	ActivityOverview(ctx context.Context, programID string, scope auth.RegencyScope) ([]monitoring.ActivityCell, error)
 	ActivityAlbum(ctx context.Context, ref monitoring.ActivityRef, scope auth.RegencyScope) (monitoring.ActivityAlbum, error)
 	ApproveActivity(ctx context.Context, actor auth.Principal, input monitoring.ActivityApproveInput, scope auth.RegencyScope, meta auth.ClientMeta) (monitoring.ActivityAlbum, error)
@@ -46,6 +48,8 @@ type MonitoringService interface {
 //	POST slots/{n}/approve?schedule_id=    approve photos, default every unchecked one (monitoring.review)
 //	POST slots/{n}/revision?schedule_id=   reject photos and tell the field (monitoring.review)
 //	POST slots/{n}/data?schedule_id=       correct one recipient field directly (monitoring.review)
+//	POST slots/{n}/media-copy?schedule_id= copy a photo to another slot of the recipient (admin, super admin)
+//	POST slots/{n}/media-remove, media-restore  remove a photo or put it back (admin, super admin)
 //	GET  activities?program_id=            activity photo counts per kabupaten and type
 //	GET  activities/album?schedule_id=&activity_type=   one album with its checks
 //	POST activities/approve                approve activity photos (monitoring.review)
@@ -57,6 +61,7 @@ type MonitoringService interface {
 //	GET  ba/items?schedule_id=&type=       uploaded BA of one type with their checks
 //	POST ba/approve                        approve BA (monitoring.review)
 //	POST ba/revision                       send BA back with reasons (monitoring.review)
+//	GET  reasons                           quick revision reasons (monitoring.view)
 //	POST rotate                            turn a photo or BA file and save it (monitoring.review)
 func (h *Handler) handleMonitoring(w http.ResponseWriter, r *http.Request, rc requestContext, path string) {
 	service := h.deps.Monitoring
@@ -93,6 +98,8 @@ func (h *Handler) handleMonitoring(w http.ResponseWriter, r *http.Request, rc re
 	query := r.URL.Query()
 	scheduleID := strings.TrimSpace(query.Get("schedule_id"))
 	switch {
+	case path == "reasons" && r.Method == http.MethodGet:
+		writeData(w, http.StatusOK, monitoring.RevisionReasons)
 	case path == "overview" && r.Method == http.MethodGet:
 		result, err := service.Overview(r.Context(), query.Get("program_id"), query.Get("date"), scope)
 		writeMonitoringResult(w, result, err)
@@ -206,6 +213,24 @@ func (h *Handler) handleMonitoring(w http.ResponseWriter, r *http.Request, rc re
 			}
 			result, err := service.EditData(r.Context(), rc.principal, scheduleID, number, input, scope, clientMeta(r))
 			writeMonitoringResult(w, result, err)
+		case (action == monitoring.MediaCopy || action == monitoring.MediaRemove || action == monitoring.MediaRestore) && r.Method == http.MethodPost:
+			if !rc.principal.IsAdmin() {
+				writeError(w, http.StatusForbidden, "forbidden", "Hanya admin dan super admin yang dapat menyalin atau menghapus foto")
+				return
+			}
+			var input monitoring.MediaActionInput
+			if !decodeJSON(w, r, &input) {
+				return
+			}
+			result, err := service.ChangeMedia(r.Context(), rc.principal, scheduleID, number, action, input, scope, clientMeta(r))
+			switch {
+			case errors.Is(err, distribution.ErrMediaLimitReached):
+				writeError(w, http.StatusConflict, "media_limit_reached", "Slot ini sudah penuh, hapus dulu foto yang ada")
+			case errors.Is(err, distribution.ErrMediaPolicyInvalid):
+				writeError(w, http.StatusConflict, "media_policy_invalid", "Jenis file ini tidak bisa dipakai di slot tujuan")
+			default:
+				writeMonitoringResult(w, result, err)
+			}
 		default:
 			writeError(w, http.StatusNotFound, "not_found", "Endpoint tidak ditemukan")
 		}

@@ -23,9 +23,9 @@ type Options = {
 
 /** Tinta yang lazim untuk tanda tangan (sama dengan aplikasi HP). */
 export const signatureInks = [
-  { color: '#111111', label: 'Hitam' },
-  { color: '#1e2d6e', label: 'Biru tua' },
   { color: '#1e5bd8', label: 'Biru' },
+  { color: '#1e2d6e', label: 'Biru tua' },
+  { color: '#111111', label: 'Hitam' },
   { color: '#0b3d91', label: 'Biru royal' },
   { color: '#4a2c82', label: 'Ungu' },
   { color: '#1f5130', label: 'Hijau tua' },
@@ -45,10 +45,11 @@ export const basicInks = [
   { color: '#6d4c41', label: 'Cokelat' },
 ];
 
-export const defaultInk = '#1e2d6e';
-const inkKey = 'konkit.signature.ink';
-const penKey = 'konkit.signature.pen';
-const sizeKey = 'konkit.signature.size';
+export const defaultInk = '#1e5bd8';
+// v2: kembali ke tinta biru sekali, juga di browser yang pernah memilih tinta atau pena lain.
+const inkKey = 'konkit.signature.v2.ink';
+const penKey = 'konkit.signature.v2.pen';
+const sizeKey = 'konkit.signature.v2.size';
 export const minPenSize = 1.5;
 export const maxPenSize = 8;
 /** Bawaan pad penerima, sama dengan HP: pena tinta, tebal 5. */

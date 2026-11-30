@@ -11,7 +11,7 @@ import { ActivitiesPanel } from './ActivitiesPanel';
 import { useActivityCells, useBACells, useMonitoringSignals, useOverview, useSerialDuplicates } from './api';
 import { BAPanel } from './BAPanel';
 import { DuplicatesPanel } from './DuplicatesPanel';
-import { duplicatesBySchedule } from './types';
+import { duplicatesBySchedule, supportingDocs } from './types';
 import { CalendarPanel } from './CalendarPanel';
 import { LivePanel } from './LivePanel';
 import { QueuePanel } from './QueuePanel';
@@ -45,10 +45,11 @@ export function MonitoringPage() {
   const mine = rows.filter((row) => row.reviewers.some((r) => r.id === userId));
   const activityCells = useActivityCells(data?.program_id ?? '');
   const mineIds = new Set((mine.length ? mine : rows).map((row) => row.schedule_id));
-  const activityPending = (activityCells.data ?? []).filter((c) => mineIds.has(c.schedule_id)).reduce((sum, c) => sum + c.pending, 0);
+  const activityPending = (activityCells.data ?? []).filter((c) => mineIds.has(c.schedule_id) && c.activity_type !== supportingDocs).reduce((sum, c) => sum + c.pending, 0);
   const duplicates = useSerialDuplicates(data?.program_id ?? '');
   const baCells = useBACells(data?.program_id ?? '');
-  const baPending = (baCells.data ?? []).filter((c) => mineIds.has(c.schedule_id) && c.type !== 'individual').reduce((sum, c) => sum + c.pending, 0);
+  const docsPending = (activityCells.data ?? []).filter((c) => mineIds.has(c.schedule_id) && c.activity_type === supportingDocs).reduce((sum, c) => sum + c.pending, 0);
+  const baPending = (baCells.data ?? []).filter((c) => mineIds.has(c.schedule_id)).reduce((sum, c) => sum + c.pending, 0) + docsPending;
   const tabs: { value: Tab; label: string; hint: string; icon: typeof Radio; count?: number }[] = [
     { value: 'live', label: 'Live', hint: 'Kabupaten yang di lapangan hari ini', icon: Radio, count: rows.filter((row) => row.live).length },
     { value: 'antrean', label: 'Antrean cek', hint: mine.length ? `Belum dicek di ${mine.length} kabupaten Anda` : 'Cek dokumentasi pelanggan', icon: ClipboardCheck, count: (mine.length ? mine : rows).reduce((sum, row) => sum + row.pending, 0) },
@@ -104,9 +105,10 @@ export function MonitoringPage() {
         onSlot={(slot) => update({ slot: slot === null ? null : String(slot) })}
       />
       : tab === 'ba' ? <BAPanel overview={data} userId={userId}
-        scheduleId={params.get('ba') ? params.get('schedule') ?? '' : ''} type={params.get('ba') ?? ''}
+        scheduleId={params.get('ba') || params.get('activity') ? params.get('schedule') ?? '' : ''} type={params.get('ba') ?? ''}
         onOpen={(schedule, ba) => update({ schedule, ba })}
-        onQueue={(schedule) => update({ tab: 'antrean', schedule, slot: null, ba: null })} />
+        activity={params.get('activity') === supportingDocs ? supportingDocs : ''}
+        onOpenActivity={(schedule, activity) => update({ schedule, activity })} />
       : tab === 'dobel' ? <DuplicatesPanel overview={data} duplicates={duplicates} userId={userId}
         onOpen={(schedule, slot) => update({ tab: 'antrean', schedule, slot: String(slot), activity: null })} />
       : tab === 'kegiatan' ? <ActivitiesPanel

@@ -33,6 +33,11 @@ func (p Principal) IsSuperAdmin() bool {
 	return slices.Contains(p.Roles, "super_admin")
 }
 
+// IsAdmin tells the admins and super admins apart from whoever was given one of their permissions.
+func (p Principal) IsAdmin() bool {
+	return p.IsSuperAdmin() || slices.Contains(p.Roles, "admin")
+}
+
 type ClientMeta struct {
 	IPAddress string
 	UserAgent string

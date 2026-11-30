@@ -243,7 +243,7 @@ function MobileSlide() {
   ];
   const features: [LucideIcon, string, string][] = [
     [CloudOff, 'Offline dulu', 'Semua tersimpan di HP, terkirim otomatis saat ada sinyal.'],
-    [Camera, 'Kamera watermark', 'Logo tender, waktu, dan lokasi tercetak di setiap foto.'],
+    [Camera, 'Kamera watermark', 'Logo tender, waktu, dan lokasi tercetak di foto kegiatan dan dokumentasi.'],
     [PenLine, 'Tanda tangan di HP', 'Penerima tanda tangan di layar; langsung masuk BA.'],
     [Files, 'BA dari HP', 'Preview, penandatangan, dan finalisasi Berita Acara.'],
   ];

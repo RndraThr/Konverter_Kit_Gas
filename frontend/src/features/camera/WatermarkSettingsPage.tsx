@@ -10,6 +10,7 @@ import { Checkbox } from '@/components/ui/checkbox'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { cn } from '@/lib/utils'
+import { loadDistributionCamera, saveDistributionCamera } from './distributionCamera'
 import { downscaleLogo } from './imageResize'
 import { effectiveLogoSelection, useTenderLogos, useWatermarkLogo } from './useWatermarkLogo'
 import { watermarkLines } from './watermarkLayout'
@@ -173,12 +174,19 @@ function WatermarkPreview({ settings }: { settings: WatermarkSettings }) {
 /** Per-device watermark settings (stored in this browser), with a live preview. */
 export function WatermarkSettingsPage() {
   const [settings, setSettings] = useState(loadWatermarkSettings)
+  const [camera, setCamera] = useState(loadDistributionCamera)
 
   return <div className="mx-auto max-w-6xl space-y-6">
     <PageHeader title="Kamera watermark" description="Atur tampilan watermark pada foto dokumentasi. Pengaturan disimpan di perangkat ini." />
     <div className="grid gap-6 lg:grid-cols-[minmax(0,1fr)_24rem]">
       <Card className="shadow-none">
-        <CardContent><WatermarkSettingsForm settings={settings} onChange={setSettings} /></CardContent>
+        <CardContent className="grid gap-8">
+          <Section title="Kamera untuk distribusi">
+            <OptionGroup label="Saat dibuka dari HP" value={camera} onChange={(next) => { saveDistributionCamera(next); setCamera(next) }} options={[{ value: 'phone', label: 'Kamera HP' }, { value: 'konkit', label: 'Kamera Konkit' }]} />
+            <p className="text-xs text-muted-foreground">Di komputer selalu Kamera Konkit. Foto distribusi tanpa timestamp dan logo; pengaturan di bawah untuk kegiatan dan dokumentasi.</p>
+          </Section>
+          <WatermarkSettingsForm settings={settings} onChange={setSettings} />
+        </CardContent>
       </Card>
       <div className="grid content-start justify-items-center gap-2">
         <WatermarkPreview settings={settings} />
