@@ -163,7 +163,7 @@ export function ReviewDialog({ scheduleId, slot, onClose, onNext, onStep }: {
    * the one just checked (photos skipped earlier come after the end, so A
    * keeps moving forward), or the next recipient.
    */
-  const settle = (result: SlotDetail, message: string, from?: string) => {
+  const settle = (result: SlotDetail, from?: string) => {
     queryClient.setQueryData(slotKey(scheduleId, slot!), result);
     void queryClient.invalidateQueries({ queryKey: [...monitoringKey, 'overview'] });
     void queryClient.invalidateQueries({ queryKey: [...monitoringKey, 'queue', scheduleId] });
@@ -172,9 +172,8 @@ export function ReviewDialog({ scheduleId, slot, onClose, onNext, onStep }: {
     // From the photo just checked (or the start when several were approved at once).
     const at = list.findIndex((p) => p.id === from);
     const left = nextOpenIndex(list.length, at < 0 ? list.length - 1 : at, open);
-    if (left >= 0) { setIndex(left); toast.success(message); return; }
-    if (Object.keys(flags).length === 0) { toast.success(`${message} · nomor bagi #${slot} selesai dicek`); onNext(slot!); return; }
-    toast.success(message);
+    if (left >= 0) { setIndex(left); return; }
+    if (Object.keys(flags).length === 0) onNext(slot!);
   };
   const approve = useMutation({
     // The BA Perorangan is approved on its own endpoint; then the recipient is read again.
@@ -183,7 +182,7 @@ export function ReviewDialog({ scheduleId, slot, onClose, onNext, onStep }: {
       const photoIds = ids.filter((id) => id !== 'ba');
       return photoIds.length ? approvePhotos(scheduleId, slot!, photoIds) : loadSlot(scheduleId, slot!);
     },
-    onSuccess: (result, ids) => settle(result, ids.length === 1 ? 'Foto disetujui' : `${ids.length} foto disetujui`, ids.length === 1 ? ids[0] : undefined),
+    onSuccess: (result, ids) => settle(result, ids.length === 1 ? ids[0] : undefined),
     onError: (e) => toast.error(e.message),
   });
   const revise = useMutation({

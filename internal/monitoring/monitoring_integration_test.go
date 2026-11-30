@@ -166,6 +166,27 @@ func TestCalendarSetsPhasesAndToday(t *testing.T) {
 	if !slices.Equal(overview.Rakornas, []string{"2026-11-23"}) {
 		t.Fatalf("rakornas = %v", overview.Rakornas)
 	}
+	// Distribution starts on the rakor day and goes on through the closing:
+	// both are live, the material day is not.
+	for date, want := range map[string]bool{"2026-11-18": false, "2026-11-19": true, "2026-11-21": true, "2026-11-22": true} {
+		overview, err := service.Overview(ctx, f.programID, date, all)
+		must(t, err)
+		if got := overview.Rows[0]; got.Live != want {
+			t.Fatalf("%s live = %v (phase %s, today %d)", date, got.Live, got.TodayPhase, got.CompletedToday)
+		}
+	}
+}
+
+func TestIsLive(t *testing.T) {
+	for _, c := range []struct {
+		phase string
+		today int
+		want  bool
+	}{{PhaseRakor, 0, true}, {PhaseSosialisasi, 0, true}, {PhaseDistribusi, 0, true}, {PhasePenutupan, 0, true}, {PhaseMaterial, 0, false}, {"", 0, false}, {"", 3, true}} {
+		if got := isLive(c.phase, c.today); got != c.want {
+			t.Errorf("isLive(%q, %d) = %v", c.phase, c.today, got)
+		}
+	}
 }
 
 func TestAssignmentsRejectUnknownUser(t *testing.T) {

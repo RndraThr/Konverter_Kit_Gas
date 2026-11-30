@@ -75,13 +75,13 @@ function RegencyCard({ row, onOpen, duplicates = 0 }: { row: ScheduleRow; onOpen
   </button>;
 }
 
-/** Live: headline numbers and one card per kabupaten distributing today. */
+/** Live: headline numbers and one card per kabupaten in the field today (rakor through closing). */
 export function LivePanel({ overview, onOpen, duplicates = {} }: { overview: Overview; onOpen: (scheduleId: string) => void; duplicates?: Record<string, number> }) {
   const [showAll, setShowAll] = useState(false);
-  const active = overview.rows.filter((row) => row.today_phase === 'distribusi');
+  const active = overview.rows.filter((row) => row.live);
   const shown = showAll ? overview.rows : active;
   const sum = (key: 'quota' | 'completed' | 'completed_today' | 'approved' | 'pending' | 'pending_photos' | 'revision') => shown.reduce((total, row) => total + row[key], 0);
-  const others = overview.rows.filter((row) => row.today_phase !== '' && row.today_phase !== 'distribusi');
+  const others = overview.rows.filter((row) => row.today_phase !== '' && !row.live);
   const rakornas = overview.rakornas.includes(overview.date);
 
   return <section className="space-y-4" aria-label="Monitoring live">
@@ -89,7 +89,7 @@ export function LivePanel({ overview, onOpen, duplicates = {} }: { overview: Ove
       <p className="flex items-center gap-2 text-sm text-muted-foreground">
         <span className="relative flex size-2.5"><span className="absolute inline-flex size-full animate-ping rounded-full bg-emerald-400 opacity-75" /><span className="relative inline-flex size-2.5 rounded-full bg-emerald-500" /></span>
         {new Date(`${overview.date}T00:00:00`).toLocaleDateString('id-ID', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' })}
-        {' · '}{active.length} kabupaten distribusi hari ini
+        {' · '}{active.length} kabupaten di lapangan hari ini
         {rakornas ? <Badge className={cn('border-0', rakornasStyle.cell)}>Rakornas</Badge> : null}
       </p>
       <Label className="flex items-center gap-2 text-sm font-normal">
@@ -106,7 +106,7 @@ export function LivePanel({ overview, onOpen, duplicates = {} }: { overview: Ove
       <Stat icon={<RotateCcw />} label="Perlu revisi" value={sum('revision')} tone="bg-destructive/10 text-destructive" />
     </div>
     {shown.length === 0
-      ? <p className="rounded-lg border border-dashed px-4 py-8 text-center text-sm text-muted-foreground">Tidak ada kabupaten yang dijadwalkan distribusi hari ini. Atur tahapan di tab Jadwal atau tampilkan semua kabupaten.</p>
+      ? <p className="rounded-lg border border-dashed px-4 py-8 text-center text-sm text-muted-foreground">Tidak ada kabupaten yang di lapangan hari ini. Atur tahapan di tab Jadwal atau tampilkan semua kabupaten.</p>
       : <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-3">{shown.map((row) => <RegencyCard key={row.schedule_id} row={row} duplicates={duplicates[row.schedule_id]} onOpen={() => onOpen(row.schedule_id)} />)}</div>}
     {!showAll && others.length > 0 ? <div className="rounded-lg border bg-muted/20 p-3">
       <p className="mb-2 text-xs font-medium text-muted-foreground">Tahap lain hari ini</p>

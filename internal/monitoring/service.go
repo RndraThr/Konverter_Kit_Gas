@@ -129,6 +129,7 @@ func (s *Service) Overview(ctx context.Context, programID, date string, scope au
 	rows.Close()
 	for i := range out.Rows {
 		out.Rows[i].TodayPhase, out.Rows[i].DistributionDay, out.Rows[i].DistributionOf = todayPhase(out.Rows[i].Days, date)
+		out.Rows[i].Live = isLive(out.Rows[i].TodayPhase, out.Rows[i].CompletedToday)
 	}
 	ids := make([]string, 0, len(out.Rows))
 	for _, row := range out.Rows {

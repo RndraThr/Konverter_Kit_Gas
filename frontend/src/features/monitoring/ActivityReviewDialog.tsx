@@ -57,11 +57,11 @@ export function ActivityReviewDialog({ scheduleId, activity, onClose }: { schedu
     const at = list.findIndex((p) => p.id === from);
     const left = nextOpenIndex(list.length, at < 0 ? list.length - 1 : at, (i) => checkable(list[i]) && !list[i].review && flags[list[i].id] === undefined);
     if (left >= 0) setIndex(left);
-    toast.success(message);
+    if (message) toast.success(message);
   };
   const approve = useMutation({
     mutationFn: (ids: string[]) => approveActivityPhotos(scheduleId, activity, ids),
-    onSuccess: (result, ids) => settle(result, ids.length === 1 ? 'Foto disetujui' : `${ids.length} foto disetujui`, ids.length === 1 ? ids[0] : undefined),
+    onSuccess: (result, ids) => settle(result, '', ids.length === 1 ? ids[0] : undefined),
     onError: (e) => toast.error(e.message),
   });
   const revise = useMutation({

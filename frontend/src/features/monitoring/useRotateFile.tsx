@@ -106,7 +106,6 @@ export function useRotateFile(scheduleId: string) {
         heldRef.current = { ...heldRef.current, [key]: (heldRef.current[key] ?? 0) + degrees };
         setHeld(heldRef.current);
         setSaved((value) => ({ ...value, [key]: result.content_url }));
-        toast.success('Putaran disimpan ke file');
         void queryClient.invalidateQueries({ queryKey: monitoringKey });
         if (current.current !== key) release(key);
       } catch (error) {

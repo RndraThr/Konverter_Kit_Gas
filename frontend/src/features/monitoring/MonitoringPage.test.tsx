@@ -25,13 +25,13 @@ vi.mock('@/lib/realtime', () => ({ useRealtimeSignals: vi.fn(), subscribeRealtim
 const row = (overrides: Partial<ScheduleRow>): ScheduleRow => ({
   schedule_id: 's1', name: 'KAB. MALANG', regency_id: 'r1', regency_name: 'KAB. MALANG', province_name: 'JAWA TIMUR', zone_name: 'Zona II', zone_sort: 2,
   start_date: '2026-11-21', end_date: '2026-12-01', quota: 320, sheet_no: 20, days: [{ day: '2026-11-20', phase: 'distribusi' }], reviewers: [{ id: 'me', name: 'Rendra' }], leaders: [],
-  today_phase: 'distribusi', distribution_day: 1, distribution_of: 3, completed: 40, completed_today: 12, approved: 30, pending: 10, revision: 2, pending_photos: 14, last_activity_at: null,
+  today_phase: 'distribusi', distribution_day: 1, distribution_of: 3, live: true, completed: 40, completed_today: 12, approved: 30, pending: 10, revision: 2, pending_photos: 14, last_activity_at: null,
   ...overrides,
 });
 
 const overview: Overview = {
   programs: [{ id: 'p1', name: 'Konkit 2026', fiscal_year: 2026, status: 'active' }], program_id: 'p1', date: '2026-11-20', rakornas: ['2026-11-23'],
-  rows: [row({}), row({ schedule_id: 's2', regency_name: 'KAB. TUBAN', today_phase: 'material', days: [{ day: '2026-11-20', phase: 'material' }], reviewers: [], completed: 0, approved: 0, pending: 0, revision: 0, pending_photos: 0, quota: 220 })],
+  rows: [row({}), row({ schedule_id: 's2', regency_name: 'KAB. TUBAN', today_phase: 'material', live: false, days: [{ day: '2026-11-20', phase: 'material' }], reviewers: [], completed: 0, approved: 0, pending: 0, revision: 0, pending_photos: 0, quota: 220 })],
   reviewers: [{ id: 'me', name: 'Rendra' }], users: [{ id: 'me', name: 'Rendra' }, { id: 'u2', name: 'Leader Malang' }],
 };
 
@@ -178,10 +178,10 @@ test('a revision notification opens the slot in the monitoring, or the distribut
   expect(webLink('/keuangan/5', true)).toBe('/keuangan/5');
 });
 
-test('live shows only the kabupaten distributing today, all on request', async () => {
+test('live shows only the kabupaten in the field today, all on request', async () => {
   renderPage('/monitoring-distribusi');
   expect(await screen.findByText('KAB. MALANG')).toBeVisible();
-  expect(screen.getByText(/1 kabupaten distribusi hari ini/)).toBeVisible();
+  expect(screen.getByText(/1 kabupaten di lapangan hari ini/)).toBeVisible();
   expect(screen.queryByRole('button', { name: /KAB. TUBAN/ })).toBeNull();
   expect(screen.getByText(/KAB. TUBAN · Material/)).toBeVisible();
   await userEvent.click(screen.getByRole('checkbox', { name: 'Tampilkan semua kabupaten' }));

@@ -103,6 +103,10 @@ type ScheduleRow struct {
 	TodayPhase      string `json:"today_phase"`
 	DistributionDay int    `json:"distribution_day"`
 	DistributionOf  int    `json:"distribution_of"`
+	// Live: the kabupaten is in the field today. Distribution often starts
+	// on the half-day rakor and goes on through the closing, so any field
+	// phase counts, as does any recipient completed today.
+	Live bool `json:"live"`
 
 	// Recipients: completed, completed today, completed with every photo
 	// approved, with photos to check, and with rejected photos.
@@ -273,6 +277,15 @@ func todayPhase(days []PhaseDay, date string) (phase string, day, of int) {
 		day = 0
 	}
 	return phase, day, of
+}
+
+// fieldPhases are the phases with the team in the kabupaten, when
+// recipients can be handed their kit.
+var fieldPhases = []string{PhaseRakor, PhaseSosialisasi, PhaseDistribusi, PhasePenutupan}
+
+// isLive tells whether a kabupaten belongs on the live page today.
+func isLive(phase string, completedToday int) bool {
+	return completedToday > 0 || slices.Contains(fieldPhases, phase)
 }
 
 // revisionReason is the text kept on the slot: the marks, then the note.
