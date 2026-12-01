@@ -8,6 +8,8 @@ import (
 	"strings"
 
 	"github.com/go-pdf/fpdf"
+
+	"konkit/internal/ink"
 )
 
 // Tanda tangan digital dan stempel pihak penandatangan BA (Dinas, Pelaksana,
@@ -226,6 +228,10 @@ func registerSignatoryImages(pdf *fpdf.Fpdf, images map[string][]byte) {
 		}
 		if _, err := png.DecodeConfig(bytes.NewReader(data)); err != nil {
 			continue
+		}
+		// Tanda tangan dicetak biru; stempel apa adanya.
+		if strings.HasSuffix(key, ":"+SignatoryKindSignature) {
+			data = ink.Blue(data)
 		}
 		pdf.RegisterImageOptionsReader(key, fpdf.ImageOptions{ImageType: "PNG"}, bytes.NewReader(data))
 		if pdf.Err() {

@@ -8,6 +8,8 @@ import (
 	"strings"
 
 	"github.com/go-pdf/fpdf"
+
+	"konkit/internal/ink"
 )
 
 // Tanda tangan asli penerima (diambil di POS Dokumen) untuk BA perorangan dan
@@ -85,7 +87,7 @@ func registerSignatures(pdf *fpdf.Fpdf, images map[string][]byte) {
 		if _, err := png.DecodeConfig(bytes.NewReader(data)); err != nil {
 			continue
 		}
-		pdf.RegisterImageOptionsReader(key, fpdf.ImageOptions{ImageType: "PNG"}, bytes.NewReader(data))
+		pdf.RegisterImageOptionsReader(key, fpdf.ImageOptions{ImageType: "PNG"}, bytes.NewReader(ink.Blue(data)))
 		if pdf.Err() {
 			pdf.ClearError()
 		}

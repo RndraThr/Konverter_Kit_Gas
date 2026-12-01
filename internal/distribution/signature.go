@@ -11,6 +11,7 @@ import (
 
 	"konkit/internal/audit"
 	"konkit/internal/auth"
+	"konkit/internal/ink"
 
 	"github.com/jackc/pgx/v5"
 )
@@ -88,7 +89,11 @@ func (s *Service) OpenRecipientSignature(ctx context.Context, scheduleID string,
 	if s.signatureRepository == nil {
 		return SignatureContent{}, ErrSlotNotFound
 	}
-	return s.signatureRepository.OpenRecipientSignature(ctx, scheduleID, slotNumber, scope)
+	content, err := s.signatureRepository.OpenRecipientSignature(ctx, scheduleID, slotNumber, scope)
+	if err == nil {
+		content.ImagePNG = ink.Blue(content.ImagePNG)
+	}
+	return content, err
 }
 
 func validateSignaturePNG(data []byte) error {
