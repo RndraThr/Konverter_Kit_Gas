@@ -37,6 +37,22 @@ const views: { view: View; label: string }[] = [{ view: 'bulan', label: 'Bulan' 
 // Like the sheet, only delivery days and distribution days are numbered.
 const numbered: Phase[] = ['material', 'distribusi'];
 const toMap = (days: PhaseDay[]) => Object.fromEntries(days.map((d) => [d.day, d.phase])) as Days;
+// What the legend switched off: not drawn, only kept, so its days come back on
+// save. Remembered on this device; the delivery of materials is off at first.
+type Layer = Phase | 'rakornas';
+const HIDDEN_KEY = 'konkit.jadwal.hidden';
+const layers: Layer[] = [...phases.map((p) => p.phase), 'rakornas'];
+function loadHidden(): Layer[] {
+  try {
+    const saved: unknown = JSON.parse(localStorage.getItem(HIDDEN_KEY) ?? 'null');
+    if (Array.isArray(saved)) return layers.filter((layer) => saved.includes(layer));
+  } catch { /* unreadable: the default */ }
+  return ['material'];
+}
+function saveHidden(hidden: Layer[]) {
+  try { localStorage.setItem(HIDDEN_KEY, JSON.stringify(hidden)); } catch { /* private browsing: for this visit only */ }
+}
+const shownDays = (days: PhaseDay[], hidden: Layer[]) => days.filter((d) => !hidden.includes(d.phase));
 const label = (day: string, pattern: string) => format(parseISO(day), pattern, { locale: localeId });
 // The sheet is always drawn in its own light colors, also in dark mode, so it reads like the Excel file.
 const cell = 'border border-neutral-300';
@@ -65,8 +81,8 @@ function rectangle(order: ScheduleRow[], a: number, b: number, dayA: string, day
 }
 
 /** The sheet's range: a day before the first phase day to three days after the last. */
-function fitRange(overview: Overview) {
-  const all = overview.rows.flatMap((row) => row.days.map((d) => d.day)).concat(overview.rakornas).sort();
+function fitRange(overview: Overview, hidden: Layer[]) {
+  const all = overview.rows.flatMap((row) => shownDays(row.days, hidden).map((d) => d.day)).concat(hidden.includes('rakornas') ? [] : overview.rakornas).sort();
   if (all.length === 0) return { from: addDays(overview.date, -3), days: 35 };
   const from = addDays(all[0], -1);
   return { from, days: daysBetween(from, all[all.length - 1]) + 4 };
@@ -89,7 +105,9 @@ function ToolButton({ active, onClick, children, label: text }: { active: boolea
  */
 export function CalendarPanel({ overview, canManage }: { overview: Overview; canManage: boolean }) {
   const queryClient = useQueryClient();
-  const fit = useMemo(() => fitRange(overview), [overview]);
+  const [hidden, setHidden] = useState(loadHidden);
+  const fit = useMemo(() => fitRange(overview, hidden), [overview, hidden]);
+  const shownPhases = phases.filter((p) => !hidden.includes(p.phase));
   const today = todayWIB();
   const [view, setView] = useState<View>('bulan');
   // Month view: from 3 days ago to 27 days ahead, so it moves with the date
@@ -129,10 +147,10 @@ export function CalendarPanel({ overview, canManage }: { overview: Overview; can
   const order = useMemo(() => zones.flatMap((g) => g.rows), [zones]);
 
   const dates = useMemo(() => Array.from({ length: span }, (_, i) => addDays(from, i)), [from, span]);
-  const rakornasDays = rakornas ?? overview.rakornas;
+  const rakornasDays = hidden.includes('rakornas') ? [] : rakornas ?? overview.rakornas;
   const dirtyRows = Object.keys(draft);
   const dirty = dirtyRows.length > 0 || rakornas !== null;
-  const baseOf = (rows: Record<string, Days>, row: ScheduleRow) => rows[row.schedule_id] ?? toMap(row.days);
+  const baseOf = (rows: Record<string, Days>, row: ScheduleRow) => rows[row.schedule_id] ?? toMap(shownDays(row.days, hidden));
 
   // The selection shown: the one being dragged, else the saved one.
   const shownSelection = drag?.kind === 'select' ? rectangle(order, drag.anchor, drag.index, drag.anchorDay, drag.day) : selection;
@@ -161,8 +179,8 @@ export function CalendarPanel({ overview, canManage }: { overview: Overview; can
   };
 
   // Latest state for the window listeners below.
-  const live = useRef({ drag, selection, order, changeSelection });
-  useEffect(() => { live.current = { drag, selection, order, changeSelection }; });
+  const live = useRef({ drag, selection, order, changeSelection, hidden });
+  useEffect(() => { live.current = { drag, selection, order, changeSelection, hidden }; });
 
   useEffect(() => {
     const finish = (event: PointerEvent) => {
@@ -178,7 +196,7 @@ export function CalendarPanel({ overview, canManage }: { overview: Overview; can
       // A click on a block (no movement) selects it, ready for ← →.
       if (d.kind === 'move' && d.delta === 0) { setSelection({ rowIds: [d.rowId], from: d.block.start, to: d.block.end }); setMenuAt(point); return; }
       if ((d.kind === 'move' || d.kind === 'row') && d.delta === 0) return;
-      setDraft((current) => ({ ...current, [d.rowId]: applyDrag(current[d.rowId] ?? toMap(row.days), d) }));
+      setDraft((current) => ({ ...current, [d.rowId]: applyDrag(current[d.rowId] ?? toMap(shownDays(row.days, live.current.hidden)), d) }));
       setSelection(null);
     };
     const onKey = (event: KeyboardEvent) => {
@@ -252,7 +270,11 @@ export function CalendarPanel({ overview, canManage }: { overview: Overview; can
   const save = useMutation({
     mutationFn: () => saveCalendar({
       program_id: overview.program_id,
-      rows: dirtyRows.map((rowId) => ({ schedule_id: rowId, days: Object.entries(draft[rowId]).map(([day, phase]) => ({ day, phase })) })),
+      rows: dirtyRows.map((rowId) => {
+        // Hidden days stay, except where another phase was put on them.
+        const kept = toMap((overview.rows.find((row) => row.schedule_id === rowId)?.days ?? []).filter((d) => hidden.includes(d.phase)));
+        return { schedule_id: rowId, days: Object.entries({ ...kept, ...draft[rowId] }).map(([day, phase]) => ({ day, phase })) };
+      }),
       ...(rakornas !== null ? { rakornas } : {}),
     }),
     onSuccess: () => {
@@ -272,6 +294,12 @@ export function CalendarPanel({ overview, canManage }: { overview: Overview; can
     });
     return out;
   }, [dates]);
+  const numberedShown = [!hidden.includes('material') && 'pengiriman material', !hidden.includes('distribusi') && 'distribusi'].filter(Boolean).join(' atau ');
+  const toggleLayer = (layer: Layer) => {
+    const next = hidden.includes(layer) ? hidden.filter((x) => x !== layer) : [...hidden, layer];
+    setHidden(next); saveHidden(next); setSelection(null);
+    if (tool === layer) setTool('geser');
+  };
   const weekend = (day: string) => [0, 6].includes(new Date(`${day}T00:00:00Z`).getUTCDay());
   const fixed = 5;
   const cursor = !canManage ? '' : tool === 'geser' ? 'cursor-cell' : tool === 'rakornas' ? '' : 'cursor-crosshair';
@@ -298,8 +326,8 @@ export function CalendarPanel({ overview, canManage }: { overview: Overview; can
           </PopoverContent>
         </Popover>
         <span className="mx-1 h-5 w-px bg-border" aria-hidden="true" />
-        {phases.map((p) => <ToolButton key={p.phase} active={tool === p.phase} onClick={() => setTool(p.phase)} label={p.short}><span className={cn('size-3 rounded-sm ring-1 ring-black/10', p.dot)} /></ToolButton>)}
-        <ToolButton active={tool === 'rakornas'} onClick={() => setTool('rakornas')} label="Rakornas"><span className={cn('size-3 rounded-sm', rakornasStyle.dot)} /></ToolButton>
+        {shownPhases.map((p) => <ToolButton key={p.phase} active={tool === p.phase} onClick={() => setTool(p.phase)} label={p.short}><span className={cn('size-3 rounded-sm ring-1 ring-black/10', p.dot)} /></ToolButton>)}
+        {hidden.includes('rakornas') ? null : <ToolButton active={tool === 'rakornas'} onClick={() => setTool('rakornas')} label="Rakornas"><span className={cn('size-3 rounded-sm', rakornasStyle.dot)} /></ToolButton>}
         <span className="mx-1 h-5 w-px bg-border" aria-hidden="true" />
         <ToolButton active={tool === 'hapus'} onClick={() => setTool('hapus')} label="Hapus"><Eraser className="size-3.5" /></ToolButton>
       </div> : <p className="px-2 text-sm text-muted-foreground">Jadwal tahapan per kabupaten</p>}
@@ -422,10 +450,15 @@ export function CalendarPanel({ overview, canManage }: { overview: Overview; can
     </div>
     <div className="flex flex-wrap items-center gap-x-4 gap-y-2 rounded-xl border bg-card px-3 py-2 text-xs">
       <span className="font-semibold">Keterangan</span>
-      {[...phases.slice(0, 1), { phase: 'rakornas', label: 'Rakornas', dot: rakornasStyle.dot }, ...phases.slice(1)].map((p) => <span key={p.phase} className="flex items-center gap-1.5">
-        <span className={cn('h-3 w-6 rounded-sm ring-1 ring-black/10', p.dot)} />{p.label}
-      </span>)}
-      <span className="text-muted-foreground">Angka = hari ke-n pengiriman material atau distribusi.</span>
+      {[...phases.slice(0, 1), { phase: 'rakornas' as const, label: 'Rakornas', dot: rakornasStyle.dot }, ...phases.slice(1)].map((p) => {
+        const on = !hidden.includes(p.phase);
+        return <button key={p.phase} type="button" aria-pressed={on} disabled={dirty} onClick={() => toggleLayer(p.phase)}
+          title={dirty ? 'Simpan atau batalkan perubahan dulu' : on ? `Sembunyikan ${p.label}` : `Tampilkan ${p.label}`}
+          className={cn('flex items-center gap-1.5 rounded-md px-1.5 py-1 hover:bg-muted disabled:pointer-events-none disabled:opacity-60', !on && 'text-muted-foreground line-through')}>
+          <span className={cn('h-3 w-6 rounded-sm ring-1 ring-black/10', p.dot, !on && 'opacity-25')} />{p.label}
+        </button>;
+      })}
+      <span className="text-muted-foreground">Klik keterangan untuk menampilkan atau menyembunyikan.{numberedShown ? ` Angka = hari ke-n ${numberedShown}.` : ''}</span>
     </div>
     {assigning ? <AssignmentDialog overview={overview} row={assigning} onClose={() => setAssigning(null)} /> : null}
   </section>;

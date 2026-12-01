@@ -125,6 +125,13 @@ test('DCP3 to completed package distribution', async ({ page }, testInfo) => {
 		await slot.getByLabel('Pilih galeri').setInputFiles(imagePath);
 		const response = await uploadResponse;
 		expect(response.ok(), `${response.status()} ${await response.text()}`).toBe(true);
+		if (label === 'Foto KTP dan Nomor Urut') {
+			// The KTP is confirmed next to its photo; farmer or not must be picked.
+			const ktp = page.getByRole('dialog', { name: /^Cek KTP/ });
+			await ktp.getByRole('button', { name: 'Petani', exact: true }).click();
+			await ktp.getByRole('button', { name: 'Selesai' }).click();
+			await expect(ktp).toBeHidden();
+		}
 		await expect(slot.getByText('Lengkap', { exact: true })).toBeVisible();
   }
 	const firstPhotoSlot = page.locator('article').filter({ has: page.getByRole('heading', { name: requiredPhotoLabels[0], exact: true }) });
