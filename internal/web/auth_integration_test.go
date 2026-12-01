@@ -13,8 +13,11 @@ import (
 	apihttp "konkit/internal/api"
 	"konkit/internal/auth"
 	"konkit/internal/database"
+	"konkit/internal/database/migrations"
 
 	"github.com/jackc/pgx/v5/pgxpool"
+	"github.com/jackc/pgx/v5/stdlib"
+	"github.com/pressly/goose/v3"
 )
 
 func TestIntegrationLoginDashboardAndLogout(t *testing.T) {
@@ -36,6 +39,17 @@ func TestIntegrationLoginDashboardAndLogout(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(pool.Close)
+
+	// Alone (a frontend-only pull request), no other package has migrated yet.
+	db := stdlib.OpenDBFromPool(pool)
+	defer db.Close()
+	goose.SetBaseFS(migrations.FS)
+	if err := goose.SetDialect("postgres"); err != nil {
+		t.Fatal(err)
+	}
+	if err := goose.Up(db, "."); err != nil {
+		t.Fatal(err)
+	}
 
 	const email = "web-flow-admin@konkit.test"
 	_, _ = pool.Exec(ctx, "DELETE FROM users WHERE lower(email) = lower($1)", email)
