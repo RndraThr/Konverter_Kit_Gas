@@ -99,10 +99,12 @@ test('DCP3 to completed package distribution', async ({ page }, testInfo) => {
   for (const [dx, dy] of [[80, -30], [140, 25], [200, -20], [260, 15]]) await page.mouse.move(pad!.x + dx, pad!.y + pad!.height / 2 + dy, { steps: 6 });
   await page.mouse.up();
   await page.getByRole('button', { name: 'Simpan tanda tangan' }).click();
-  await stepper.getByRole('button', { name: 'Selesai' }).click();
+  await stepper.getByRole('button', { name: 'Selesai', exact: true }).click();
   await expect(stepper).toBeHidden();
   await expect(dokumen.getByRole('img', { name: `Tanda tangan ${storedCleanName}` })).toBeVisible();
 
+  // Filled in from the template of the schedule, so folded.
+  await dokumen.getByRole('button', { name: /^Data peralatan/ }).click();
   await chooseOption(dokumen.getByLabel('Merk/Tipe Mesin'), /Shark/i);
   await expect(dokumen.getByRole('textbox', { name: 'Serial Number Mesin', exact: true })).toHaveValue(`MESIN-${project.toUpperCase()}`);
   await chooseOption(dokumen.getByLabel('Merk Konkit/Reducer'), /Ergas/i);
@@ -129,6 +131,8 @@ test('DCP3 to completed package distribution', async ({ page }, testInfo) => {
 		await slot.getByLabel('Pilih galeri').setInputFiles(imagePath);
 		const response = await uploadResponse;
 		expect(response.ok(), `${response.status()} ${await response.text()}`).toBe(true);
+		// The KTP is held against the data first.
+		if (label.startsWith('Foto KTP ')) await page.getByRole('dialog', { name: /^Cek KTP/ }).getByRole('button', { name: 'Selesai', exact: true }).click();
 		await expect(slot.getByText('Lengkap', { exact: true })).toBeVisible();
   }
 	const firstPhotoSlot = page.locator('article').filter({ has: page.getByRole('heading', { name: requiredPhotoLabels[0], exact: true }) });
@@ -138,8 +142,8 @@ test('DCP3 to completed package distribution', async ({ page }, testInfo) => {
 	await page.getByRole('button', { name: 'Perbesar foto' }).click();
 	await expect(page.getByLabel('Tingkat zoom foto')).toHaveText('125%');
 	await page.keyboard.press('Escape');
-  await expect(page.getByRole('button', { name: 'Selesaikan Distribusi' })).toBeEnabled();
-  await page.getByRole('button', { name: 'Selesaikan Distribusi' }).click();
+  await expect(page.locator('#slot-complete').getByRole('button', { name: 'Selesaikan Distribusi' })).toBeEnabled();
+  await page.locator('#slot-complete').getByRole('button', { name: 'Selesaikan Distribusi' }).click();
   await expect(page.getByRole('alertdialog', { name: 'Konfirmasi distribusi' })).toContainText('Aksi ini tidak dapat dibatalkan');
   await page.getByRole('button', { name: 'Konfirmasi Penyerahan' }).click();
 	await expect(page.getByText('Distribusi selesai', { exact: true })).toBeVisible();

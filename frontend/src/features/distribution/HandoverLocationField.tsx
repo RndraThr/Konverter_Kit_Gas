@@ -107,6 +107,8 @@ export function HandoverLocationField({ slot, editable, correctable = false, onS
   // Everything while the saved name stands there, else what fits what is typed.
   const shown = items.filter((item) => placeKey(name) === placeKey(slot.handover_location_name) || placeKey(item.name).includes(placeKey(name)));
   const existing = items.find((item) => placeKey(item.name) === placeKey(name));
+  // Typed in full, nothing is left to choose: the list would only cover the save button.
+  const choices = existing && shown.length === 1 ? [] : shown;
   const similar = existing ? undefined : similarLocation(name, items);
   const save = useMutation({
     mutationFn: (choice: { id?: string; name: string }) => apiRequest<DataResponse<DistributionSlot>>(
@@ -139,7 +141,7 @@ export function HandoverLocationField({ slot, editable, correctable = false, onS
       <div className="relative grid min-w-52 flex-1 gap-2" onBlur={(event) => { if (!event.currentTarget.contains(event.relatedTarget)) setListOpen(false); }} onKeyDown={(event) => { if (event.key === 'Escape' && listOpen) { event.stopPropagation(); setListOpen(false); } }}>
         <Label htmlFor={inputID}><MapPin className="size-4 text-primary" aria-hidden="true" />Lokasi penyerahan</Label>
         <Input id={inputID} role="combobox" aria-expanded={listOpen} aria-controls={listID} autoComplete="off" value={name} disabled={!editable && !correcting} placeholder="Cari atau ketik lokasi baru" onFocus={() => setListOpen(true)} onChange={(event) => { setName(event.target.value); setConfirmedNew(false); setListOpen(true); }} />
-        {listOpen && shown.length ? <ul id={listID} role="listbox" aria-label="Titik serah kabupaten ini" className="absolute inset-x-0 top-full z-20 mt-1 max-h-60 overflow-y-auto overscroll-contain rounded-2xl border bg-popover p-1 shadow-[0_24px_48px_-20px_#173d2b59]">{shown.map((item) => <li key={item.id} role="option" aria-selected={item.id === slot.handover_location_id}>
+        {listOpen && choices.length ? <ul id={listID} role="listbox" aria-label="Titik serah kabupaten ini" className="absolute inset-x-0 top-full z-20 mt-1 max-h-60 overflow-y-auto overscroll-contain rounded-2xl border bg-popover p-1 shadow-[0_24px_48px_-20px_#173d2b59]">{choices.map((item) => <li key={item.id} role="option" aria-selected={item.id === slot.handover_location_id}>
           <button type="button" className="flex min-h-11 w-full items-center gap-2 rounded-xl px-3 text-left text-sm hover:bg-accent hover:text-accent-foreground focus-visible:bg-accent focus-visible:outline-none" onClick={() => { setName(item.name); setListOpen(false); if (editable && item.id !== slot.handover_location_id) save.mutate({ id: item.id, name: item.name }); }}><MapPin className="size-4 shrink-0 text-primary" aria-hidden="true" /><span className="min-w-0 flex-1">{item.name}</span>{item.id === slot.handover_location_id ? <Check className="size-4 shrink-0 text-primary" aria-hidden="true" /> : null}</button></li>)}</ul> : null}
       </div>
       {editable && <Button type="button" variant="outline" className="h-10 max-sm:w-full" disabled={placeKey(name) === '' || saved || save.isPending || (Boolean(similar) && !confirmedNew)} onClick={submit}>{existing || saved ? 'Simpan titik serah' : 'Tambah & simpan titik serah'}</Button>}
