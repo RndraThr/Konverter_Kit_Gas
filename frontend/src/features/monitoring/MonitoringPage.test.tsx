@@ -1,8 +1,8 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { MemoryRouter } from 'react-router-dom';
-import { afterEach, expect, test, vi } from 'vitest';
+import { beforeEach, afterEach, expect, test, vi } from 'vitest';
 import { apiRequest } from '../../lib/api';
 import { PermissionsProvider } from '../../lib/permissions';
 import { webLink } from '../finance/NotificationBell';
@@ -142,6 +142,8 @@ function renderPage(path: string, permissions = ['monitoring.view', 'monitoring.
   render(<QueryClientProvider client={client}><PermissionsProvider permissions={permissions}><MemoryRouter initialEntries={[path]}><MonitoringPage /></MemoryRouter></PermissionsProvider></QueryClientProvider>);
   return calls;
 }
+
+beforeEach(() => localStorage.clear());
 
 test('day numbers count each phase separately and dates move across months', () => {
   expect(dayNumbers({ '2026-11-19': 'material', '2026-11-18': 'material', '2026-11-30': 'distribusi', '2026-12-01': 'distribusi' }))
@@ -358,6 +360,7 @@ test('selects dates of several kabupaten and moves them together with the arrow 
   await screen.findAllByRole('table');
   // The month view follows today's date; the sheet view is fixed by the data.
   await userEvent.click(screen.getByRole('radio', { name: 'Jadwal' }));
+  await userEvent.click(screen.getByRole('button', { name: 'Pengiriman material' }));
   const cellOf = (name: string, date: number) => within(screen.getByText(name).closest('tr')!).getAllByRole('cell')[5 + (date - 19)];
   // From an empty cell of Malang to an empty cell of Tuban: both rows, 19-21 Nov.
   fireEvent.pointerDown(cellOf('KAB. MALANG', 21), { button: 0 });
@@ -374,6 +377,45 @@ test('selects dates of several kabupaten and moves them together with the arrow 
     { schedule_id: 's1', days: [{ day: '2026-11-22', phase: 'distribusi' }] },
     { schedule_id: 's2', days: [{ day: '2026-11-22', phase: 'material' }] },
   ]));
+});
+
+test('the delivery of materials is hidden, and kept when the row is saved', async () => {
+  const calls = renderPage('/monitoring-distribusi?tab=jadwal');
+  await screen.findAllByRole('table');
+  await userEvent.click(screen.getByRole('radio', { name: 'Jadwal' }));
+  expect(screen.queryByRole('radio', { name: /Material/ })).toBeNull();
+  expect(screen.getByRole('button', { name: 'Pengiriman material' })).toHaveAttribute('aria-pressed', 'false');
+  expect(screen.queryByTitle(/^Pengiriman material/)).toBeNull();
+  const tuban = within(screen.getByText('KAB. TUBAN').closest('tr')!).getAllByRole('cell');
+  await userEvent.click(screen.getByRole('radio', { name: /Penutupan/ }));
+  // 22 Nov: the material day of 20 Nov is not touched.
+  fireEvent.pointerDown(tuban[5 + 3], { button: 0 });
+  fireEvent.pointerUp(window);
+  // The view cannot change under unsaved edits.
+  expect(screen.getByRole('button', { name: 'Pengiriman material' })).toBeDisabled();
+  await userEvent.click(screen.getByRole('button', { name: /Simpan jadwal/ }));
+  await waitFor(() => expect(calls.some((c) => c.path === '/api/v1/monitoring/calendar')).toBe(true));
+  const body = JSON.parse(calls.find((c) => c.path === '/api/v1/monitoring/calendar')!.init!.body as string);
+  expect(body.rows).toEqual([{ schedule_id: 's2', days: [{ day: '2026-11-20', phase: 'material' }, { day: '2026-11-22', phase: 'penutupan' }] }]);
+});
+
+test('the legend switches a phase off and on, remembered on this device', async () => {
+  renderPage('/monitoring-distribusi?tab=jadwal');
+  await screen.findAllByRole('table');
+  await userEvent.click(screen.getByRole('radio', { name: 'Jadwal' }));
+  const legend = (name: string) => screen.getByRole('button', { name });
+  expect(screen.getByTitle(/^Pendistribusian/)).toBeVisible();
+  await userEvent.click(legend('Pendistribusian'));
+  expect(screen.queryByTitle(/^Pendistribusian/)).toBeNull();
+  expect(screen.queryByRole('radio', { name: 'Distribusi' })).toBeNull();
+  await userEvent.click(legend('Pengiriman material'));
+  expect(screen.getByTitle(/^Pengiriman material/)).toBeVisible();
+  expect(JSON.parse(localStorage.getItem('konkit.jadwal.hidden')!)).toEqual(['distribusi']);
+  cleanup();
+  renderPage('/monitoring-distribusi?tab=jadwal');
+  await screen.findAllByRole('table');
+  expect(legend('Pendistribusian')).toHaveAttribute('aria-pressed', 'false');
+  expect(legend('Pengiriman material')).toHaveAttribute('aria-pressed', 'true');
 });
 
 test('the kabupaten list can be searched and shows the photos to check', async () => {
