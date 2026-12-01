@@ -98,7 +98,11 @@ function renderPage(path: string, permissions = ['monitoring.view', 'monitoring.
   vi.mocked(apiRequest).mockImplementation((url, init) => {
     calls.push({ path: url, init });
     if (url.startsWith('/api/v1/monitoring/overview')) return Promise.resolve({ data: overview });
-    if (url === '/api/v1/monitoring/queue?schedule_id=s1') return Promise.resolve({ data: queue });
+    if (url === '/api/v1/monitoring/queue?schedule_id=s1') return Promise.resolve({ data: queue.map((item) => {
+      // Both photos approved during the test: no longer among the ones to check.
+      const done = Object.values(reviews[item.slot_number] ?? {}).filter((r) => r.status === 'approved').length >= 2;
+      return done ? { ...item, state: 'approved' as const } : item;
+    }) });
     const slot = /slots\/(\d+)(\/[\w-]+)?\?/.exec(url);
     if (slot) {
       const n = Number(slot[1]);
@@ -242,13 +246,33 @@ test('checks photos one by one, sends a marked photo back, then approves every n
 
   // Every photo of Budi is checked: on to the next recipient with new photos, all approved with Shift + A.
   expect(await within(await screen.findByRole('dialog')).findByText('#9 · Siti')).toBeVisible();
-  // Shift + A asks first (it is easy to hit by accident); Enter approves.
-  fireEvent.keyDown(window, { key: 'A', shiftKey: true });
-  expect(await screen.findByRole('alertdialog', { name: 'Konfirmasi setujui semua' })).toBeVisible();
+  // A key held down must not go on to the next recipient.
+  fireEvent.keyDown(window, { key: 'A', shiftKey: true, repeat: true });
   expect(calls.some((c) => c.path.includes('/9/approve'))).toBe(false);
-  fireEvent.keyDown(window, { key: 'Enter' });
+  // At once, without a second key.
+  fireEvent.keyDown(window, { key: 'A', shiftKey: true });
+  expect(screen.queryByRole('alertdialog')).toBeNull();
+  // The photos are framed per POS.
+  expect(within(screen.getByRole('group', { name: 'POS Mesin' })).getAllByRole('button')).toHaveLength(1);
   await waitFor(() => expect(calls.some((c) => c.path === '/api/v1/monitoring/slots/9/approve?schedule_id=s1')).toBe(true));
   expect(JSON.parse(calls.find((c) => c.path.includes('/9/approve'))!.init!.body as string).media_ids.sort()).toEqual(['ktp-9', 'mesin-9']);
+});
+
+test('going back reaches the recipient just approved, though it left the list', async () => {
+  const calls = renderPage('/monitoring-distribusi?tab=antrean&schedule=s1');
+  await userEvent.click(within(await screen.findByRole('table')).getByRole('button', { name: 'Budi' }));
+  expect(await screen.findByAltText('Foto Mesin')).toBeVisible();
+  fireEvent.keyDown(window, { key: 'A', shiftKey: true });
+  expect(await screen.findByText('#9 · Siti')).toBeVisible();
+  await waitFor(() => expect(within(screen.getByRole('table', { hidden: true })).queryByRole('button', { name: 'Budi', hidden: true })).toBeNull());
+  expect(calls.some((c) => c.path.includes('/7/approve'))).toBe(true);
+  await userEvent.click(screen.getByRole('button', { name: 'Pelanggan sebelumnya' }));
+  expect(await screen.findByText('#7 · Budi')).toBeVisible();
+  // And forward again.
+  fireEvent.keyDown(window, { key: 'ArrowRight', shiftKey: true });
+  expect(await screen.findByText('#9 · Siti')).toBeVisible();
+  fireEvent.keyDown(window, { key: 'ArrowLeft', shiftKey: true });
+  expect(await screen.findByText('#7 · Budi')).toBeVisible();
 });
 
 test('shows a slot without a photo, copies one to it by drag and drop, removes it and undoes that', async () => {

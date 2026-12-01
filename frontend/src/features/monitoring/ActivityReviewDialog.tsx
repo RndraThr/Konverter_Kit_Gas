@@ -118,7 +118,7 @@ export function ActivityReviewDialog({ scheduleId, activity, onClose }: { schedu
         if (marked && picker !== null) { toggleFlag(current.id, false); setPicker(null); } else { if (!marked) toggleFlag(current.id, true); setPicker(0); }
       } else if (key === '?') setHelp(true);
       else if (key === 'Enter' && event.shiftKey && canReview && flagged.length > 0 && !busy) { if (confirming) revise.mutate(); else setConfirming(true); }
-      else if (key === 'a' && event.shiftKey && canReview && fresh.length > 0 && !busy) setConfirmAll(true);
+      else if (key === 'a' && event.shiftKey) { if (!event.repeat && canReview && fresh.length > 0 && !busy) approve.mutate(fresh.map((p) => p.id)); }
       else if (key === 'a' && canApproveCurrent && !busy) approve.mutate([current.id]);
       else return;
       event.preventDefault();

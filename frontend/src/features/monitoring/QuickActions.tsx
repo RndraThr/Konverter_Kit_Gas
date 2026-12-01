@@ -70,7 +70,7 @@ export function ApproveAllConfirm({ count, what, onCancel, onConfirm, busy }: { 
 
 const shortcuts: [string, string][] = [
   ['← →', 'Ganti foto'], ['Shift + ← →', 'Pelanggan sebelumnya / berikutnya'], ['Q / E', 'Putar kiri / kanan'], ['R', 'Tandai foto salah + alasan cepat'], ['Tahan R', 'Pilih data yang salah (↑ ↓, lepas R)'],
-  ['↑ ↓ · Spasi', 'Pilih & centang alasan'], ['Esc', 'Tutup pilihan'], ['A', 'Setujui foto ini'], ['Shift+A', 'Setujui semua (konfirmasi)'],
+  ['↑ ↓ · Spasi', 'Pilih & centang alasan'], ['Esc', 'Tutup pilihan'], ['A', 'Setujui foto ini'], ['Shift+A', 'Setujui semua'],
   ['Shift+Enter', 'Kirim revisi'], ['Del', 'Hapus foto ini (konfirmasi)'], ['Seret foto', 'Salin ke slot lain'], ['+ − 0', 'Zoom'], ['?', 'Bantuan ini'],
 ];
 

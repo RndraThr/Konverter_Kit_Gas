@@ -1,6 +1,6 @@
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { Check, CheckCheck, ChevronLeft, ChevronRight, CircleCheck, Copy, Flag, ImageOff, MapPin, Pencil, RotateCcw, SkipForward, Trash2 } from 'lucide-react';
-import { Fragment, useEffect, useMemo, useRef, useState, type DragEvent, type ReactNode } from 'react';
+import { useEffect, useMemo, useRef, useState, type DragEvent, type ReactNode } from 'react';
 import { toast } from 'sonner';
 import { Button } from '@/components/ui/button';
 import { Checkbox } from '@/components/ui/checkbox';
@@ -53,6 +53,18 @@ export function photosOf(detail: SlotDetail): Photo[] {
   if (detail.ba) photos.push({ id: 'ba', code: 'ba', url: '', video: false, label: 'BA Perorangan', stage: 'ba' });
   return photos;
 }
+
+/** The photos in runs of one POS, each with its place among all photos. */
+function posGroups(photos: Photo[]): { photo: Photo; i: number }[][] {
+  const groups: { photo: Photo; i: number }[][] = [];
+  photos.forEach((photo, i) => {
+    const last = groups.at(-1);
+    if (last && last[0].photo.stage === photo.stage) last.push({ photo, i }); else groups.push([{ photo, i }]);
+  });
+  return groups;
+}
+/** Filled out of what is filled or required; nothing for the BA. */
+const posCount = (photos: Photo[]) => photos[0].stage === 'ba' ? '' : `${photos.filter((p) => !p.empty).length}/${photos.filter((p) => !p.empty || p.required).length}`;
 
 const formatTime = (value?: string | null) => value ? new Date(value).toLocaleString('id-ID', { day: 'numeric', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' }) : '-';
 
@@ -372,7 +384,7 @@ export function ReviewDialog({ scheduleId, slot, onClose, onNext, onStep }: {
       else if (key === '?') setHelp(true);
       else if (key === 'Delete' && canRemove) setRemoving(true);
       else if (key === 'Enter' && event.shiftKey && canReview && flagged.length > 0 && !busy) { if (confirming) revise.mutate(); else setConfirming(true); }
-      else if (key === 'a' && event.shiftKey && canReview && fresh.length > 0 && !busy) setConfirmAll(true);
+      else if (key === 'a' && event.shiftKey) { if (!event.repeat && canReview && fresh.length > 0 && !busy) approve.mutate(fresh.map((p) => p.id)); }
       else if (key === 'a' && canApproveCurrent && !busy) approve.mutate([current.id]);
       else return;
       event.preventDefault();
@@ -447,17 +459,14 @@ export function ReviewDialog({ scheduleId, slot, onClose, onNext, onStep }: {
               <Button variant="secondary" size="icon" className="absolute top-1/2 left-3 -translate-y-1/2 opacity-80" aria-label="Foto sebelumnya" disabled={index === 0} onClick={() => setIndex((i) => i - 1)}><ChevronLeft /></Button>
               <Button variant="secondary" size="icon" className="absolute top-1/2 right-3 -translate-y-1/2 opacity-80" aria-label="Foto berikutnya" disabled={index >= photos.length - 1} onClick={() => setIndex((i) => i + 1)}><ChevronRight /></Button>
             </div>
-            <div className="flex gap-2 overflow-x-auto border-t border-white/10 p-2">
-              {photos.map((photo, i) => {
+            <div className="flex items-end gap-3 overflow-x-auto border-t border-white/10 px-2 pt-4 pb-2">
+              {posGroups(photos).map((group) => <div key={group[0].photo.id} role="group" aria-label={stageLabels[group[0].photo.stage] ?? group[0].photo.stage}
+                className={cn('relative flex min-w-36 shrink-0 gap-2 rounded-lg border-2 p-1.5 pt-3', group.some(({ i }) => i === index) ? 'border-sky-400 bg-sky-400/10' : 'border-neutral-400 bg-white/5')}>
+                <span className={cn('absolute -top-2.5 left-2 rounded px-1.5 text-[11px] leading-[1.125rem] font-semibold whitespace-nowrap', group.some(({ i }) => i === index) ? 'bg-sky-400 text-neutral-950' : 'bg-neutral-400 text-neutral-950')}>{stageLabels[group[0].photo.stage] ?? group[0].photo.stage} {posCount(group.map(({ photo }) => photo))}</span>
+                {group.map(({ photo, i }) => {
                 const review = reviewOf(photo.id);
                 const marked = flags[photo.id] !== undefined;
-                const posPhotos = photos.filter((p) => p.stage === photo.stage);
-                return <Fragment key={photo.id}>
-                {photo.stage !== photos[i - 1]?.stage && photo.stage !== 'ba' ? <button type="button" onClick={() => setIndex(i)} aria-label={`Ke ${stageLabels[photo.stage] ?? photo.stage}`}
-                  className={cn('flex h-16 shrink-0 flex-col items-center justify-center rounded-md px-2 text-[11px] leading-tight', current?.stage === photo.stage ? 'bg-white text-neutral-900' : 'bg-white/10 text-neutral-300 hover:bg-white/20', i > 0 && 'ml-2')}>
-                  <b>{stageLabels[photo.stage] ?? photo.stage}</b><span>{posPhotos.filter((p) => !p.empty).length}/{posPhotos.filter((p) => !p.empty || p.required).length} foto</span>
-                </button> : null}
-                <button type="button" onClick={() => setIndex(i)} title={photo.empty ? `${photo.label}: belum ada foto` : photo.label} {...dragFrom(photo)} {...dropOn(photo)}
+                return <button key={photo.id} type="button" onClick={() => setIndex(i)} title={photo.empty ? `${photo.label}: belum ada foto` : photo.label} {...dragFrom(photo)} {...dropOn(photo)}
                   className={cn('relative size-16 shrink-0 overflow-hidden rounded-md border-2 bg-neutral-800', i === index ? 'border-white' : 'border-transparent opacity-70 hover:opacity-100', marked && 'border-destructive opacity-100', photo.empty && 'border-dashed border-neutral-500', photo.empty && photo.required && 'border-amber-500',
                     dragged && takesCopyOf(photo, dragged) && 'border-emerald-400 opacity-100', overId === photo.id && takesCopyOf(photo, dragged) && 'ring-2 ring-emerald-400', photo.id === dragId && 'opacity-40')}>
                   {photo.id === 'ba' ? <span className="flex size-full items-center justify-center bg-white text-[11px] font-bold text-neutral-800">BA</span>
@@ -467,8 +476,9 @@ export function ReviewDialog({ scheduleId, slot, onClose, onNext, onStep }: {
                     : review?.status === 'approved' ? <CircleCheck className="absolute top-1 right-1 size-4 fill-emerald-500 text-white" />
                     : isCheckable(photo) ? <span className="absolute top-1 right-1 size-2.5 rounded-full bg-amber-400 ring-2 ring-neutral-900" title="Belum dicek" /> : null}
                   <span className="absolute inset-x-0 bottom-0 truncate bg-black/60 px-1 text-[10px] text-white">{photo.label}</span>
-                </button></Fragment>;
-              })}
+                </button>;
+                })}
+              </div>)}
             </div>
           </div>
           <aside className="flex min-h-0 flex-col border-l">
