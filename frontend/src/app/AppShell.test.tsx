@@ -34,6 +34,17 @@ afterEach(() => {
 });
 
 describe('AppShell', () => {
+  it('folds the header away and back, and keeps the choice', async () => {
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async () => new Response(JSON.stringify(bootstrap), { status: 200, headers: { 'Content-Type': 'application/json' } }));
+    renderShell();
+    await userEvent.click(await screen.findByRole('button', { name: 'Sembunyikan header' }));
+    expect(localStorage.getItem('konkit.header.hidden')).toBe('true');
+    // Still there: the upload queue and the notifications keep running in it.
+    expect(screen.getByText('Admin Konkit').closest('[inert]')).not.toBeNull();
+    await userEvent.click(screen.getByRole('button', { name: 'Tampilkan header' }));
+    expect(screen.getByText('Admin Konkit').closest('[inert]')).toBeNull();
+  });
+
   it('renders identity and permission-aware navigation', async () => {
     vi.spyOn(globalThis, 'fetch').mockResolvedValue(new Response(JSON.stringify(bootstrap), {
       status: 200,

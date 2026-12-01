@@ -16,6 +16,7 @@ export function PosSectionShell({
   state,
   status,
   children,
+  id,
 }: {
   label: string;
   badge: string;
@@ -24,21 +25,23 @@ export function PosSectionShell({
   state: PosState;
   status?: string;
   children?: ReactNode;
+  id?: string;
 }) {
   return (
     <section
+      id={id}
       aria-label={label}
       data-state={state}
       className={cn(
-        'space-y-4 rounded-xl border bg-card p-4 ring-1 ring-foreground/5 transition-colors sm:p-5',
+        'scroll-mt-[calc(var(--app-header)+5rem)] space-y-3 rounded-2xl border bg-card p-2.5 shadow-[0_4px_14px_#173d2b0d] transition-colors sm:p-5',
         state === 'active' && 'border-primary/40 ring-primary/20',
         state === 'locked' && 'opacity-65',
       )}
     >
-      <header className="flex items-start justify-between gap-3">
-        <div className="min-w-0 space-y-1.5">
+      <header className="flex items-start justify-between gap-3 sm:items-center">
+        <div className="min-w-0 space-y-1.5 sm:flex sm:items-center sm:gap-3 sm:space-y-0">
           <Badge variant="outline">{badge}</Badge>
-          <h3 className="flex items-center gap-2 text-base font-medium [&>svg]:size-4 [&>svg]:shrink-0 [&>svg]:text-muted-foreground">
+          <h3 className="flex items-center gap-2 text-base font-bold [&>svg]:size-4 [&>svg]:shrink-0 [&>svg]:text-muted-foreground">
             {icon}
             <span className="min-w-0 truncate">{title}</span>
           </h3>

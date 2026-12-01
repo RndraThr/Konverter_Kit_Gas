@@ -1312,6 +1312,18 @@ func (f *fakeDistributionService) UpdateRecipient(_ context.Context, _ auth.Prin
 	f.recipientInput, f.seenRegencyScope = input, scope
 	return f.recipientSlot, nil
 }
+func (f *fakeDistributionService) PreviewMove(context.Context, string, int, auth.RegencyScope) (distribution.MovePreview, error) {
+	return distribution.MovePreview{}, nil
+}
+
+func (f *fakeDistributionService) MoveRecipient(context.Context, auth.Principal, distribution.MoveRecipientInput, auth.ClientMeta, auth.RegencyScope) (distribution.DistributionSlot, error) {
+	return distribution.DistributionSlot{}, nil
+}
+
+func (f *fakeDistributionService) UnlinkRecipient(context.Context, auth.Principal, string, int, auth.ClientMeta, auth.RegencyScope) (distribution.DistributionSlot, error) {
+	return distribution.DistributionSlot{}, nil
+}
+
 func (f *fakeDistributionService) LinkSubstitute(context.Context, auth.Principal, distribution.LinkSubstituteInput, auth.ClientMeta, auth.RegencyScope) (distribution.DistributionSlot, error) {
 	return distribution.DistributionSlot{}, nil
 }

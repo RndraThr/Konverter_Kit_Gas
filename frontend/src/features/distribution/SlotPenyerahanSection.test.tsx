@@ -22,7 +22,7 @@ const linkedSlot: DistributionSlot = {
   handover_location_name: 'Balai Desa Tempe',
 	id: 'slot-1', schedule_id: 'schedule-1', slot_number: 7, distribution_date: '2026-10-20', status: 'linked',
   full_name: 'Siti Aminah', nik: '7306014101900001',
-  machine_option_code: 'MSN-001', machine_serial_number: 'SN-MSN-1', hose_option_code: 'HSE-001', hose_serial_number: 'SN-HSE-1', converter_serial_number: 'SN-CNV-1',
+  machine_option_code: 'MSN-001', machine_serial_number: 'SN-MSN-1', hose_option_code: 'HSE-001', hose_serial_number: 'SN-HSE-1', converter_option_code: 'CNV-1', converter_serial_number: 'SN-CNV-1',
   documentation: [penyerahanDoc('complete')], needs_recompletion: false, recipient_signed_at: '2026-09-20T08:00:00Z', created_at: '2026-09-20T00:00:00Z', updated_at: '2026-09-20T00:00:00Z',
 };
 
@@ -41,10 +41,11 @@ test('enables Selesaikan Distribusi when all required documentation is complete'
   expect(screen.getByRole('button', { name: 'Selesaikan Distribusi' })).toBeEnabled();
 });
 
-test('allows Selesaikan Distribusi without a digital signature and says the box stays empty', () => {
+test('the signature is required, and the checklist says so', () => {
   renderSection({ ...linkedSlot, recipient_signed_at: undefined });
-  expect(screen.getByRole('button', { name: 'Selesaikan Distribusi' })).toBeEnabled();
-  expect(screen.getByText(/kolom tanda tangan di Berita Acara dibiarkan kosong/)).toBeVisible();
+  expect(screen.getByRole('button', { name: 'Selesaikan Distribusi' })).toBeDisabled();
+  expect(screen.getByText('Tanda tangan penerima').closest('li')).toHaveTextContent('belum');
+  expect(screen.getByRole('region', { name: 'Syarat penyerahan' })).toHaveTextContent('6 dari 7');
 });
 
 test('disables Selesaikan Distribusi when a required item is not complete', () => {
@@ -83,8 +84,8 @@ test('confirms and completes the distribution through the dialog', async () => {
 });
 
 test.each([
-  ['moving', 'Media masih dipindahkan ke folder final. Tunggu hingga proses selesai.'],
-  ['move_failed', 'Pemindahan media gagal. Coba lagi dari POS Dokumen sebelum menyelesaikan distribusi.'],
+  ['moving', 'Foto masih dipindahkan ke folder final setelah tanggal dan penerima diatur. Tunggu sebentar.'],
+  ['move_failed', 'Pemindahan foto gagal. Coba lagi dari foto terkait di POS Dokumen.'],
 ] as const)('blocks completion and explains %s media', (storageState, message) => {
   renderSection({ ...linkedSlot, documentation: [penyerahanDoc('complete', storageState)] });
 
@@ -118,12 +119,12 @@ test('shows recompletion attention and reopens a completed slot for handover edi
 });
 
 test('cannot be completed before petani or bukan petani is picked', () => {
-  const ktp = { id: 'd1', code: 'recipient_id_card', label: 'KTP', stage: 'dokumen' as const, status: 'complete', required: true, files: [] };
-  const base = { id: 'slot-1', schedule_id: 's1', slot_number: 7, distribution_date: '2026-11-30', status: 'linked' as const, handover_location_id: 'h', documentation: [ktp], needs_recompletion: false, created_at: '', updated_at: '' };
+  const ktp = { id: 'd1', code: 'recipient_id_card', label: 'KTP', stage: 'dokumen' as const, status: 'complete', required: true, files: [{ id: 'm', slot_id: 'd1', original_filename: 'k.jpg', mime_type: 'image/jpeg', byte_size: 1, source: 'camera', status: 'accepted', content_url: '', storage_state: 'final' as const }] };
+  const base = { ...linkedSlot, id: 'slot-1', schedule_id: 's1', slot_number: 7, distribution_date: '2026-11-30', status: 'linked' as const, handover_location_id: 'h', documentation: [ktp], needs_recompletion: false, created_at: '', updated_at: '' };
   const answered = { ktp_farmer: false, ktp_occupation: '', ktp_name: '', registered_name: '', represented: null, representative_relation: '', representative_name: '', land_owner: '' as const, land_owner_relation: '' };
   const { rerender } = render(<KtpRule slot={base} />);
   expect(screen.getByRole('button', { name: 'Selesaikan Distribusi' })).toBeDisabled();
-  expect(screen.getByText(/Pilih petani atau bukan petani/)).toBeVisible();
+  expect(screen.getByText('Konfirmasi KTP: petani atau bukan').closest('li')).toHaveTextContent('belum');
   rerender(<KtpRule slot={{ ...base, confirmation: answered }} />);
   expect(screen.getByRole('button', { name: 'Selesaikan Distribusi' })).toBeEnabled();
 });

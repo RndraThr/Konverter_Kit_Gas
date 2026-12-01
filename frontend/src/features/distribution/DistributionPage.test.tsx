@@ -68,18 +68,18 @@ test('clicking an existing catalog number shows the 3 POS sections', async () =>
   renderPage();
   await chooseSchedule(/Wajo Tahap 1/);
   await userEvent.click(await screen.findByRole('button', { name: /Nomor 1 - Terbuka/ }));
-  await waitFor(() => expect(screen.getByLabelText('POS Mesin')).toBeVisible());
-  expect(screen.getByLabelText('POS Dokumen')).toBeVisible();
-  expect(screen.getByLabelText('POS Penyerahan')).toBeVisible();
+  await waitFor(() => expect(screen.getByRole('region', { name: 'POS Mesin' })).toBeVisible());
+  expect(screen.getByRole('region', { name: 'POS Dokumen' })).toBeVisible();
+  expect(screen.getByRole('region', { name: 'POS Penyerahan' })).toBeVisible();
 });
 
 test('clicking an empty catalog number opens the inline create form, not a dialog', async () => {
   renderPage();
   await chooseSchedule(/Wajo Tahap 1/);
   await userEvent.click(await screen.findByRole('button', { name: /Buat Nomor 2/ }));
-  expect(screen.getByLabelText('POS Mesin')).toBeVisible();
+  expect(screen.getByRole('region', { name: 'POS Mesin' })).toBeVisible();
   expect(screen.getByRole('button', { name: 'Mulai dokumentasi' })).toBeVisible();
-  expect(screen.getByLabelText('POS Dokumen')).toBeVisible();
+  expect(screen.getByRole('region', { name: 'POS Dokumen' })).toBeVisible();
   expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
 });
 
@@ -136,4 +136,14 @@ test('export file is named after the regency and the WIB day', () => {
   // 18:30 UTC is already the next day in WIB.
   expect(exportFilename('WNG', new Date('2026-11-04T18:30:00Z'))).toBe('nomor-mesin-WNG-20261105.xlsx');
   expect(exportFilename(undefined, new Date('2026-11-04T01:00:00Z'))).toBe('nomor-mesin-20261104.xlsx');
+});
+
+test('back from the number returns to the catalog, and a number with unlinked photos asks first', async () => {
+  renderPage(['distribution.view', 'distribution.pos_mesin', 'distribution.pos_dokumen']);
+  await chooseSchedule(/Wajo Tahap 1/);
+  await userEvent.click(await screen.findByRole('button', { name: /Nomor 1 - Terbuka/ }));
+  await screen.findByRole('heading', { name: 'Nomor bagi #1' });
+  expect(screen.getByRole('region', { name: 'Langkah berikutnya' })).toHaveTextContent('langkah lagi · berikutnya:Hubungkan penerima');
+  await userEvent.click(screen.getByRole('button', { name: 'Kembali ke katalog' }));
+  await waitFor(() => expect(screen.queryByRole('heading', { name: 'Nomor bagi #1' })).not.toBeInTheDocument());
 });

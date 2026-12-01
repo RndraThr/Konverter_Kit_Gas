@@ -223,24 +223,5 @@ export function parseKtp(lines: KtpLine[]): KtpText {
   };
 }
 
-/** Whether two names are the same as far as spelling marks go. */
-export const sameName = (a: string, b: string) => a.toUpperCase().replace(/[^A-Z]/g, '') === b.toUpperCase().replace(/[^A-Z]/g, '');
-
 /** How many digits of two NIK differ (16 when one is missing). */
 export const nikDistance = (a: string, b: string) => a.length !== 16 || b.length !== 16 ? 16 : [...a].filter((digit, i) => digit !== b[i]).length;
-
-/** The KTP of the person with this NIK, else the only one; undefined when it cannot be told whose is whose. */
-export function ktpOf(texts: KtpText[], nik?: string): KtpText | undefined {
-  if (nik && texts.length > 0) return texts.reduce((a, b) => nikDistance(a.nik, nik) <= nikDistance(b.nik, nik) ? a : b);
-  return texts.length === 1 ? texts[0] : undefined;
-}
-
-/** Farmer or not by the photo of the recipient's KTP; null when it does not tell, or the card may be someone else's. */
-export function recipientFarmer(texts: KtpText[], nik: string | undefined, represented: boolean): boolean | null {
-  const ktp = ktpOf(texts, nik);
-  if (!ktp) return null;
-  // Two cards on one photo: only the recipient's own counts.
-  if (represented && (!nik || !ktp.nik)) return null;
-  if (nik && ktp.nik && nikDistance(ktp.nik, nik) > 2) return null;
-  return farmerOf(ktp.occupation);
-}

@@ -32,12 +32,16 @@ const labels: Record<string, string> = {
   timezone: 'Zona waktu',
   date_format: 'Format tanggal',
   locale: 'Bahasa',
+  ktp_reading: 'Baca KTP otomatis',
 };
 const options: Record<string, string[]> = {
   timezone: ['Asia/Jakarta', 'Asia/Makassar', 'Asia/Jayapura'],
   date_format: ['02/01/2006', '02 January 2006'],
   locale: ['id-ID'],
+  ktp_reading: ['on', 'off'],
 };
+const optionLabels: Record<string, string> = { on: 'Nyala', off: 'Mati' };
+const fieldKeys = new Set(['ktp_reading']);
 const identityKeys = new Set(['application_name', 'organization_name']);
 
 function valuesFromSettings(settings: Setting[] | undefined) {
@@ -55,7 +59,7 @@ function SettingsField({ setting, value, disabled, onChange }: {
       <Label id={`setting-${setting.key}-label`}>{labels[setting.key]}</Label>
       <Select disabled={disabled} value={value} onValueChange={(next) => onChange(next ?? '')}>
         <SelectTrigger className="w-full" aria-labelledby={`setting-${setting.key}-label`}><SelectValue /></SelectTrigger>
-        <SelectContent>{options[setting.key].map((item) => <SelectItem key={item} value={item}>{item}</SelectItem>)}</SelectContent>
+        <SelectContent>{options[setting.key].map((item) => <SelectItem key={item} value={item}>{optionLabels[item] ?? item}</SelectItem>)}</SelectContent>
       </Select>
       {setting.description ? <small className="text-sm leading-5 text-muted-foreground">{setting.description}</small> : null}
     </div>;
@@ -109,7 +113,8 @@ export function SettingsPage() {
 
   const settings = query.data?.data ?? [];
   const identitySettings = settings.filter((setting) => identityKeys.has(setting.key));
-  const regionalSettings = settings.filter((setting) => !identityKeys.has(setting.key));
+  const regionalSettings = settings.filter((setting) => !identityKeys.has(setting.key) && !fieldKeys.has(setting.key));
+  const fieldSettings = settings.filter((setting) => fieldKeys.has(setting.key));
   const latest = [...settings].sort((a, b) => new Date(b.updated_at).getTime() - new Date(a.updated_at).getTime())[0];
   const previewTime = latest?.updated_at ?? new Date().toISOString();
 
@@ -132,6 +137,10 @@ export function SettingsPage() {
                 <div className="border-b px-5 py-4"><h2 id="settings-regional-title" className="font-semibold">Regional</h2><p className="mt-1 text-sm leading-5 text-muted-foreground">Zona waktu, bahasa, dan pola tanggal untuk seluruh sistem.</p></div>
                 <div className="grid gap-5 p-5 sm:grid-cols-2">{regionalSettings.map((setting) => <SettingsField key={setting.key} setting={setting} value={draft[setting.key] ?? ''} disabled={!canManage} onChange={(value) => updateDraft(setting.key, value)} />)}</div>
               </section>
+              {fieldSettings.length ? <section className="overflow-hidden rounded-lg border bg-card" aria-labelledby="settings-field-title">
+                <div className="border-b px-5 py-4"><h2 id="settings-field-title" className="font-semibold">Lapangan</h2><p className="mt-1 text-sm leading-5 text-muted-foreground">Berlaku untuk aplikasi dan website tanpa rilis baru.</p></div>
+                <div className="grid gap-5 p-5 sm:grid-cols-2">{fieldSettings.map((setting) => <SettingsField key={setting.key} setting={setting} value={draft[setting.key] ?? ''} disabled={!canManage} onChange={(value) => updateDraft(setting.key, value)} />)}</div>
+              </section> : null}
             </div>
 
             <aside className="min-w-0 overflow-hidden rounded-lg border bg-card lg:sticky lg:top-5" aria-labelledby="settings-preview-title">

@@ -2,7 +2,10 @@ import { lazy, Suspense, useEffect, useState } from 'react';
 import { useMutation } from '@tanstack/react-query';
 import { Cog, Pencil, ScanBarcode } from 'lucide-react';
 import { apiRequest, ApiError } from '../../lib/api';
-import type { DataResponse, DistributionSlot, EquipmentOption } from './types';
+import type { DataResponse, DistributionSlot } from './types';
+import { captured } from './identity';
+import { SerialNote } from './SerialNote';
+import { groupState, photoNote, photoState, PosGroup, progressOf } from './PosGroup';
 import { DocumentationSlot } from './DocumentationSlot';
 import { photoFlags } from './revisionFlags';
 import { PosSectionShell } from './PosSectionShell';
@@ -14,13 +17,11 @@ import { Label } from '@/components/ui/label';
 import { uppercaseBusinessText } from '@/lib/text';
 
 const BarcodeScanner = lazy(() => import('./BarcodeScanner'));
+const sameSerial = (v: { machine_serial_number: string; converter_serial_number: string }) => v.machine_serial_number.trim() !== '' && v.machine_serial_number.trim() === v.converter_serial_number.trim();
 type SerialField = 'machine_serial_number' | 'converter_serial_number';
 
 type SlotMesinSectionProps = {
   slot: DistributionSlot;
-  machineOptions: EquipmentOption[];
-  converterOptions: EquipmentOption[];
-  hoseOptions: EquipmentOption[];
   onChanged: (slot: DistributionSlot) => void;
 };
 
@@ -67,40 +68,41 @@ export function SlotMesinSection({ slot, onChanged }: SlotMesinSectionProps) {
         <Input id={id} name={field} className="flex-1" disabled={!serialsEditable} aria-invalid={serialFlag(field) != null || undefined} value={serials[field]} onChange={(event) => setSerials((current) => ({ ...current, [field]: uppercaseBusinessText(event.target.value) }))} />
         {serialsEditable && <Button type="button" variant="outline" size="icon" className="size-11 shrink-0" aria-label={`Scan ${label}`} title="Scan barcode" onClick={() => setScanning(field)}><ScanBarcode aria-hidden="true" /></Button>}
       </div>
+      <SerialNote serial={serials[field]} saved={currentSlot[field]} scheduleId={currentSlot.schedule_id} slotNumber={currentSlot.slot_number} other={field === 'converter_serial_number' ? serials.machine_serial_number : undefined} />
       {serialFlag(field) && <p className="text-xs font-medium text-destructive">Revisi pusat{serialFlag(field)?.reason ? `: ${serialFlag(field)?.reason}` : ''}</p>}
     </div>;
   };
 
+  const serialState = groupState(Boolean(currentSlot.machine_serial_number && currentSlot.converter_serial_number), Boolean(currentSlot.machine_serial_number || currentSlot.converter_serial_number));
+  const photos = photoState(documentation);
+  // The serials are optional: the photos alone finish this POS.
+  const photosDone = documentation.some((d) => d.required) && documentation.filter((d) => d.required).every(captured);
+
   return <PosSectionShell
+    id="pos-mesin"
     label="POS Mesin"
     badge="POS Mesin"
     icon={<Cog aria-hidden="true" />}
-    title={`Nomor bagi #${currentSlot.slot_number}`}
-    state={currentSlot.status === 'completed' ? 'done' : 'active'}
-    status={currentSlot.status === 'completed' ? 'Selesai' : 'Dokumentasi'}
+    title={photosDone && serialState !== 'done' ? 'Foto lengkap · nomor seri belum lengkap' : progressOf([serialState, photos])}
+    state={currentSlot.status === 'completed' || photosDone ? 'done' : 'active'}
+    status={currentSlot.status === 'completed' ? 'Selesai' : undefined}
   >
-    {canManage && currentSlot.status === 'completed' && <div className="flex justify-end">
-      <Button type="button" variant="outline" onClick={() => setRevisionOpen(true)}><Pencil aria-hidden="true" />Buka revisi POS Mesin</Button>
-    </div>}
-
-    <section aria-labelledby={`machine-serials-${currentSlot.id}`} className="space-y-3 rounded-lg border p-4">
-      <div className="space-y-1">
-        <h4 id={`machine-serials-${currentSlot.id}`} className="font-medium">Nomor seri dari box</h4>
-        <p className="text-sm text-muted-foreground">Scan kartu barcode di dalam box. Jika belum tersedia, nomor seri dapat dilengkapi di POS Dokumen.</p>
-      </div>
-      <div className="grid gap-3 sm:grid-cols-2">
+    <PosGroup id="slot-serials" title="Nomor seri dari box" state={serialState}>
+      <p className="text-sm text-muted-foreground">Scan kartu barcode di dalam box. Boleh dilengkapi di POS Dokumen.</p>
+      <div className="grid items-start gap-3 @xl:grid-cols-[1fr_1fr_auto]">
         {serialField('Serial Number Mesin', 'machine_serial_number')}
         {serialField('Serial Number Konkit/Reducer', 'converter_serial_number')}
+      {serialsEditable && <Button type="button" className="@xl:mt-[1.375rem] @xl:h-10" disabled={serialUpdate.isPending || sameSerial(serials)} onClick={() => serialUpdate.mutate()}>{serialUpdate.isPending ? 'Menyimpan...' : 'Simpan nomor seri'}</Button>}
       </div>
-      {serialsEditable && <Button type="button" disabled={serialUpdate.isPending} onClick={() => serialUpdate.mutate()}>{serialUpdate.isPending ? 'Menyimpan...' : 'Simpan nomor seri'}</Button>}
       {serialUpdate.isSuccess && <p role="status" className="text-sm text-primary">Nomor seri tersimpan.</p>}
       {serialUpdate.isError && <p role="alert" className="text-sm text-destructive">{serialUpdate.error instanceof ApiError ? serialUpdate.error.message : 'Nomor seri belum dapat disimpan.'}</p>}
-    </section>
+    </PosGroup>
 
     {documentation.length > 0
-      ? <div className="grid gap-4 sm:grid-cols-2">{documentation.map((item) => <DocumentationSlot key={item.code} slot={item} canManage={editable} flags={photoFlags(currentSlot)} canReplace={canManage} onChanged={updateDocumentation} />)}</div>
+      ? <PosGroup title="Foto mesin" state={photos} note={photoNote(documentation)}><div className="grid gap-2.5">{documentation.map((item) => <div key={item.code} id={`doc-${item.code}`} className="scroll-mt-[calc(var(--app-header)+5rem)]"><DocumentationSlot slot={item} canManage={editable} flags={photoFlags(currentSlot)} canReplace={canManage} onChanged={updateDocumentation} /></div>)}</div></PosGroup>
       : <p className="text-sm text-muted-foreground">Tidak ada slot dokumentasi mesin pada template jadwal ini.</p>}
 
+    {canManage && currentSlot.status === 'completed' && <Button type="button" variant="outline" className="w-full" onClick={() => setRevisionOpen(true)}><Pencil aria-hidden="true" />Buka revisi POS Mesin</Button>}
     <RevisionDialog slot={currentSlot} stage="mesin" open={revisionOpen} onOpenChange={setRevisionOpen} onReopened={handleReopened} />
     {scanning && <Suspense fallback={null}><BarcodeScanner onResult={(text) => { setSerials((current) => ({ ...current, [scanning]: uppercaseBusinessText(text) })); setScanning(null); }} onClose={() => setScanning(null)} /></Suspense>}
   </PosSectionShell>;

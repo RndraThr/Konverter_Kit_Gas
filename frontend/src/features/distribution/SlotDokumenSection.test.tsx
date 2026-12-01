@@ -1,14 +1,13 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
+import { type ComponentProps, useState } from 'react';
 import { afterEach, expect, test, vi } from 'vitest';
 import { apiRequest } from '../../lib/api';
 import { PermissionsProvider } from '../../lib/permissions';
-import { normalizePhoneInput, recipientErrors, SlotDokumenSection } from './SlotDokumenSection';
+import { SlotDokumenSection } from './SlotDokumenSection';
 import type { DistributionSlot } from './types';
 
-const readKtp = vi.hoisted(() => vi.fn(async () => [] as unknown[]));
-vi.mock('./ktpReader', () => ({ readKtp }));
 vi.mock('../../lib/api', async () => {
   const actual = await vi.importActual<typeof import('../../lib/api')>('../../lib/api');
   return { ...actual, apiRequest: vi.fn() };
@@ -33,121 +32,25 @@ const candidate = {
   program_type: 'farmer' as const,
 };
 
+function Section({ slot, onChanged, ...rest }: Omit<ComponentProps<typeof SlotDokumenSection>, 'onDocument' | 'onOpenStepper'>) {
+  const [current, setCurrent] = useState(slot);
+  const publish = (next: DistributionSlot) => { setCurrent(next); onChanged(next); };
+  return <SlotDokumenSection {...rest} slot={current} onChanged={publish} onOpenStepper={vi.fn()} onDocument={(doc) => publish({ ...current, documentation: current.documentation.map((d) => d.code === doc.code ? doc : d) })} />;
+}
+
 function renderSection(slot: DistributionSlot, permissions = ['distribution.pos_dokumen'], programType?: 'farmer' | 'fisherman') {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } });
   const onChanged = vi.fn();
-  render(<QueryClientProvider client={client}><PermissionsProvider permissions={permissions}><SlotDokumenSection slot={slot} programType={programType} machineOptions={[{ code: 'MSN-001', brand: 'SHARK', type: 'SPWP' }]} converterOptions={[{ code: 'CNV-001', brand: 'ERGAS' }]} hoseOptions={[{ code: 'HSE-001', brand: 'TRILIUN' }]} onChanged={onChanged} /></PermissionsProvider></QueryClientProvider>);
+  render(<QueryClientProvider client={client}><PermissionsProvider permissions={permissions}><Section slot={slot} programType={programType} machineOptions={[{ code: 'MSN-001', brand: 'SHARK', type: 'SPWP' }]} converterOptions={[{ code: 'CNV-001', brand: 'ERGAS' }]} hoseOptions={[{ code: 'HSE-001', brand: 'TRILIUN' }]} onChanged={onChanged} /></PermissionsProvider></QueryClientProvider>);
   return { onChanged };
 }
 
 afterEach(() => vi.clearAllMocks());
 
-test('shows the NIK lookup form when open and permitted', () => {
-  renderSection(openSlot);
-  expect(screen.getByLabelText('POS Dokumen')).toBeVisible();
-  expect(screen.getByText('Hubungkan penerima')).toBeVisible();
-  expect(screen.getByLabelText('NIK Penerima')).toBeVisible();
-  expect(screen.getByText('Ketik NIK atau nama, atau pilih dari daftar penerima.')).toBeVisible();
-  expect(screen.queryByRole('button', { name: 'Cari di DCP3' })).not.toBeInTheDocument();
-});
-
 test('shows a locked placeholder when open without permission', () => {
   renderSection(openSlot, []);
   expect(screen.getByText('Menunggu penerima')).toBeVisible();
   expect(screen.queryByLabelText('NIK Penerima')).not.toBeInTheDocument();
-});
-
-test('shows matching recipients while the NIK is being typed and selects one from the dropdown', async () => {
-  vi.mocked(apiRequest).mockImplementation((path) => {
-    if (path === '/api/v1/distribution/candidate-suggestions?schedule_id=schedule-1&nik_prefix=7306') {
-      return Promise.resolve({ data: [candidate] });
-    }
-    return Promise.reject(new Error(`Unexpected request: ${path}`));
-  });
-  renderSection(openSlot);
-
-  fireEvent.change(screen.getByLabelText('NIK Penerima'), { target: { value: '7306' } });
-
-  const option = await screen.findByRole('option', { name: '7306014101900001 Siti Aminah' });
-  fireEvent.click(option);
-
-  expect(screen.getByLabelText('NIK Penerima')).toHaveValue('7306014101900001');
-  expect(screen.getByDisplayValue('Siti Aminah')).toBeVisible();
-  expect(screen.queryByRole('button', { name: 'Cari di DCP3' })).not.toBeInTheDocument();
-});
-
-test('selects a recipient suggestion with the keyboard', async () => {
-  vi.mocked(apiRequest).mockResolvedValue({ data: [candidate] });
-  renderSection(openSlot);
-  const input = screen.getByLabelText('NIK Penerima');
-
-  fireEvent.change(input, { target: { value: '7306' } });
-  await screen.findByRole('option', { name: '7306014101900001 Siti Aminah' });
-  fireEvent.keyDown(input, { key: 'ArrowDown' });
-  fireEvent.keyDown(input, { key: 'Enter' });
-
-  expect(input).toHaveValue('7306014101900001');
-  expect(screen.getByDisplayValue('Siti Aminah')).toBeVisible();
-});
-
-test('links the candidate selected from NIK suggestions', async () => {
-  vi.mocked(apiRequest).mockImplementation((path, init) => {
-    if (path === '/api/v1/distribution/candidate-suggestions?schedule_id=schedule-1&nik_prefix=7306014101900001') {
-      return Promise.resolve({ data: [candidate] });
-    }
-    if (path === '/api/v1/distribution/slots/7/link?schedule_id=schedule-1' && init?.method === 'POST') {
-      return Promise.resolve({ data: { ...openSlot, status: 'linked', full_name: candidate.full_name, nik: candidate.nik } });
-    }
-    return Promise.reject(new Error(`Unexpected request: ${path}`));
-  });
-  const { onChanged } = renderSection(openSlot);
-
-  fireEvent.change(screen.getByLabelText('NIK Penerima'), { target: { value: '7306014101900001' } });
-  fireEvent.click(await screen.findByRole('option', { name: '7306014101900001 Siti Aminah' }));
-
-  await waitFor(() => expect(screen.getByDisplayValue('Siti Aminah')).toBeVisible());
-  expect(screen.getByLabelText('Nomor kartu tani')).toHaveValue('KP01');
-  expect(screen.getByLabelText('Nomor HP')).toHaveValue('0812345678');
-  expect(screen.getByLabelText('Alamat')).toHaveValue('Jalan Sawah 10');
-
-  fireEvent.change(screen.getByLabelText('Alamat'), { target: { value: 'Jl. Nelayan' } });
-  fireEvent.change(screen.getByLabelText('Desa/kelurahan'), { target: { value: 'Desa Baru' } });
-  fireEvent.change(screen.getByLabelText('Kecamatan'), { target: { value: 'Wajo' } });
-  expect(screen.getByLabelText('Alamat')).toHaveValue('JL. NELAYAN');
-  expect(screen.getByLabelText('Desa/kelurahan')).toHaveValue('DESA BARU');
-  expect(screen.getByLabelText('Kecamatan')).toHaveValue('WAJO');
-
-  fireEvent.click(screen.getByRole('button', { name: 'Hubungkan ke Nomor Bagi Ini' }));
-
-  await waitFor(() => expect(onChanged).toHaveBeenCalledWith(expect.objectContaining({ status: 'linked', full_name: 'Siti Aminah' })));
-  expect(apiRequest).toHaveBeenCalledWith('/api/v1/distribution/slots/7/link?schedule_id=schedule-1', expect.objectContaining({ method: 'POST' }));
-});
-
-test('renders a read-only recipient summary once linked', () => {
-  const linkedSlot: DistributionSlot = { ...openSlot, status: 'linked', full_name: 'Siti Aminah', nik: '7306014101900001' };
-  renderSection(linkedSlot);
-  expect(screen.getByText('Siti Aminah')).toBeVisible();
-  expect(screen.getByText('Terhubung')).toBeVisible();
-  expect(screen.getByText('7306014101900001')).toBeVisible();
-  expect(screen.queryByLabelText('NIK Penerima')).not.toBeInTheDocument();
-});
-
-test('saves the date before mounting a recipient and keeps both changes in the workflow', async () => {
-  vi.mocked(apiRequest).mockImplementation((path, init) => {
-    if (path.includes('/date') && init?.method === 'PATCH') return Promise.resolve({ data: { ...openSlot, distribution_date: '2026-10-21' } });
-    if (path.includes('candidate-suggestions')) return Promise.resolve({ data: [candidate] });
-    if (path.includes('/link') && init?.method === 'POST') return Promise.resolve({ data: { ...openSlot, distribution_date: '2026-10-21', status: 'linked', full_name: candidate.full_name, nik: candidate.nik } });
-    return Promise.reject(new Error(`Unexpected request: ${path}`));
-  });
-  renderSection(openSlot);
-
-  fireEvent.change(screen.getByLabelText('Tanggal distribusi'), { target: { value: '2026-10-21' } });
-  fireEvent.click(screen.getByRole('button', { name: 'Simpan tanggal distribusi' }));
-  await waitFor(() => expect(apiRequest).toHaveBeenCalledWith('/api/v1/distribution/slots/7/date?schedule_id=schedule-1', { method: 'PATCH', body: JSON.stringify({ distribution_date: '2026-10-21' }) }));
-  fireEvent.change(screen.getByLabelText('NIK Penerima'), { target: { value: candidate.nik } });
-  fireEvent.click(await screen.findByRole('option', { name: `${candidate.nik} ${candidate.full_name}` }));
-  fireEvent.click(screen.getByRole('button', { name: 'Hubungkan ke Nomor Bagi Ini' }));
-  await waitFor(() => expect(apiRequest).toHaveBeenCalledWith('/api/v1/distribution/slots/7/link?schedule_id=schedule-1', expect.objectContaining({ method: 'POST' })));
 });
 
 test('can mount a recipient first and save the date afterward', async () => {
@@ -156,96 +59,8 @@ test('can mount a recipient first and save the date afterward', async () => {
   renderSection(linked);
 
   fireEvent.change(screen.getByLabelText('Tanggal distribusi'), { target: { value: '2026-10-22' } });
-  fireEvent.click(screen.getByRole('button', { name: 'Simpan tanggal distribusi' }));
 
   await waitFor(() => expect(apiRequest).toHaveBeenCalledWith('/api/v1/distribution/slots/7/date?schedule_id=schedule-1', { method: 'PATCH', body: JSON.stringify({ distribution_date: '2026-10-22' }) }));
-});
-
-test('edits recipient details, name and NIK included, and supports replacement search', async () => {
-  const linked = { ...openSlot, status: 'linked' as const, full_name: candidate.full_name, nik: candidate.nik, address: 'Alamat Lama', village: 'Tempe', district: 'Wajo', phone_number: '081234567890', sector_identifier: 'KP01' };
-  vi.mocked(apiRequest).mockImplementation((path) => path.includes('candidate-suggestions') ? Promise.resolve({ data: [candidate] }) : Promise.resolve({ data: linked }));
-  renderSection(linked);
-
-  // A typo from DCP3 is corrected in place; another person is Ganti penerima.
-  fireEvent.change(screen.getByLabelText('Nama lengkap'), { target: { value: 'nama diperbaiki' } });
-  fireEvent.change(screen.getByLabelText('NIK terpasang'), { target: { value: '7306 0141 0190 0001' } });
-  fireEvent.change(screen.getByLabelText('Alamat'), { target: { value: 'Alamat Baru' } });
-  fireEvent.click(screen.getByRole('button', { name: 'Simpan data penerima' }));
-  await waitFor(() => expect(apiRequest).toHaveBeenCalledWith('/api/v1/distribution/slots/7/recipient?schedule_id=schedule-1', expect.objectContaining({ method: 'PATCH' })));
-  const patch = vi.mocked(apiRequest).mock.calls.find(([path]) => path.includes('/recipient?'))!
-  expect(JSON.parse(String(patch[1]?.body))).toMatchObject({ full_name: 'NAMA DIPERBAIKI', nik: '7306014101900001' })
-
-  await userEvent.click(screen.getByRole('button', { name: 'Ganti penerima' }));
-  expect(screen.getByLabelText('NIK pengganti')).toBeVisible();
-});
-
-test('keeps the replacement submit disabled until a reason is given', async () => {
-  const linked = { ...openSlot, status: 'linked' as const, full_name: candidate.full_name, nik: candidate.nik };
-  vi.mocked(apiRequest).mockImplementation((path) => path.includes('candidate-suggestions') ? Promise.resolve({ data: [candidate] }) : Promise.resolve({ data: linked }));
-  renderSection(linked);
-
-  await userEvent.click(screen.getByRole('button', { name: 'Ganti penerima' }));
-  fireEvent.change(screen.getByLabelText('NIK pengganti'), { target: { value: candidate.nik } });
-  await userEvent.click(await screen.findByRole('option', { name: `${candidate.nik} ${candidate.full_name}` }));
-
-  const submit = screen.getByRole('button', { name: 'Pasang penerima pengganti' });
-  expect(submit).toBeDisabled();
-
-  await userEvent.type(screen.getByLabelText('Alasan penggantian'), 'Penerima awal tidak dapat hadir');
-  // A substitute or a correction: one of both must be said.
-  expect(submit).toBeDisabled();
-  await userEvent.click(screen.getByRole('radio', { name: 'Salah pilih penerima' }));
-  expect(submit).toBeEnabled();
-});
-
-test('offers recipient creation for a substitute who is not registered in this schedule', async () => {
-  const linked = { ...openSlot, status: 'linked' as const, full_name: candidate.full_name, nik: candidate.nik };
-  vi.mocked(apiRequest).mockImplementation((path) => {
-    if (path.includes('candidate-suggestions')) return Promise.resolve({ data: [] });
-    if (path.includes('candidate-lookup')) return Promise.resolve({ data: { state: 'not_registered' } });
-    return Promise.resolve({ data: { ...linked, nik: '7306014101900099', full_name: 'PENGGANTI KELUARGA' } });
-  });
-  renderSection(linked);
-
-  await userEvent.click(screen.getByRole('button', { name: 'Ganti penerima' }));
-  fireEvent.change(screen.getByLabelText('NIK pengganti'), { target: { value: '7306014101900099' } });
-
-  expect(await screen.findByText('Pengganti belum terdaftar')).toBeVisible();
-  await userEvent.type(screen.getByLabelText('Nama lengkap pengganti'), 'Pengganti Keluarga');
-  // The mounted recipient form stays on screen, so target the replacement form's own fields.
-  const replacementField = (name: string) => document.querySelector<HTMLInputElement>(`input[name="${name}"]`)!;
-  await userEvent.type(replacementField('phone_number'), '081298765432');
-  await userEvent.type(replacementField('address'), 'Jl. Tani');
-  await userEvent.type(replacementField('village'), 'Tempe');
-  await userEvent.type(replacementField('district'), 'Wajo');
-  await userEvent.click(screen.getByRole('radio', { name: 'Pengganti (hak pindah)' }));
-  await userEvent.type(screen.getByLabelText('Alasan penggantian'), 'Penerima awal sakit');
-  await userEvent.click(screen.getByRole('button', { name: 'Pasang penerima pengganti' }));
-
-  await waitFor(() => expect(apiRequest).toHaveBeenCalledWith(
-    '/api/v1/distribution/slots/7/replace-recipient?schedule_id=schedule-1',
-    expect.objectContaining({ method: 'POST' }),
-  ));
-  const [, init] = vi.mocked(apiRequest).mock.calls.find(([path]) => path.includes('replace-recipient'))!;
-  const body = JSON.parse(init!.body as string);
-  expect(body).toMatchObject({ nik: '7306014101900099', full_name: 'PENGGANTI KELUARGA', reason: 'Penerima awal sakit', substitute: true });
-});
-
-test('blocks a substitute who is registered but flagged for review instead of offering creation', async () => {
-  const linked = { ...openSlot, status: 'linked' as const, full_name: candidate.full_name, nik: candidate.nik };
-  vi.mocked(apiRequest).mockImplementation((path) => {
-    if (path.includes('candidate-suggestions')) return Promise.resolve({ data: [] });
-    if (path.includes('candidate-lookup')) return Promise.resolve({ data: { state: 'needs_review', allocation_status: 'needs_review' } });
-    return Promise.resolve({ data: linked });
-  });
-  renderSection(linked);
-
-  await userEvent.click(screen.getByRole('button', { name: 'Ganti penerima' }));
-  fireEvent.change(screen.getByLabelText('NIK pengganti'), { target: { value: '7306014101900088' } });
-
-  expect(await screen.findByText(/perlu ditinjau/)).toBeVisible();
-  expect(screen.queryByLabelText('Nama lengkap pengganti')).not.toBeInTheDocument();
-  expect(screen.queryByRole('button', { name: 'Pasang penerima pengganti' })).not.toBeInTheDocument();
 });
 
 test('shows the recorded replacement history for the slot', async () => {
@@ -262,7 +77,7 @@ test('shows the recorded replacement history for the slot', async () => {
   });
   renderSection(linked);
 
-  expect(await screen.findByText('Riwayat penggantian penerima')).toBeVisible();
+  await userEvent.click(await screen.findByText(/Riwayat penggantian penerima/));
   expect(screen.getByText(/PENERIMA AWAL/)).toBeVisible();
   expect(screen.getByText('Alasan: Penerima awal sakit')).toBeVisible();
 });
@@ -349,67 +164,11 @@ test('locks completed document POS until revision succeeds and refreshes automat
   expect(await screen.findByRole('button', { name: 'Buka kamera' })).toBeVisible();
 });
 
-test('lists candidates as soon as the empty NIK field gets focus', async () => {
-  vi.mocked(apiRequest).mockImplementation((path) => path === '/api/v1/distribution/candidate-suggestions?schedule_id=schedule-1&nik_prefix='
-    ? Promise.resolve({ data: [candidate] })
-    : Promise.reject(new Error(`Unexpected request: ${path}`)));
-  renderSection(openSlot);
-
-  fireEvent.focus(screen.getByLabelText('NIK Penerima'));
-  expect(await screen.findByRole('option', { name: '7306014101900001 Siti Aminah' })).toBeVisible();
-
-  fireEvent.change(screen.getByLabelText('NIK Penerima'), { target: { value: '7' } });
-  await waitFor(() => expect(apiRequest).toHaveBeenCalledWith('/api/v1/distribution/candidate-suggestions?schedule_id=schedule-1&nik_prefix=7'));
-});
-
-test('blocks linking until the mandatory recipient data and a valid mobile number are filled', async () => {
-  vi.mocked(apiRequest).mockImplementation((path) => path.includes('candidate-suggestions')
-    ? Promise.resolve({ data: [{ ...candidate, phone_number: '', village: '' }] })
-    : Promise.reject(new Error(`Unexpected request: ${path}`)));
-  renderSection(openSlot);
-
-  fireEvent.change(screen.getByLabelText('NIK Penerima'), { target: { value: '7306' } });
-  fireEvent.click(await screen.findByRole('option', { name: '7306014101900001 Siti Aminah' }));
-  fireEvent.click(screen.getByRole('button', { name: 'Hubungkan ke Nomor Bagi Ini' }));
-
-  expect(await screen.findByText('Nomor HP wajib diisi.')).toBeVisible();
-  expect(screen.getByText('Desa/kelurahan wajib diisi.')).toBeVisible();
-  fireEvent.change(screen.getByLabelText('Nomor HP'), { target: { value: '0812' } });
-  expect(screen.getByText('Nomor HP harus diawali 08 dan terdiri dari 10–13 digit.')).toBeVisible();
-  expect(apiRequest).not.toHaveBeenCalledWith(expect.stringContaining('/link'), expect.anything());
-});
-
-test('normalizes phone input and validates the mandatory recipient fields', () => {
-  expect(normalizePhoneInput('+62 812-3456-7890')).toBe('081234567890');
-  expect(normalizePhoneInput('0812 3456 7890 1234')).toBe('0812345678901');
-  const filled = { address: 'JL. A', village: 'DESA', district: 'KEC', sector_identifier: '', phone_number: '081234567890' };
-  expect(recipientErrors(filled)).toEqual({});
-  expect(recipientErrors({ ...filled, phone_number: '0212345678' }).phone_number).toMatch(/diawali 08/);
-  expect(recipientErrors({ ...filled, phone_number: '081234567' }).phone_number).toMatch(/10–13 digit/);
-  expect(recipientErrors(filled, 'farmer').sector_identifier).toBe('Nomor kartu tani wajib diisi.');
-  expect(recipientErrors({ ...filled, sector_identifier: 'KP01' }, 'farmer')).toEqual({});
-  expect(recipientErrors(filled, 'fisherman')).toEqual({});
-});
-
-test('requires the farmer card number on a farmer schedule before saving recipient data', async () => {
-  const linked = { ...openSlot, status: 'linked' as const, full_name: candidate.full_name, nik: candidate.nik, address: 'Alamat', village: 'Tempe', district: 'Wajo', phone_number: '081234567890', sector_identifier: '' };
-  vi.mocked(apiRequest).mockResolvedValue({ data: linked });
-  renderSection(linked, ['distribution.pos_dokumen'], 'farmer');
-
-  fireEvent.click(screen.getByRole('button', { name: 'Simpan data penerima' }));
-  expect(await screen.findByText('Nomor kartu tani wajib diisi.')).toBeVisible();
-  expect(apiRequest).not.toHaveBeenCalledWith(expect.stringContaining('/recipient'), expect.anything());
-
-  fireEvent.change(screen.getByLabelText('Nomor kartu tani'), { target: { value: 'kp01' } });
-  fireEvent.click(screen.getByRole('button', { name: 'Simpan data penerima' }));
-  await waitFor(() => expect(apiRequest).toHaveBeenCalledWith('/api/v1/distribution/slots/7/recipient?schedule_id=schedule-1', expect.objectContaining({ method: 'PATCH' })));
-});
-
 test('equipment not chosen yet starts at the template defaults (Shark, ERGAS, Figo)', async () => {
   const linked = { ...openSlot, status: 'linked' as const, machine_option_code: undefined, hose_option_code: undefined, converter_option_code: undefined, full_name: candidate.full_name, nik: candidate.nik };
   vi.mocked(apiRequest).mockResolvedValue({ data: linked });
   const client = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } });
-  render(<QueryClientProvider client={client}><PermissionsProvider permissions={['distribution.pos_dokumen']}><SlotDokumenSection slot={linked}
+  render(<QueryClientProvider client={client}><PermissionsProvider permissions={['distribution.pos_dokumen']}><Section slot={linked}
     machineOptions={[{ code: 'shark', brand: 'Shark', type: 'SPWP', is_default: true }]}
     converterOptions={[{ code: 'ergas', brand: 'ERGAS' }]}
     hoseOptions={[{ code: 'triliunhose', brand: 'Triliunhose' }, { code: 'figo', brand: 'Figo', is_default: true }]}
@@ -422,29 +181,6 @@ test('equipment not chosen yet starts at the template defaults (Shark, ERGAS, Fi
   await waitFor(() => expect(apiRequest).toHaveBeenCalledWith('/api/v1/distribution/slots/7/equipment?schedule_id=schedule-1', expect.objectContaining({
     body: expect.stringContaining('"hose_option_code":"figo"'),
   })));
-});
-
-test('adds a recipient missing from DCP3 and selects it for the slot', async () => {
-  const created = { ...candidate, allocation_id: 'allocation-new', full_name: 'BARU SEKALI', nik: '7306014101909999', schedule_id: 'schedule-1' };
-  vi.mocked(apiRequest).mockImplementation((path, init) => {
-    if (path.includes('candidate-suggestions')) return Promise.resolve({ data: [] });
-    if (path === '/api/v1/recipients' && init?.method === 'POST') return Promise.resolve({ data: created });
-    return Promise.reject(new Error(`Unexpected request: ${path}`));
-  });
-  renderSection(openSlot);
-
-  fireEvent.change(screen.getByLabelText('NIK Penerima'), { target: { value: '7306014101909999' } });
-  expect(await screen.findByText('Penerima dengan awalan NIK tersebut tidak ditemukan.')).toBeVisible();
-  await userEvent.click(screen.getByRole('button', { name: 'Tambah penerima baru' }));
-  const dialog = await screen.findByRole('dialog');
-  expect(within(dialog).getByDisplayValue('7306014101909999')).toBeVisible();
-  fireEvent.change(within(dialog).getByRole('textbox', { name: /Nama lengkap/ }), { target: { value: 'baru sekali' } });
-  await userEvent.click(within(dialog).getByRole('button', { name: 'Simpan' }));
-
-  await waitFor(() => expect(dialog).not.toBeInTheDocument());
-  expect(apiRequest).toHaveBeenCalledWith('/api/v1/recipients', expect.objectContaining({ method: 'POST', body: expect.stringContaining('"schedule_id":"schedule-1"') }));
-  expect(screen.getByDisplayValue('BARU SEKALI')).toBeVisible();
-  expect(screen.getByRole('button', { name: 'Hubungkan ke Nomor Bagi Ini' })).toBeVisible();
 });
 
 const ktpSlot = { id: 'doc-ktp', code: 'recipient_id_card', label: 'Foto KTP dan Nomor Urut', stage: 'dokumen' as const, status: 'missing', required: true, min_files: 1, max_files: 1, media_kind: 'image' as const, input_source: 'both' as const, files: [] };
@@ -491,115 +227,17 @@ test('keeps a Surat Kuasa slot that has a photo and hides the controls when read
   expect(screen.queryByRole('button', { name: 'Surat Kuasa' })).not.toBeInTheDocument();
 });
 
-test('opens the confirmation with the photo as soon as the KTP is picked', async () => {
-  vi.mocked(apiRequest).mockResolvedValue({ data: [] });
-  const linked: DistributionSlot = { ...openSlot, status: 'linked', full_name: candidate.full_name, nik: candidate.nik, documentation: [ktpSlot, { ...ktpSlot, id: 'doc-kk', code: 'family_card', label: 'Foto KK dan Nomor Urut' }] };
+test('a recipient is corrected with Ubah data; only the address is needed besides name and NIK', async () => {
+  const linked = { ...openSlot, status: 'linked' as const, full_name: 'SITI AMINAH', nik: '7306014101900001', phone_number: '99' };
+  vi.mocked(apiRequest).mockImplementation((path) => Promise.resolve({ data: path.includes('/replacements') ? [] : { ...linked, address: 'DUSUN 1' } }));
   renderSection(linked);
-  // A png/webp/jpeg that cannot be decoded here is sent as it is.
-  const pick = (name: string) => fireEvent.change(within(screen.getByRole('article', { name })).getAllByLabelText('Pilih galeri')[0], { target: { files: [new File(['x'], 'foto.jpg', { type: 'image/jpeg' })] } });
-  pick('Foto KK dan Nomor Urut');
-  expect(screen.queryByRole('dialog', { name: /Cek KTP/ })).toBeNull();
-  pick('Foto KTP dan Nomor Urut');
-  const dialog = await screen.findByRole('dialog', { name: 'Cek KTP · Nomor bagi #7' });
-  expect(within(dialog).getByRole('button', { name: 'Pilih petani atau bukan' })).toBeDisabled();
-  // Ticking shows the slot in the dialog itself, ready to be photographed.
-  const sk = { ...ktpSlot, id: 'doc-sk', code: 'profession_certificate', label: 'SK Profesi' };
-  vi.mocked(apiRequest).mockResolvedValue({ data: { ...linked, confirmation: { ktp_farmer: false, name_differs: false, represented: false, substitute: false } as DistributionSlot['confirmation'], documentation: [...linked.documentation, sk] } });
-  await userEvent.click(within(dialog).getByRole('button', { name: 'Bukan petani' }));
-  expect(within(await within(dialog).findByRole('article', { name: 'SK Profesi' })).getAllByLabelText('Pilih galeri').length).toBeGreaterThan(0);
-});
-
-test('picking the recipient asks who comes; the answer follows the link', async () => {
-  const open: DistributionSlot = { ...openSlot, documentation: [ktpSlot] };
-  const linked: DistributionSlot = { ...open, status: 'linked', full_name: candidate.full_name, nik: candidate.nik };
-  vi.mocked(apiRequest).mockImplementation((path) => Promise.resolve({ data: path.includes('candidate-suggestions') ? [candidate] : path.includes('/link') ? linked : { ...open, documentation: [ktpSlot, kuasaSlot], confirmation: { represented: true, substitute: false } } }));
-  renderSection(open);
-  await userEvent.click(screen.getByRole('button', { name: 'Diwakilkan' }));
-  await waitFor(() => expect(vi.mocked(apiRequest).mock.calls.some(([path]) => path.includes('/confirmation'))).toBe(true));
-  // Its slot shows right there, once, with nothing else to fill in.
-  expect(await screen.findByRole('article', { name: 'Foto Surat Kuasa dan Nomor Urut' })).toBeVisible();
-  expect(screen.queryByLabelText('Nama yang mewakili')).toBeNull();
-  // Both KTP go on the one KTP photo.
-  expect(within(screen.getByRole('article', { name: 'Foto KTP dan Nomor Urut' })).getByText(/satu foto berisi KTP penerima, KTP penerima kuasa/)).toBeVisible();
-  expect(screen.queryByRole('article', { name: /Penerima Kuasa/ })).toBeNull();
-  fireEvent.change(screen.getByLabelText('NIK Penerima'), { target: { value: candidate.nik } });
-  await userEvent.click(await screen.findByRole('option', { name: `${candidate.nik} ${candidate.full_name}` }));
-  await userEvent.click(screen.getByRole('button', { name: 'Hubungkan ke Nomor Bagi Ini' }));
-  const answers = () => vi.mocked(apiRequest).mock.calls.filter(([path]) => path.includes('/confirmation')).map(([, init]) => JSON.parse(init!.body as string));
-  await waitFor(() => expect(answers()).toEqual([{ represented: true, substitute: false }, { represented: true, substitute: false }]));
-});
-
-test('a substitute names whose place they take and is linked in one step', async () => {
-  const open: DistributionSlot = { ...openSlot, documentation: [ktpSlot] };
-  const originalCandidate = { ...candidate, allocation_id: 'allocation-2', nik: '7306014101900002', full_name: 'Penerima Asli' };
-  vi.mocked(apiRequest).mockImplementation((path) => {
-    if (path.includes('nik_prefix=asli')) return Promise.resolve({ data: [originalCandidate] });
-    if (path.includes('candidate-suggestions')) return Promise.resolve({ data: [] });
-    if (path.includes('candidate-lookup')) return Promise.resolve({ data: { state: 'not_registered' } });
-    if (path.includes('/confirmation')) return Promise.resolve({ data: { ...open, confirmation: { represented: false, substitute: true }, documentation: [ktpSlot, { ...ktpSlot, id: 'doc-sp', code: 'substitute_certificate', label: 'Suket Pengganti' }] } });
-    return Promise.resolve({ data: { ...open, status: 'linked' } });
-  });
-  renderSection(open);
-  await userEvent.click(screen.getByRole('button', { name: 'Pengganti' }));
-  // The letter's slot shows at once; the original is looked up first, by name.
-  expect(await screen.findByRole('article', { name: 'Suket Pengganti' })).toBeVisible();
-  expect(screen.queryByLabelText('NIK pengganti')).toBeNull();
-  fireEvent.change(screen.getByLabelText('Nama atau NIK penerima asli'), { target: { value: 'asli' } });
-  await userEvent.click(await screen.findByRole('button', { name: /Penerima Asli/ }));
-  fireEvent.change(screen.getByLabelText('NIK pengganti'), { target: { value: '7306014101900099' } });
-  await userEvent.type(await screen.findByLabelText('Nama lengkap pengganti'), 'Anak Pengganti');
-  const field = (name: string) => document.querySelector<HTMLInputElement>(`input[name="${name}"]`)!;
-  for (const [name, value] of [['phone_number', '081298765432'], ['address', 'Jl. Tani'], ['village', 'Tempe'], ['district', 'Wajo']]) fireEvent.change(field(name), { target: { value } });
-  const submit = screen.getByRole('button', { name: 'Pasang penerima pengganti' });
-  expect(submit).toBeDisabled();
-  await userEvent.click(screen.getByRole('button', { name: 'Meninggal' }));
-  await userEvent.click(submit);
-  await waitFor(() => expect(vi.mocked(apiRequest).mock.calls.some(([path]) => path === '/api/v1/distribution/slots/7/link-substitute?schedule_id=schedule-1')).toBe(true));
-  const [, init] = vi.mocked(apiRequest).mock.calls.find(([path]) => path.includes('link-substitute'))!;
-  expect(JSON.parse(init!.body as string)).toMatchObject({ original_nik: originalCandidate.nik, nik: '7306014101900099', full_name: 'ANAK PENGGANTI', reason: 'Meninggal' });
-});
-
-test('the KTP confirmation stands between its photo and the search', () => {
-  vi.mocked(apiRequest).mockResolvedValue({ data: [] });
-  renderSection({ ...openSlot, documentation: [ktpSlot] });
-  const confirmation = screen.getByRole('region', { name: 'Konfirmasi KTP penerima' });
-  expect(screen.getByRole('article', { name: 'Foto KTP dan Nomor Urut' }).compareDocumentPosition(confirmation)).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
-  expect(confirmation.compareDocumentPosition(screen.getByRole('combobox', { name: /NIK Penerima/ }))).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
-  expect(screen.queryByRole('button', { name: 'Lanjut pilih penerima' })).toBeNull();
-});
-
-test('a NIK with a wrong digit offers the recipient it may be', async () => {
-  vi.mocked(apiRequest).mockImplementation((url) => Promise.resolve({ data: String(url).includes('similar=1') ? [candidate] : [] }) as never);
-  renderSection(openSlot);
-  const typo = candidate.nik.slice(0, 15) + (candidate.nik.endsWith('9') ? '8' : '9');
-  fireEvent.change(screen.getByRole('combobox', { name: /NIK Penerima/ }), { target: { value: typo } });
-  const group = await screen.findByRole('group', { name: 'Mungkin maksudnya' });
-  await userEvent.click(within(group).getByRole('button', { name: new RegExp(candidate.full_name) }));
-  expect(screen.getByRole('combobox', { name: /NIK Penerima/ })).toHaveValue(candidate.nik);
-});
-
-test('the KTP photo fills in the occupation, the search and a new recipient', async () => {
-  const open: DistributionSlot = { ...openSlot, documentation: [ktpSlot] };
-  readKtp.mockResolvedValueOnce([{ nik: '7306014101900001', name: 'BUDI CONTOH', occupation: 'WIRASWASTA', address: 'DUSUN KRAJAN RT 003 RW 012', village: 'SUKO MAJU', district: '' }]);
-  vi.mocked(apiRequest).mockImplementation((url) => Promise.resolve({ data: String(url).includes('/confirmation') ? { ...open, confirmation: { ktp_farmer: false } } : [] }) as never);
-  renderSection(open);
-  fireEvent.change(within(screen.getByRole('article', { name: 'Foto KTP dan Nomor Urut' })).getAllByLabelText('Pilih galeri')[0], { target: { files: [new File(['x'], 'ktp.jpg', { type: 'image/jpeg' })] } });
-  const dialog = await screen.findByRole('dialog', { name: 'Cek KTP · Nomor bagi #7' });
-  await waitFor(() => expect(within(dialog).getByRole('button', { name: 'Bukan petani' })).toHaveAttribute('aria-pressed', 'true'));
-  expect(within(dialog).getByText(/Terbaca: 7306014101900001 · BUDI CONTOH · WIRASWASTA/)).toBeVisible();
-  await userEvent.click(within(dialog).getByRole('button', { name: 'Selesai' }));
-  await waitFor(() => expect(screen.getByRole('combobox', { name: /NIK Penerima/ })).toHaveValue('7306014101900001'));
-  await userEvent.click(screen.getByRole('button', { name: 'Tambah penerima baru' }));
-  const add = await screen.findByRole('dialog');
-  expect(within(add).getByDisplayValue('BUDI CONTOH')).toBeVisible();
-  expect(within(add).getByDisplayValue('DUSUN KRAJAN RT 003 RW 012')).toBeVisible();
-  expect(within(add).getByText(/Tidak terbaca, isi manual: kecamatan/)).toBeVisible();
-});
-
-test('the recipient is also found by name', async () => {
-  vi.mocked(apiRequest).mockImplementation((url) => Promise.resolve({ data: String(url).includes('nik_prefix=SITI') ? [candidate] : [] }) as never);
-  renderSection(openSlot);
-  fireEvent.change(screen.getByRole('combobox', { name: /NIK Penerima/ }), { target: { value: 'siti' } });
-  await userEvent.click(await screen.findByRole('option', { name: new RegExp(candidate.full_name) }));
-  expect(screen.getByRole('combobox', { name: /NIK Penerima/ })).toHaveValue(candidate.nik);
+  await userEvent.click(screen.getByRole('button', { name: 'Ubah data' }));
+  await userEvent.click(screen.getByRole('button', { name: 'Simpan data penerima' }));
+  expect(screen.getByText('Alamat wajib diisi.')).toBeVisible();
+  await userEvent.type(screen.getByLabelText('Alamat'), 'dusun 1');
+  await userEvent.click(screen.getByRole('button', { name: 'Simpan data penerima' }));
+  await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+  const [, init] = vi.mocked(apiRequest).mock.calls.find(([path]) => path.includes('/recipient?'))!;
+  // Name and NIK stay as they are, so they are not sent; the filler phone number does not block.
+  expect(JSON.parse(String(init?.body))).toEqual({ address: 'DUSUN 1', village: '', district: '', sector_identifier: '', phone_number: '99' });
 });

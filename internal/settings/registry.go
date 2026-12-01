@@ -28,6 +28,11 @@ var Definitions = map[string]Definition{
 		Allowed:     []string{"id-ID"},
 		Description: "Bahasa dan locale aplikasi",
 	},
+	"ktp_reading": {
+		Type:        "switch",
+		Allowed:     []string{"on", "off"},
+		Description: "Mencari penerima dari foto KTP",
+	},
 	"organization_name": {
 		Type:        "string",
 		MaxLength:   160,

@@ -1,9 +1,10 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { render, screen, waitFor, within } from '@testing-library/react';
+import { render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, expect, test, vi } from 'vitest';
 import { apiBlobRequest, apiRequest } from '../../lib/api';
 import { recolorSignature } from '@/components/SignaturePad';
+import { keepSigned } from './identity';
 import { RecipientSignature } from './RecipientSignature';
 import type { DistributionSlot } from './types';
 
@@ -28,10 +29,13 @@ function renderSignature(value: DistributionSlot, editable = true) {
   return { onChanged };
 }
 
+const openPad = () => userEvent.click(screen.getByRole('button', { name: 'Ambil tanda tangan penerima' }));
+
 afterEach(() => { vi.clearAllMocks(); localStorage.clear(); });
 
 test('the ink colour can be picked and is kept for the next signature', async () => {
   const first = render(<QueryClientProvider client={new QueryClient()}><RecipientSignature slot={slot} editable onChanged={vi.fn()} /></QueryClientProvider>);
+  await openPad();
   await userEvent.click(screen.getByRole('button', { name: 'Pena & warna' }));
   expect(screen.getByRole('button', { name: 'Tinta Biru' })).toHaveAttribute('aria-pressed', 'true');
   await userEvent.click(screen.getByRole('button', { name: 'Tinta Merah' }));
@@ -40,12 +44,17 @@ test('the ink colour can be picked and is kept for the next signature', async ()
   first.unmount();
 
   renderSignature(slot);
+  await openPad();
   await userEvent.click(screen.getByRole('button', { name: 'Pena & warna' }));
   expect(screen.getByRole('button', { name: 'Tinta Merah' })).toHaveAttribute('aria-pressed', 'true');
 });
 
-test('an unsigned slot opens the pad; saving waits for a stroke', () => {
+test('the pad fills its own page; saving waits for a stroke', async () => {
   renderSignature(slot);
+  expect(screen.getByText(/Wajib sebelum distribusi diselesaikan/)).toBeVisible();
+  await openPad();
+  expect(screen.getByRole('dialog', { name: 'Tanda tangan penerima' })).toHaveTextContent('Siti Aminah');
+  expect(screen.queryByRole('button', { name: 'Layar penuh' })).not.toBeInTheDocument();
   expect(screen.getByLabelText('Area tanda tangan penerima')).toBeVisible();
   expect(screen.getByRole('button', { name: 'Simpan tanda tangan' })).toBeDisabled();
 });
@@ -54,16 +63,15 @@ test('a signed slot shows the image, versioned by signing time', () => {
   renderSignature({ ...slot, recipient_signed_at: '2026-10-20T08:00:00Z' });
   const image = screen.getByRole('img', { name: 'Tanda tangan Siti Aminah' });
   expect(image.getAttribute('src')).toBe('/api/v1/distribution/slots/7/signature?schedule_id=schedule-1&v=2026-10-20T08%3A00%3A00Z');
-  expect(screen.getByRole('button', { name: 'Tanda tangan ulang' })).toBeVisible();
+  expect(screen.getByRole('button', { name: 'Ulangi tanda tangan' })).toBeVisible();
 });
 
-test('deleting reopens the pad', async () => {
+test('the signature can be deleted', async () => {
   vi.mocked(apiRequest).mockResolvedValueOnce({ data: slot });
   const { onChanged } = renderSignature({ ...slot, recipient_signed_at: '2026-10-20T08:00:00Z' });
   await userEvent.click(screen.getByRole('button', { name: 'Hapus' }));
   await waitFor(() => expect(onChanged).toHaveBeenCalledWith(slot));
   expect(apiRequest).toHaveBeenCalledWith('/api/v1/distribution/slots/7/signature?schedule_id=schedule-1', { method: 'DELETE' });
-  expect(screen.getByLabelText('Area tanda tangan penerima')).toBeVisible();
 });
 
 test('read-only viewers without a signature see a note', () => {
@@ -100,6 +108,7 @@ test('read-only viewers cannot change the colour', () => {
 
 test('the pen type and size can be picked like on the phone and are kept', async () => {
   const first = render(<QueryClientProvider client={new QueryClient()}><RecipientSignature slot={slot} editable onChanged={vi.fn()} /></QueryClientProvider>);
+  await openPad();
   await userEvent.click(screen.getByRole('button', { name: 'Pena & warna' }));
   expect(screen.getByRole('button', { name: 'Pena tinta' })).toHaveAttribute('aria-pressed', 'true');
   await userEvent.click(screen.getByRole('button', { name: 'Kaligrafi' }));
@@ -108,6 +117,7 @@ test('the pen type and size can be picked like on the phone and are kept', async
   first.unmount();
 
   renderSignature(slot);
+  await openPad();
   await userEvent.click(screen.getByRole('button', { name: 'Pena & warna' }));
   expect(screen.getByRole('button', { name: 'Kaligrafi' })).toHaveAttribute('aria-pressed', 'true');
   expect(screen.getByRole('slider', { name: 'Tebal pena' })).toHaveValue('5');
@@ -116,6 +126,7 @@ test('the pen type and size can be picked like on the phone and are kept', async
 
 test('the pen and colour sit behind one compact button so the pad stays roomy', async () => {
   renderSignature(slot);
+  await openPad();
   const tools = screen.getByRole('button', { name: 'Pena & warna' });
   expect(tools).toHaveAttribute('aria-expanded', 'false');
   expect(screen.queryByRole('group', { name: 'Warna tinta' })).not.toBeInTheDocument();
@@ -126,16 +137,13 @@ test('the pen and colour sit behind one compact button so the pad stays roomy', 
   expect(screen.queryByRole('group', { name: 'Warna tinta' })).not.toBeInTheDocument();
 });
 
-test('the pad opens full screen like the phone and Esc brings it back', async () => {
-  renderSignature(slot);
-  await userEvent.click(screen.getByRole('button', { name: 'Layar penuh' }));
-  const dialog = screen.getByRole('dialog', { name: 'Tanda tangan layar penuh' });
-  expect(within(dialog).getByLabelText('Area tanda tangan penerima')).toBeVisible();
-  expect(within(dialog).getByRole('button', { name: 'Simpan tanda tangan' })).toBeVisible();
-  expect(document.body.style.overflow).toBe('hidden');
-
-  await userEvent.keyboard('{Escape}');
-  expect(screen.queryByRole('dialog', { name: 'Tanda tangan layar penuh' })).not.toBeInTheDocument();
-  expect(screen.getByLabelText('Area tanda tangan penerima')).toBeVisible();
-  expect(document.body.style.overflow).toBe('');
+test('data changed after the signature is asked about', async () => {
+  const signed = { ...slot, recipient_signed_at: '2026-10-20T08:00:00Z' };
+  keepSigned(signed);
+  renderSignature({ ...signed, address: 'DUSUN LAIN RT 1' });
+  expect(screen.getByText('Data berubah setelah tanda tangan.')).toBeVisible();
+  // Only a checksum is kept in the browser, no personal data.
+  expect(JSON.stringify({ ...localStorage })).not.toContain('7306014101900001');
+  await userEvent.click(screen.getByRole('button', { name: 'Tetap pakai' }));
+  expect(screen.queryByText('Data berubah setelah tanda tangan.')).not.toBeInTheDocument();
 });

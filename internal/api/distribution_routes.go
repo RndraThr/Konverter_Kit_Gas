@@ -69,6 +69,12 @@ func (h *Handler) handleDistributionCandidates(w http.ResponseWriter, r *http.Re
 	writeData(w, http.StatusOK, result)
 }
 
+// inactiveCandidates is served by the distribution service (optional so test
+// doubles need not implement it).
+type inactiveCandidates interface {
+	InactiveCandidates(context.Context, string, string, auth.RegencyScope) ([]distribution.CandidateMatch, error)
+}
+
 func (h *Handler) handleDistributionCandidateSuggestions(w http.ResponseWriter, r *http.Request, rc requestContext) {
 	if h.deps.Distribution == nil {
 		writeUnavailable(w)
@@ -88,6 +94,14 @@ func (h *Handler) handleDistributionCandidateSuggestions(w http.ResponseWriter, 
 	search := h.deps.Distribution.SuggestCandidates
 	if r.URL.Query().Get("similar") == "1" {
 		search = h.deps.Distribution.SimilarCandidates
+	}
+	if r.URL.Query().Get("inactive") == "1" {
+		service, ok := h.deps.Distribution.(inactiveCandidates)
+		if !ok {
+			writeUnavailable(w)
+			return
+		}
+		search = service.InactiveCandidates
 	}
 	result, err := search(r.Context(), r.URL.Query().Get("schedule_id"), r.URL.Query().Get("nik_prefix"), scope)
 	if err != nil {
@@ -297,6 +311,12 @@ func (h *Handler) handleDistributionSlot(w http.ResponseWriter, r *http.Request,
 		case parts[1] == "replace-recipient" && r.Method == http.MethodPost:
 			h.handleDistributionRecipientReplace(w, r, rc, slotNumber)
 			return
+		case parts[1] == "move-recipient" && (r.Method == http.MethodGet || r.Method == http.MethodPost):
+			h.handleDistributionRecipientMove(w, r, rc, slotNumber)
+			return
+		case parts[1] == "unlink-recipient" && r.Method == http.MethodPost:
+			h.handleDistributionRecipientUnlink(w, r, rc, slotNumber)
+			return
 		case parts[1] == "link-substitute" && r.Method == http.MethodPost:
 			h.handleDistributionLinkSubstitute(w, r, rc, slotNumber)
 			return
@@ -498,6 +518,51 @@ func (h *Handler) handleDistributionRecipientReplace(w http.ResponseWriter, r *h
 		return
 	}
 	result, err := h.deps.Distribution.ReplaceRecipient(r.Context(), rc.principal, input, clientMeta(r), scope)
+	if err != nil {
+		writeServiceError(w, err)
+		return
+	}
+	writeData(w, http.StatusOK, result)
+}
+
+// handleDistributionRecipientMove tells what would go along to the right
+// recipient (GET), and moves the slot to them (POST).
+func (h *Handler) handleDistributionRecipientMove(w http.ResponseWriter, r *http.Request, rc requestContext, slotNumber int) {
+	if !h.authorize(w, r, rc.principal, "distribution.pos_dokumen") {
+		return
+	}
+	var input distribution.MoveRecipientInput
+	if r.Method == http.MethodPost && !decodeJSON(w, r, &input) {
+		return
+	}
+	input.ScheduleID, input.SlotNumber = r.URL.Query().Get("schedule_id"), slotNumber
+	scope, ok := h.regencyScope(w, r, rc.principal)
+	if !ok {
+		return
+	}
+	var result any
+	var err error
+	if r.Method == http.MethodGet {
+		result, err = h.deps.Distribution.PreviewMove(r.Context(), input.ScheduleID, slotNumber, scope)
+	} else {
+		result, err = h.deps.Distribution.MoveRecipient(r.Context(), rc.principal, input, clientMeta(r), scope)
+	}
+	if err != nil {
+		writeServiceError(w, err)
+		return
+	}
+	writeData(w, http.StatusOK, result)
+}
+
+func (h *Handler) handleDistributionRecipientUnlink(w http.ResponseWriter, r *http.Request, rc requestContext, slotNumber int) {
+	if !h.authorize(w, r, rc.principal, "distribution.pos_dokumen") {
+		return
+	}
+	scope, ok := h.regencyScope(w, r, rc.principal)
+	if !ok {
+		return
+	}
+	result, err := h.deps.Distribution.UnlinkRecipient(r.Context(), rc.principal, r.URL.Query().Get("schedule_id"), slotNumber, clientMeta(r), scope)
 	if err != nil {
 		writeServiceError(w, err)
 		return

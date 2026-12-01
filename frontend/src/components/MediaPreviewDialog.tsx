@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type MouseEvent as ReactMouseEvent, type PointerEvent as ReactPointerEvent } from 'react';
-import { ChevronLeft, ChevronRight, Minus, Plus, RotateCcw } from 'lucide-react';
+import { Camera, ChevronLeft, ChevronRight, Lightbulb, Maximize, Minus, Plus, RotateCw, X } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from '@/components/ui/dialog';
 import { cn } from '@/lib/utils';
@@ -7,13 +7,14 @@ import { cn } from '@/lib/utils';
 const MIN_ZOOM = 25;
 const MAX_ZOOM = 400;
 const ZOOM_STEP = 25;
+const roundButton = 'grid size-11 shrink-0 cursor-pointer place-items-center rounded-full text-white transition-colors hover:bg-white/15 focus-visible:ring-2 focus-visible:ring-[#d7b764] focus-visible:outline-none disabled:cursor-default disabled:opacity-40';
 
 function clampZoom(value: number) {
   return Math.min(MAX_ZOOM, Math.max(MIN_ZOOM, value));
 }
 
-export type PreviewMediaItem = { id: string; url: string; title: string; mediaType?: 'image' | 'video' | 'document' };
-type Props = { items: PreviewMediaItem[]; index: number | null; onIndexChange: (index: number | null) => void };
+export type PreviewMediaItem = { id: string; url: string; title: string; /** Shown instead of the file name. */ heading?: string; kicker?: string; mediaType?: 'image' | 'video' | 'document' };
+type Props = { items: PreviewMediaItem[]; index: number | null; onIndexChange: (index: number | null) => void; /** Shown under the photo, to compare with. */ details?: string[]; caption?: string; action?: { label: string; run: () => void } };
 type PointSnapshot = { x: number; y: number };
 
 // Converts a pointer's viewport coordinates into a position relative to the
@@ -29,9 +30,10 @@ function focalPoint(node: HTMLElement, clientX: number, clientY: number): PointS
  * wheel/pinch/drag zoom and pan; video plays with native controls instead —
  * zoom gestures on a playing video fight with scrubbing, so they're skipped.
  */
-export function MediaPreviewDialog({ items, index, onIndexChange }: Props) {
+export function MediaPreviewDialog({ items, index, onIndexChange, details = [], caption = '', action }: Props) {
   const [zoom, setZoom] = useState(100);
   const [pan, setPan] = useState<PointSnapshot>({ x: 0, y: 0 });
+  const [turn, setTurn] = useState(0);
   const [isGesturing, setIsGesturing] = useState(false);
   const open = index !== null;
   const item = index !== null ? (items[index] ?? null) : null;
@@ -44,6 +46,7 @@ export function MediaPreviewDialog({ items, index, onIndexChange }: Props) {
     if (!open) return;
     setZoom(100);
     setPan({ x: 0, y: 0 });
+    setTurn(0);
     pointersRef.current.clear();
     panOriginRef.current = null;
     pinchOriginRef.current = null;
@@ -135,8 +138,9 @@ export function MediaPreviewDialog({ items, index, onIndexChange }: Props) {
 
   return <Dialog open={open} onOpenChange={(next) => { if (!next) onIndexChange(null); }}>
     <DialogContent
+      showCloseButton={false}
       aria-label={`Preview ${item.title}`}
-      className="flex h-dvh max-h-dvh w-screen max-w-none! flex-col gap-0 rounded-none border-0 bg-black p-0 ring-0 sm:max-w-none **:data-[slot=dialog-close]:text-white **:data-[slot=dialog-close]:hover:bg-white/15 **:data-[slot=dialog-close]:hover:text-white"
+      className="flex h-dvh max-h-dvh w-screen max-w-none! flex-col gap-0 overflow-hidden rounded-none border-0 bg-[#0d1410] p-0 text-white ring-0 sm:max-w-none"
     >
       <DialogTitle className="sr-only">{`Preview ${item.title}`}</DialogTitle>
       <DialogDescription className="sr-only">
@@ -144,46 +148,61 @@ export function MediaPreviewDialog({ items, index, onIndexChange }: Props) {
         {hasMultiple ? ' Gunakan panah kiri/kanan untuk pindah berkas.' : ''}
       </DialogDescription>
 
-      <div className="pointer-events-none absolute inset-x-0 top-0 z-20 flex items-center justify-between gap-3 bg-linear-to-b from-black/70 to-transparent px-4 py-3 pr-14 text-white">
-        <div className="pointer-events-auto min-w-0 truncate text-sm font-medium">
-          {item.title}
-          {hasMultiple && <span className="ml-2 text-xs font-normal text-white/70">{index + 1}/{items.length}</span>}
+      <header className="flex shrink-0 items-center gap-3 px-4 pt-[max(0.5rem,env(safe-area-inset-top))] pb-2">
+        <div className="min-w-0 flex-1">
+          {item.kicker ? <p className="truncate text-xs text-white/60">{item.kicker}</p> : null}
+          <p className="line-clamp-2 text-[15px] leading-snug font-semibold">{item.heading ?? item.title}</p>
         </div>
-        {!isVideo && <div className="pointer-events-auto flex shrink-0 items-center gap-1">
-          <Button type="button" variant="ghost" size="icon-sm" className="text-white hover:bg-white/15 hover:text-white" aria-label="Perkecil foto" disabled={zoom <= MIN_ZOOM} onClick={() => applyZoom(zoom - ZOOM_STEP)}><Minus aria-hidden="true" /></Button>
-          <span className="w-11 text-center text-xs font-medium tabular-nums" aria-label="Tingkat zoom foto">{zoom}%</span>
-          <Button type="button" variant="ghost" size="icon-sm" className="text-white hover:bg-white/15 hover:text-white" aria-label="Perbesar foto" disabled={zoom >= MAX_ZOOM} onClick={() => applyZoom(zoom + ZOOM_STEP)}><Plus aria-hidden="true" /></Button>
-          {(zoom !== 100 || pan.x !== 0 || pan.y !== 0) && <Button type="button" variant="ghost" size="icon-sm" className="text-white hover:bg-white/15 hover:text-white" aria-label="Reset zoom" onClick={resetZoom}><RotateCcw aria-hidden="true" /></Button>}
-        </div>}
-      </div>
+        {hasMultiple && <span className="shrink-0 rounded-full bg-white/10 px-2.5 py-1 text-xs font-semibold tabular-nums">{index + 1}/{items.length}</span>}
+        <button type="button" aria-label="Tutup preview" className={roundButton} onClick={() => onIndexChange(null)}><X className="size-5" aria-hidden="true" /></button>
+      </header>
 
       <div
         ref={attachGestureNode}
         aria-label="Area preview foto"
-        className={cn('relative min-h-0 flex-1 touch-none overflow-hidden select-none', isVideo ? 'cursor-default' : isGesturing ? 'cursor-grabbing' : 'cursor-grab')}
+        className={cn('relative min-h-0 flex-1 touch-none overflow-hidden select-none [container-type:size]', isVideo ? 'cursor-default' : isGesturing ? 'cursor-grabbing' : 'cursor-grab')}
         onPointerDown={handlePointerDown}
         onPointerMove={handlePointerMove}
         onPointerUp={endPointer}
         onPointerCancel={endPointer}
         onDoubleClick={handleDoubleClick}
       >
-        {hasMultiple && <>
-          <Button type="button" variant="ghost" size="icon" className="absolute left-2 top-1/2 z-10 -translate-y-1/2 text-white hover:bg-white/15 hover:text-white" aria-label="Foto sebelumnya" onClick={goPrev}><ChevronLeft aria-hidden="true" /></Button>
-          <Button type="button" variant="ghost" size="icon" className="absolute right-2 top-1/2 z-10 -translate-y-1/2 text-white hover:bg-white/15 hover:text-white" aria-label="Foto berikutnya" onClick={goNext}><ChevronRight aria-hidden="true" /></Button>
-        </>}
-        <div className="flex size-full items-center justify-center">
+        <div className="absolute inset-0 flex items-center justify-center">
           {isVideo
-            ? <video src={item.url} controls autoPlay preload="metadata" className="max-h-dvh max-w-[100vw] object-contain" />
+            ? <video src={item.url} controls autoPlay preload="metadata" className="max-h-full max-w-full object-contain" />
             : <img
                 src={item.url}
                 alt={item.title}
                 draggable={false}
                 onDragStart={(event) => event.preventDefault()}
-                className={cn('max-h-dvh max-w-[100vw] object-contain', !isGesturing && 'transition-transform duration-100 motion-reduce:transition-none')}
-                style={{ transform: `translate(${pan.x}px, ${pan.y}px) scale(${zoom / 100})` }}
+                className={cn('rounded-md object-contain', !isGesturing && 'transition-transform duration-150 motion-reduce:transition-none')}
+                style={{
+                  // Turned on its side, the photo fits the area the other way round.
+                  maxWidth: turn % 180 ? '100cqh' : '100cqw', maxHeight: turn % 180 ? '100cqw' : '100cqh',
+                  transform: `translate(${pan.x}px, ${pan.y}px) scale(${zoom / 100})${turn ? ` rotate(${turn}deg)` : ''}`,
+                }}
               />}
         </div>
+        {/* A tap on an arrow must not start a pan. */}
+        {hasMultiple && <>
+          <button type="button" className={cn(roundButton, 'absolute top-1/2 left-2 -translate-y-1/2 bg-black/45')} aria-label="Foto sebelumnya" onPointerDown={(event) => event.stopPropagation()} onDoubleClick={(event) => event.stopPropagation()} onClick={goPrev}><ChevronLeft className="size-6" aria-hidden="true" /></button>
+          <button type="button" className={cn(roundButton, 'absolute top-1/2 right-2 -translate-y-1/2 bg-black/45')} aria-label="Foto berikutnya" onPointerDown={(event) => event.stopPropagation()} onDoubleClick={(event) => event.stopPropagation()} onClick={goNext}><ChevronRight className="size-6" aria-hidden="true" /></button>
+        </>}
       </div>
+
+      <footer className="shrink-0 space-y-3 px-4 pt-3 pb-[max(0.75rem,env(safe-area-inset-bottom))]">
+        {!isVideo && <div className="mx-auto flex w-fit items-center rounded-full bg-white/10 px-1">
+          <button type="button" className={roundButton} aria-label="Perkecil foto" disabled={zoom <= MIN_ZOOM} onClick={() => applyZoom(zoom - ZOOM_STEP)}><Minus className="size-4" aria-hidden="true" /></button>
+          <span className="w-12 text-center text-xs font-semibold tabular-nums" aria-label="Tingkat zoom foto">{zoom}%</span>
+          <button type="button" className={roundButton} aria-label="Perbesar foto" disabled={zoom >= MAX_ZOOM} onClick={() => applyZoom(zoom + ZOOM_STEP)}><Plus className="size-4" aria-hidden="true" /></button>
+          <span className="mx-1 h-5 w-px bg-white/20" aria-hidden="true" />
+          <button type="button" className={roundButton} aria-label="Putar foto" onClick={() => { setTurn(turn + 90); resetZoom(); }}><RotateCw className="size-4" aria-hidden="true" /></button>
+          {(zoom !== 100 || pan.x !== 0 || pan.y !== 0) && <button type="button" className={roundButton} aria-label="Reset zoom" onClick={resetZoom}><Maximize className="size-4" aria-hidden="true" /></button>}
+        </div>}
+        {details.length > 0 && <div className="mx-auto max-w-xl"><p className="text-xs text-white/60">Di data</p>{details.map((line, i) => <p key={i} className={i ? 'text-sm' : 'font-bold'}>{line}</p>)}</div>}
+        {caption && <p className="mx-auto flex max-w-xl gap-2 text-sm whitespace-pre-line"><Lightbulb className="mt-0.5 size-4 shrink-0 text-[#d7b764]" aria-hidden="true" /><span>{caption}</span></p>}
+        {action && <Button type="button" className="mx-auto flex h-12 w-full max-w-xl text-base font-semibold" onClick={action.run}><Camera aria-hidden="true" />{action.label}</Button>}
+      </footer>
     </DialogContent>
   </Dialog>;
 }

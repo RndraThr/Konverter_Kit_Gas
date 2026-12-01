@@ -5,7 +5,7 @@ import { expect, test, vi } from 'vitest';
 import { apiRequest } from '../../lib/api';
 import { PermissionsProvider } from '../../lib/permissions';
 import { SlotMesinSection } from './SlotMesinSection';
-import type { DistributionSlot, EquipmentOption } from './types';
+import type { DistributionSlot } from './types';
 
 vi.mock('../../lib/api', async () => {
   const actual = await vi.importActual<typeof import('../../lib/api')>('../../lib/api');
@@ -26,12 +26,11 @@ const slot: DistributionSlot = {
   distribution_date: null, documentation: [machineDocumentation], needs_recompletion: false,
   created_at: '2026-09-20T00:00:00Z', updated_at: '2026-09-20T00:00:00Z',
 };
-const machineOptions: EquipmentOption[] = [{ code: 'MSN-001', brand: 'SHARK', type: 'SPWP 80-30' }];
 
 function renderSection(overrides: Partial<DistributionSlot> = {}, permissions = ['distribution.pos_mesin']) {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } });
   const onChanged = vi.fn();
-  const view = render(<QueryClientProvider client={client}><PermissionsProvider permissions={permissions}><SlotMesinSection slot={{ ...slot, ...overrides }} machineOptions={machineOptions} converterOptions={[]} hoseOptions={[]} onChanged={onChanged} /></PermissionsProvider></QueryClientProvider>);
+  const view = render(<QueryClientProvider client={client}><PermissionsProvider permissions={permissions}><SlotMesinSection slot={{ ...slot, ...overrides }} onChanged={onChanged} /></PermissionsProvider></QueryClientProvider>);
   return { ...view, onChanged };
 }
 
@@ -76,7 +75,7 @@ test('keeps machine documentation read-only without POS Mesin permission', () =>
 test('does not expose document-owned move retry from POS Mesin', () => {
   renderSection({ documentation: [{ ...machineDocumentation, status: 'complete', files: [{ id: 'media-failed', slot_id: 'doc-1', original_filename: 'mesin-gagal.jpg', mime_type: 'image/jpeg', byte_size: 10, source: 'camera', status: 'accepted', content_url: '/media/failed', storage_state: 'move_failed' }] }] });
 
-  expect(screen.getByText('Pemindahan gagal — akan dicoba kembali')).toBeVisible();
+  expect(screen.getAllByText('Pemindahan gagal — akan dicoba kembali')[0]).toBeVisible();
   expect(screen.queryByRole('button', { name: 'Coba pindahkan lagi mesin-gagal.jpg' })).not.toBeInTheDocument();
 });
 
