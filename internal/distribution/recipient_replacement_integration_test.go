@@ -389,3 +389,70 @@ func TestLookupCandidateClassifiesEveryState(t *testing.T) {
 		t.Fatalf("assigned lookup=%+v", assigned)
 	}
 }
+
+func TestLinkSlotCorrectsTheIdentity(t *testing.T) {
+	pool := distributionIntegrationPool(t)
+	ctx := context.Background()
+	scheduleID := seedReplacementSchedule(t, pool)
+	repo := NewRepository(pool)
+	all := auth.RegencyScope{Unrestricted: true}
+	newSlot := func() int {
+		created, err := repo.CreateSlot(ctx, auth.Principal{}, CreateSlotInput{ScheduleID: scheduleID}, all, auth.ClientMeta{})
+		must(t, err)
+		return created.SlotNumber
+	}
+	noNIK := func(allocationID string) {
+		_, err := pool.Exec(ctx, `UPDATE people SET nik=NULL WHERE id=(SELECT cn.person_id FROM package_allocations pa JOIN candidate_nominations cn ON cn.id=pa.nomination_id WHERE pa.id=$1)`, allocationID)
+		must(t, err)
+	}
+	link := func(slot int, allocationID, nik, name string) (DistributionSlot, error) {
+		return repo.LinkSlot(ctx, auth.Principal{}, LinkSlotInput{ScheduleID: scheduleID, SlotNumber: slot, AllocationID: allocationID, NIK: nik, FullName: name}, auth.ClientMeta{}, all)
+	}
+	// Held for review because the DCP3 has no usable NIK.
+	_, review := createReplacementCandidate(t, pool, scheduleID, "SITI AMINA", uniqueNIK(700), "needs_review", nil)
+	noNIK(review)
+	right, slot := uniqueNIK(701), newSlot()
+	linked, err := link(slot, review, right, "SITI AMINAH")
+	must(t, err)
+	if linked.NIK != right || linked.FullName != "SITI AMINAH" || linked.Status != "linked" {
+		t.Fatalf("linked = %+v", linked)
+	}
+	var old, now string
+	must(t, pool.QueryRow(ctx, `SELECT metadata->>'old_full_name', metadata->>'nik' FROM audit_logs WHERE action='distribution.slot_linked' AND resource_id=$1`, linked.ID).Scan(&old, &now))
+	if old != "SITI AMINA" || now != right {
+		t.Fatalf("audit = %q %q", old, now)
+	}
+	// Linked already: not corrected through another number.
+	if _, err := link(newSlot(), review, uniqueNIK(702), ""); !errors.Is(err, ErrCandidateAlreadyAssigned) {
+		t.Fatalf("already linked: %v", err)
+	}
+	// Somebody else's NIK changes nothing.
+	_, wrong := createReplacementCandidate(t, pool, scheduleID, "BUDI", uniqueNIK(703), "ready", nil)
+	slot = newSlot()
+	if _, err := link(slot, wrong, right, ""); !errors.Is(err, ErrNIKInUse) {
+		t.Fatalf("NIK in use: %v", err)
+	}
+	// Only the NIK; the name stays.
+	fixed := uniqueNIK(704)
+	if linked, err = link(slot, wrong, fixed, ""); err != nil || linked.NIK != fixed || linked.FullName != "BUDI" {
+		t.Fatalf("NIK corrected: %+v, %v", linked, err)
+	}
+	// Held for another reason, or cancelled: still refused, nothing is kept.
+	_, held := createReplacementCandidate(t, pool, scheduleID, "JOKO", uniqueNIK(705), "needs_review", nil)
+	if _, err := link(newSlot(), held, uniqueNIK(706), ""); !errors.Is(err, ErrCandidateNeedsReview) {
+		t.Fatalf("held: %v", err)
+	}
+	_, cancelled := createReplacementCandidate(t, pool, scheduleID, "WATI", uniqueNIK(707), "cancelled", nil)
+	if _, err := link(newSlot(), cancelled, uniqueNIK(708), "LAIN"); !errors.Is(err, ErrCandidateNotAvailable) {
+		t.Fatalf("cancelled: %v", err)
+	}
+	var name string
+	must(t, pool.QueryRow(ctx, `SELECT p.full_name FROM people p JOIN candidate_nominations cn ON cn.person_id=p.id JOIN package_allocations pa ON pa.nomination_id=cn.id WHERE pa.id=$1`, cancelled).Scan(&name))
+	if name != "WATI" {
+		t.Fatalf("name = %q", name)
+	}
+	// Outside the caller's kabupaten.
+	if _, err := repo.LinkSlot(ctx, auth.Principal{}, LinkSlotInput{ScheduleID: scheduleID, SlotNumber: newSlot(), AllocationID: held, NIK: uniqueNIK(709)}, auth.ClientMeta{}, auth.RegencyScope{RegencyIDs: []string{"00000000-0000-0000-0000-000000000000"}}); !errors.Is(err, ErrSlotNotFound) {
+		t.Fatalf("scope: %v", err)
+	}
+}

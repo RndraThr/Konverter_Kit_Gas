@@ -165,6 +165,20 @@ func (r *Repository) GetByID(ctx context.Context, id string, scope auth.RegencyS
 	return item, nil
 }
 
+// Known finds an active file of an album the actor uploaded, by its checksum.
+func (r *Repository) Known(ctx context.Context, actor auth.Principal, programID, regencyID, activityType, checksum string, scope auth.RegencyScope) (ActivityMedia, error) {
+	item, err := scanActivityMedia(r.pool.QueryRow(ctx, activityMediaSelect+`
+		WHERE m.status = 'active' AND m.source <> 'distribution' AND m.checksum = $1 AND m.uploaded_by::text = $2
+		AND m.program_id::text = $3 AND m.regency_id::text = $4 AND m.activity_type = $5
+		AND ($6 OR r.id::text = ANY($7))
+		ORDER BY m.uploaded_at LIMIT 1
+	`, checksum, actor.UserID, programID, regencyID, activityType, scope.Unrestricted, scope.RegencyIDs))
+	if errors.Is(err, pgx.ErrNoRows) {
+		return ActivityMedia{}, ErrNotFound
+	}
+	return item, err
+}
+
 func (r *Repository) SoftDelete(ctx context.Context, actor auth.Principal, id string, meta auth.ClientMeta, scope auth.RegencyScope) (string, error) {
 	tx, err := r.pool.Begin(ctx)
 	if err != nil {

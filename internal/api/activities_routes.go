@@ -55,44 +55,50 @@ func (h *Handler) handleActivitiesMedia(w http.ResponseWriter, r *http.Request, 
 		w = tracked
 		defer func() { logMediaUpload("activity", kind, loggedSize, tracked.status, started) }()
 
-		upload, err := openMediaMultipart(w, r, maxActivityMediaRequestBody, map[string]int64{
+		allowed := map[string]int64{
 			"program_id": 128, "regency_id": 128, "activity_type": 64, "source": 16, "file_size": 20,
 			"slot_id": 128, "custom_name": 256,
-		}, []string{"activity_type", "source", "file_size"})
+		}
+		scope, ok := h.regencyScope(w, r, rc.principal)
+		if !ok {
+			return
+		}
+		store := func(ctx context.Context, upload mediaMultipart) (any, error) {
+			loggedSize = upload.DeclaredSize
+			result, err := h.deps.Activities.Upload(ctx, rc.principal, activities.UploadInput{
+				ProgramID: strings.TrimSpace(upload.Fields["program_id"]), RegencyID: strings.TrimSpace(upload.Fields["regency_id"]), ActivityType: strings.TrimSpace(upload.Fields["activity_type"]),
+				OriginalFilename: upload.Filename, Source: strings.TrimSpace(upload.Fields["source"]), Data: upload.File, DeclaredSize: upload.DeclaredSize,
+				SlotID: strings.TrimSpace(upload.Fields["slot_id"]), CustomName: strings.TrimSpace(upload.Fields["custom_name"]),
+			}, clientMeta(r), scope)
+			if err != nil {
+				return nil, err
+			}
+			kind, loggedSize = mediaKindFromMIME(result.MimeType), result.ByteSize
+			return result, nil
+		}
+		if r.URL.Query().Has("upload") {
+			h.finishUpload(w, r, rc, allowed, store)
+			return
+		}
+		stall := guardStall(w, r)
+		defer stall.stop()
+		upload, err := openMediaMultipart(w, r, maxActivityMediaRequestBody, allowed, []string{"activity_type", "source", "file_size"})
 		if err != nil {
 			var tooLarge *http.MaxBytesError
-			if errors.As(err, &tooLarge) {
+			if stall.stalled {
+				writeUploadError(w, err, stall)
+			} else if errors.As(err, &tooLarge) {
 				writeError(w, http.StatusRequestEntityTooLarge, "media_too_large", "Berkas melebihi batas unggahan")
 			} else {
 				writeError(w, http.StatusBadRequest, "multipart_invalid", "Format unggahan tidak valid")
 			}
 			return
 		}
-		loggedSize = upload.DeclaredSize
-		input := activities.UploadInput{
-			ProgramID: strings.TrimSpace(upload.Fields["program_id"]), RegencyID: strings.TrimSpace(upload.Fields["regency_id"]), ActivityType: strings.TrimSpace(upload.Fields["activity_type"]),
-			OriginalFilename: upload.Filename, Source: strings.TrimSpace(upload.Fields["source"]), Data: upload.File, DeclaredSize: upload.DeclaredSize,
-			SlotID: strings.TrimSpace(upload.Fields["slot_id"]), CustomName: strings.TrimSpace(upload.Fields["custom_name"]),
-		}
-		scope, ok := h.regencyScope(w, r, rc.principal)
-		if !ok {
-			return
-		}
-		result, err := h.deps.Activities.Upload(r.Context(), rc.principal, input, clientMeta(r), scope)
+		result, err := store(r.Context(), upload)
 		if err != nil {
-			var tooLarge *http.MaxBytesError
-			switch {
-			case errors.Is(err, errMultipartTrailingPart):
-				writeError(w, http.StatusBadRequest, "multipart_invalid", "Format unggahan tidak valid")
-			case errors.As(err, &tooLarge):
-				writeError(w, http.StatusRequestEntityTooLarge, "media_too_large", "Berkas melebihi batas unggahan")
-			default:
-				writeServiceError(w, err)
-			}
+			writeUploadError(w, err, stall)
 			return
 		}
-		kind = mediaKindFromMIME(result.MimeType)
-		loggedSize = result.ByteSize
 		writeData(w, http.StatusCreated, result)
 	default:
 		methodNotAllowed(w, http.MethodGet+", "+http.MethodPost)

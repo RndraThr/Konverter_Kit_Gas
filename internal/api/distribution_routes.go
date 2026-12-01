@@ -566,55 +566,56 @@ func (h *Handler) handleDistributionSlotMediaUpload(w http.ResponseWriter, r *ht
 	w = tracked
 	defer func() { logMediaUpload("distribution", kind, loggedSize, tracked.status, started) }()
 
-	upload, err := openMediaMultipart(w, r, maxMediaRequestBody, map[string]int64{
+	allowed := map[string]int64{
 		"source": 16, "file_size": 20, "captured_at": 64, "latitude": 32, "longitude": 32, "replace_media_id": 64,
-	}, []string{"source", "file_size"})
+	}
+	store := func(ctx context.Context, upload mediaMultipart) (any, error) {
+		loggedSize = upload.DeclaredSize
+		input := distribution.UploadMediaInput{SlotID: slotID, OriginalFilename: upload.Filename, Source: strings.TrimSpace(upload.Fields["source"]), Data: upload.File, DeclaredSize: upload.DeclaredSize, ReplaceMediaID: strings.TrimSpace(upload.Fields["replace_media_id"])}
+		if raw := strings.TrimSpace(upload.Fields["captured_at"]); raw != "" {
+			value, err := time.Parse(time.RFC3339, raw)
+			if err != nil {
+				return nil, uploadFieldError{"Waktu pengambilan tidak valid", "captured_at", "Gunakan waktu RFC3339"}
+			}
+			input.CapturedAt = &value
+		}
+		var err error
+		if input.Latitude, err = optionalFloat(upload.Fields["latitude"]); err != nil {
+			return nil, uploadFieldError{"Koordinat tidak valid", "latitude", "Latitude tidak valid"}
+		}
+		if input.Longitude, err = optionalFloat(upload.Fields["longitude"]); err != nil {
+			return nil, uploadFieldError{"Koordinat tidak valid", "longitude", "Longitude tidak valid"}
+		}
+		result, err := h.deps.Distribution.UploadMedia(ctx, rc.principal, input, clientMeta(r), scope)
+		if err != nil {
+			return nil, err
+		}
+		kind, loggedSize = mediaKindFromMIME(result.MimeType), result.ByteSize
+		return result, nil
+	}
+	if r.URL.Query().Has("upload") {
+		h.finishUpload(w, r, rc, allowed, store)
+		return
+	}
+	stall := guardStall(w, r)
+	defer stall.stop()
+	upload, err := openMediaMultipart(w, r, maxMediaRequestBody, allowed, []string{"source", "file_size"})
 	if err != nil {
 		var tooLarge *http.MaxBytesError
-		if errors.As(err, &tooLarge) {
+		if stall.stalled {
+			writeUploadError(w, err, stall)
+		} else if errors.As(err, &tooLarge) {
 			writeError(w, http.StatusRequestEntityTooLarge, "media_too_large", "Berkas melebihi batas unggahan")
 		} else {
 			writeError(w, http.StatusBadRequest, "multipart_invalid", "Format unggahan tidak valid")
 		}
 		return
 	}
-	loggedSize = upload.DeclaredSize
-	input := distribution.UploadMediaInput{SlotID: slotID, OriginalFilename: upload.Filename, Source: strings.TrimSpace(upload.Fields["source"]), Data: upload.File, DeclaredSize: upload.DeclaredSize, ReplaceMediaID: strings.TrimSpace(upload.Fields["replace_media_id"])}
-	if raw := strings.TrimSpace(upload.Fields["captured_at"]); raw != "" {
-		value, err := time.Parse(time.RFC3339, raw)
-		if err != nil {
-			writeFieldError(w, http.StatusBadRequest, "validation_failed", "Waktu pengambilan tidak valid", map[string]string{"captured_at": "Gunakan waktu RFC3339"})
-			return
-		}
-		input.CapturedAt = &value
-	}
-	latitude, err := optionalFloat(upload.Fields["latitude"])
+	result, err := store(r.Context(), upload)
 	if err != nil {
-		writeFieldError(w, http.StatusBadRequest, "validation_failed", "Koordinat tidak valid", map[string]string{"latitude": "Latitude tidak valid"})
+		writeUploadError(w, err, stall)
 		return
 	}
-	input.Latitude = latitude
-	longitude, err := optionalFloat(upload.Fields["longitude"])
-	if err != nil {
-		writeFieldError(w, http.StatusBadRequest, "validation_failed", "Koordinat tidak valid", map[string]string{"longitude": "Longitude tidak valid"})
-		return
-	}
-	input.Longitude = longitude
-	result, err := h.deps.Distribution.UploadMedia(r.Context(), rc.principal, input, clientMeta(r), scope)
-	if err != nil {
-		var tooLarge *http.MaxBytesError
-		switch {
-		case errors.Is(err, errMultipartTrailingPart):
-			writeError(w, http.StatusBadRequest, "multipart_invalid", "Format unggahan tidak valid")
-		case errors.As(err, &tooLarge):
-			writeError(w, http.StatusRequestEntityTooLarge, "media_too_large", "Berkas melebihi batas unggahan")
-		default:
-			writeServiceError(w, err)
-		}
-		return
-	}
-	kind = mediaKindFromMIME(result.MimeType)
-	loggedSize = result.ByteSize
 	writeData(w, http.StatusCreated, result)
 }
 

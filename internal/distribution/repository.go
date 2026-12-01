@@ -1302,6 +1302,60 @@ func lockCandidateByNIK(ctx context.Context, tx pgx.Tx, scheduleID, nik string) 
 	return candidate, nil
 }
 
+// correctCandidate locks the recipient named by the allocation and gives them
+// the NIK (and name) of their KTP; what changed goes into metadata. A recipient
+// held for review only because the DCP3 had no usable NIK may then receive.
+func correctCandidate(ctx context.Context, tx pgx.Tx, input LinkSlotInput, metadata map[string]any) (lockedCandidate, error) {
+	var c lockedCandidate
+	var name, nik string
+	var nikMissing bool
+	err := tx.QueryRow(ctx, `
+		SELECT pa.id::text, p.id::text, cn.program_type, pa.status, pa.distribution_number, p.full_name, COALESCE(p.nik,''),
+			p.nik IS NULL OR (ir.id IS NOT NULL AND length(regexp_replace(COALESCE(ir.normalized_data_json->>'nik',''),'[^0-9]','','g')) <> 16)
+		FROM package_allocations pa
+		JOIN candidate_nominations cn ON cn.id = pa.nomination_id
+		JOIN people p ON p.id = cn.person_id
+		LEFT JOIN dcp3_import_rows ir ON ir.id = cn.import_row_id
+		WHERE pa.schedule_id=$1 AND pa.id::text=$2
+		FOR UPDATE OF pa, p
+	`, input.ScheduleID, input.AllocationID).Scan(&c.AllocationID, &c.PersonID, &c.ProgramType, &c.Status, &c.DistributionNumber, &name, &nik, &nikMissing)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return lockedCandidate{}, ErrCandidateNotFound
+	}
+	if err != nil {
+		return lockedCandidate{}, fmt.Errorf("lock candidate: %w", err)
+	}
+	newName := name
+	if input.FullName != "" {
+		newName = input.FullName
+	}
+	if newName != name || input.NIK != nik {
+		// Another allocation may have given this person a package already:
+		// their identity is printed on its BA.
+		var handedOver bool
+		if err := tx.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM distribution_slots WHERE recipient_person_id=$1 AND status IN ('linked','completed'))`, c.PersonID).Scan(&handedOver); err != nil {
+			return lockedCandidate{}, fmt.Errorf("check linked recipient: %w", err)
+		}
+		if handedOver {
+			return lockedCandidate{}, ErrCandidateAlreadyAssigned
+		}
+		if _, err := tx.Exec(ctx, `UPDATE people SET full_name=$2, nik=$3, updated_at=now() WHERE id=$1`, c.PersonID, newName, input.NIK); err != nil {
+			if constraint, ok := uniqueViolationConstraint(err); ok && constraint == peopleNIKUniqueIndex {
+				return lockedCandidate{}, ErrNIKInUse
+			}
+			return lockedCandidate{}, fmt.Errorf("correct recipient identity: %w", err)
+		}
+		metadata["old_full_name"], metadata["full_name"], metadata["old_nik"], metadata["nik"] = name, newName, nik, input.NIK
+	}
+	if c.Status == "needs_review" && nikMissing {
+		c.Status = "ready"
+		if _, err := tx.Exec(ctx, `UPDATE candidate_nominations SET status='ready', updated_at=now() WHERE id=(SELECT nomination_id FROM package_allocations WHERE id::text=$1)`, c.AllocationID); err != nil {
+			return lockedCandidate{}, fmt.Errorf("release reviewed candidate: %w", err)
+		}
+	}
+	return c, nil
+}
+
 // receivableCandidateError explains why a locked candidate may not receive, or returns nil when it
 // may. Allocation status is reported before the distribution number: an allocation cancelled in
 // Data Penerima that still carries a stale number is better described as unavailable than as
@@ -1366,7 +1420,14 @@ func (r *Repository) linkSlot(ctx context.Context, tx pgx.Tx, actor auth.Princip
 		return "", ErrSlotNotOpen
 	}
 
-	candidate, err := lockCandidateByNIK(ctx, tx, input.ScheduleID, input.NIK)
+	metadata := map[string]any{"slot_number": input.SlotNumber}
+	var candidate lockedCandidate
+	var err error
+	if input.AllocationID != "" {
+		candidate, err = correctCandidate(ctx, tx, input, metadata)
+	} else {
+		candidate, err = lockCandidateByNIK(ctx, tx, input.ScheduleID, input.NIK)
+	}
 	if err != nil {
 		return "", err
 	}
@@ -1376,6 +1437,7 @@ func (r *Repository) linkSlot(ctx context.Context, tx pgx.Tx, actor auth.Princip
 	if err := previousReceiptError(ctx, tx, candidate.PersonID, ""); err != nil {
 		return "", err
 	}
+	metadata["allocation_id"] = candidate.AllocationID
 	allocationID, personID, programType := candidate.AllocationID, candidate.PersonID, candidate.ProgramType
 
 	if _, err := tx.Exec(ctx, `UPDATE people SET address=COALESCE(NULLIF($2,''),address), village=COALESCE(NULLIF($3,''),village), district=COALESCE(NULLIF($4,''),district), phone_number=COALESCE(NULLIF($5,''),phone_number), updated_at=now() WHERE id=$1`, personID, input.Address, input.Village, input.District, input.PhoneNumber); err != nil {
@@ -1410,7 +1472,7 @@ func (r *Repository) linkSlot(ctx context.Context, tx pgx.Tx, actor auth.Princip
 		return "", err
 	}
 
-	if err := audit.Record(ctx, tx, audit.Event{ActorUserID: actor.UserID, Action: "distribution.slot_linked", ResourceType: "distribution_slot", ResourceID: slotID, Metadata: map[string]any{"allocation_id": allocationID, "slot_number": input.SlotNumber}, IPAddress: meta.IPAddress, UserAgent: meta.UserAgent}); err != nil {
+	if err := audit.Record(ctx, tx, audit.Event{ActorUserID: actor.UserID, Action: "distribution.slot_linked", ResourceType: "distribution_slot", ResourceID: slotID, Metadata: metadata, IPAddress: meta.IPAddress, UserAgent: meta.UserAgent}); err != nil {
 		return "", err
 	}
 	return slotID, nil

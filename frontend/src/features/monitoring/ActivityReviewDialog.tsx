@@ -1,5 +1,5 @@
 import { useMutation, useQueryClient } from '@tanstack/react-query';
-import { Check, CheckCheck, ChevronLeft, ChevronRight, CircleCheck, Flag, RotateCcw } from 'lucide-react';
+import { Check, CheckCheck, ChevronLeft, ChevronRight, CircleCheck, Flag, RotateCcw, Trash2 } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import { toast } from 'sonner';
 import { Button } from '@/components/ui/button';
@@ -9,7 +9,7 @@ import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { useCan } from '@/lib/permissions';
 import { cn } from '@/lib/utils';
-import { albumKey, approveActivityPhotos, monitoringKey, requestActivityRevision, useActivityAlbum, useQuickReasons } from './api';
+import { albumKey, approveActivityPhotos, changeActivityMedia, monitoringKey, requestActivityRevision, useActivityAlbum, useQuickReasons } from './api';
 import { activityLabel, type ActivityAlbum, type ActivityPhoto } from './types';
 import { ZoomableImage, type ZoomHandle } from './ZoomableImage';
 import { BADocument } from './BADocument';
@@ -31,6 +31,8 @@ export function ActivityReviewDialog({ scheduleId, activity, onClose }: { schedu
   const open = scheduleId !== '' && activity !== '';
   const album = useActivityAlbum(scheduleId, activity);
   const canReview = useCan('monitoring.review');
+  // Removing photos is for the admins.
+  const canRemovePhotos = useCan('monitoring.manage') && canReview;
   const queryClient = useQueryClient();
   const zoom = useRef<ZoomHandle>(null);
   const [index, setIndex] = useState(0);
@@ -42,7 +44,9 @@ export function ActivityReviewDialog({ scheduleId, activity, onClose }: { schedu
   const [picker, setPicker] = useState<number | null>(null);
   const [confirmAll, setConfirmAll] = useState(false);
   const [help, setHelp] = useState(false);
-  useEffect(() => { setIndex(0); setFlags({}); setNote(''); setConfirming(false); setPicker(null); setConfirmAll(false); }, [scheduleId, activity]);
+  // The photo asked about before it is removed.
+  const [removing, setRemoving] = useState('');
+  useEffect(() => { setIndex(0); setFlags({}); setNote(''); setConfirming(false); setPicker(null); setConfirmAll(false); setRemoving(''); }, [scheduleId, activity]);
 
   const photos = album.data?.photos ?? [];
   const current = photos[Math.min(index, Math.max(photos.length - 1, 0))];
@@ -78,8 +82,33 @@ export function ActivityReviewDialog({ scheduleId, activity, onClose }: { schedu
     },
     onError: (e) => toast.error(e.message),
   });
-  const busy = approve.isPending || revise.isPending;
+  // The album it was done in: another may be open by the time it is undone.
+  type Target = { id: string; scheduleId: string; activity: string };
+  const showAlbum = (result: ActivityAlbum) => {
+    queryClient.setQueryData(albumKey(result.schedule_id, result.activity_type), result);
+    void queryClient.invalidateQueries({ queryKey: [...monitoringKey, 'activities'] });
+  };
+  const restore = useMutation({
+    mutationFn: (p: Target) => changeActivityMedia(p.scheduleId, p.activity, 'restore', p.id),
+    onSuccess: showAlbum,
+    onError: (e) => toast.error(e.message),
+  });
+  const remove = useMutation({
+    mutationFn: (p: Target) => changeActivityMedia(p.scheduleId, p.activity, 'remove', p.id),
+    onSuccess: (result, p) => {
+      setRemoving('');
+      setFlags((value) => { const next = { ...value }; delete next[p.id]; return next; });
+      showAlbum(result);
+      setIndex((i) => Math.min(i, Math.max(result.photos.length - 1, 0)));
+      toast.success('Foto dihapus', { duration: 10_000, action: { label: 'Urungkan', onClick: () => restore.mutate(p) } });
+    },
+    onError: (e) => toast.error(e.message),
+  });
+  const busy = approve.isPending || revise.isPending || remove.isPending || restore.isPending;
   const canApproveCurrent = canReview && !!current && checkable(current) && current.review?.status !== 'approved' && flags[current.id] === undefined;
+  // A turn still being saved would be lost; a copy of the distribution follows it.
+  const canRemove = canRemovePhotos && !!current && checkable(current) && !busy && !rotation.saving('activity', current.id) && !rotation.unsaved('activity', current.id);
+  const removeCurrent = () => { if (canRemove) remove.mutate({ id: current.id, scheduleId, activity }); };
   // Photos and PDFs turn and are saved so; videos not.
   const canRotate = canReview && !!current && !current.mime_type.startsWith('video/');
 
@@ -96,7 +125,9 @@ export function ActivityReviewDialog({ scheduleId, activity, onClose }: { schedu
       // Browser shortcuts (Ctrl+R, Ctrl+A) stay the browser's.
       if (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || event.ctrlKey || event.metaKey || event.altKey) return;
       const key = event.key.length === 1 ? event.key.toLowerCase() : event.key;
-      if (confirmAll) {
+      if (removing !== '' && removing === current?.id && ['Enter', 'Escape', 'ArrowLeft', 'ArrowRight'].includes(key)) {
+        if (key === 'Enter') { if (!event.repeat) removeCurrent(); } else setRemoving('');
+      } else if (confirmAll) {
         if (key === 'Enter' && !busy) approve.mutate(fresh.map((p) => p.id));
         else if (key === 'Escape') setConfirmAll(false);
         else return;
@@ -113,6 +144,7 @@ export function ActivityReviewDialog({ scheduleId, activity, onClose }: { schedu
       else if (key === '0') zoom.current?.reset();
       else if (key === 'q' && canRotate) rotation.rotate('activity', current.id, -90, kind);
       else if (key === 'e' && canRotate) rotation.rotate('activity', current.id, 90, kind);
+      else if (key === 'Delete' && canRemove) setRemoving(current.id);
       else if (key === 'r' && !event.repeat && canReview && current && checkable(current)) {
         const marked = flags[current.id] !== undefined;
         if (marked && picker !== null) { toggleFlag(current.id, false); setPicker(null); } else { if (!marked) toggleFlag(current.id, true); setPicker(0); }
@@ -204,6 +236,13 @@ export function ActivityReviewDialog({ scheduleId, activity, onClose }: { schedu
                       onChange={(e) => setFlags((value) => ({ ...value, [current.id]: e.target.value }))} />
                   </> : null}
                 </div> : null}
+                {canRemovePhotos && checkable(current) ? removing === current.id ? <div className="mt-3 space-y-2 rounded-lg bg-destructive/5 p-2.5 text-xs" role="alertdialog" aria-label="Konfirmasi hapus foto">
+                  <p>Hapus <b>{current.slot || current.display_name}</b> dari {activityLabel(activity)}? File juga hilang dari aplikasi lapangan.</p>
+                  <div className="flex gap-2">
+                    <Button variant="outline" size="sm" className="flex-1" disabled={busy} onClick={() => setRemoving('')}>Batal <kbd className="ml-1 text-[10px] opacity-60">Esc</kbd></Button>
+                    <Button variant="destructive" size="sm" className="flex-1" disabled={!canRemove} onClick={removeCurrent}><Trash2 />Hapus <kbd className="ml-1 text-[10px] opacity-60">Enter</kbd></Button>
+                  </div>
+                </div> : <Button variant="ghost" size="sm" className="mt-2 w-full text-destructive hover:text-destructive" disabled={!canRemove} title="Pintasan: Del" onClick={() => setRemoving(current.id)}><Trash2 />Hapus foto</Button> : null}
               </section> : null}
               {album.data?.slots ? <section>
                 <h3 className="mb-1 text-xs font-semibold text-muted-foreground uppercase">Daftar dokumen ({album.data.slots.length - missingSlots.length}/{album.data.slots.length})</h3>

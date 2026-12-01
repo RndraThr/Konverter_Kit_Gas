@@ -215,8 +215,12 @@ type CandidateMatch struct {
 }
 
 type LinkSlotInput struct {
-	ScheduleID       string `json:"schedule_id"`
-	SlotNumber       int    `json:"slot_number"`
+	ScheduleID string `json:"schedule_id"`
+	SlotNumber int    `json:"slot_number"`
+	// AllocationID names the recipient by itself, when their NIK is missing or
+	// wrong: NIK (and FullName, unless empty) then correct their identity.
+	AllocationID     string `json:"allocation_id,omitempty"`
+	FullName         string `json:"full_name,omitempty"`
 	NIK              string `json:"nik"`
 	Address          string `json:"address"`
 	Village          string `json:"village"`

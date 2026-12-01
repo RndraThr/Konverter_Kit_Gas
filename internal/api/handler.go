@@ -27,6 +27,7 @@ import (
 	"konkit/internal/recipients"
 	"konkit/internal/reports"
 	"konkit/internal/settings"
+	"konkit/internal/uploads"
 )
 
 const maxRequestBody = 1 << 20
@@ -343,6 +344,8 @@ type Dependencies struct {
 	SessionSecret       []byte
 	// Realtime pushes change signals over WebSocket (nil: endpoint unavailable).
 	Realtime *realtime.Hub
+	// Uploads keeps files sent in pieces (nil: endpoint unavailable).
+	Uploads *uploads.Store
 }
 
 type Handler struct {
@@ -520,6 +523,8 @@ func (h *Handler) routeProtected(w http.ResponseWriter, r *http.Request, rc requ
 		h.handleMapRegency(w, r, rc, strings.TrimPrefix(path, "map/regencies/"))
 	case strings.HasPrefix(path, "recipients/"):
 		h.handleRecipient(w, r, rc, strings.TrimPrefix(path, "recipients/"))
+	case strings.HasPrefix(path, "uploads/"):
+		h.handleUploads(w, r, rc, strings.TrimPrefix(path, "uploads/"))
 	case path == "activities/sync":
 		h.handleActivitiesSync(w, r, rc)
 	case path == "activities/media":
