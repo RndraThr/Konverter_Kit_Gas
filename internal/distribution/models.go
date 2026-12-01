@@ -167,8 +167,10 @@ type DistributionSlot struct {
 	RecipientSignedAt *time.Time `json:"recipient_signed_at,omitempty"`
 	// Confirmation is the occupation / representative / land owner answer of POS Dokumen.
 	Confirmation Confirmation `json:"confirmation"`
-	CreatedAt    time.Time    `json:"created_at"`
-	UpdatedAt    time.Time    `json:"updated_at"`
+	// SubstituteFor is the registered recipient a substitute stands in for.
+	SubstituteFor *SubstituteFor `json:"substitute_for,omitempty"`
+	CreatedAt     time.Time      `json:"created_at"`
+	UpdatedAt     time.Time      `json:"updated_at"`
 }
 
 // RevisionFlag is one photo marked wrong by the central monitoring.
@@ -191,6 +193,9 @@ type SlotCatalogEntry struct {
 	// RevisionOpen: the central monitoring marked a photo or data of the slot
 	// wrong and it has not been replaced or corrected yet.
 	RevisionOpen bool `json:"revision_open"`
+	// Unlinked: photos of POS Dokumen or Penyerahan are there, but nobody knows
+	// whose.
+	Unlinked bool `json:"unlinked"`
 	// LastActivityAt is the latest change to the slot, its documentation slots
 	// or their media (upload or delete). The mobile app orders "continue work" by it.
 	LastActivityAt time.Time `json:"last_activity_at"`
@@ -212,6 +217,9 @@ type CandidateMatch struct {
 	District             string `json:"district"`
 	PhoneNumber          string `json:"phone_number"`
 	ProgramType          string `json:"program_type"`
+	// AllocationStatus is only told of someone who cannot receive (replaced or
+	// cancelled), so they can be brought back.
+	AllocationStatus string `json:"allocation_status,omitempty"`
 }
 
 type LinkSlotInput struct {

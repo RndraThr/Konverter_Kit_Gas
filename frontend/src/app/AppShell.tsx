@@ -1,11 +1,14 @@
 import { useQuery } from '@tanstack/react-query';
+import { OfflineIndicator } from '@/components/OfflineIndicator';
+import { forgetData, offlineState } from '@/lib/offline/offline';
+import { uploadQueue } from '@/lib/uploadQueue';
 import { UploadQueueIndicator } from '@/components/UploadQueueIndicator';
 import {
-  Activity, BarChart3, BookOpen, BookOpenCheck, BookOpenText, Building2, CalendarClock, CalendarRange, Camera, ChevronDown, ClipboardList, FileClock, Flag, Truck, Warehouse, Wrench,
+  Activity, BarChart3, BookOpen, BookOpenCheck, BookOpenText, Building2, CalendarClock, CalendarRange, Camera, ChevronDown, ChevronUp, ClipboardList, FileClock, Flag, Truck, Warehouse, Wrench,
   ClipboardCheck, Gauge, ReceiptText, FileCheck2, Files, FileSpreadsheet, FileText, GraduationCap, Images, ListFilter, MapPinned, Menu, PackageOpen, PanelLeftClose, PanelLeftOpen,
   ChevronRight, Megaphone, MonitorCheck, PartyPopper, Presentation, Settings, ShieldCheck, Users, UsersRound, Wallet, WalletCards, X,
 } from 'lucide-react';
-import { ReactNode, useEffect, useId, useState } from 'react';
+import { type CSSProperties, ReactNode, useEffect, useId, useRef, useState } from 'react';
 import { Link, NavLink, Outlet, useLocation } from 'react-router-dom';
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert';
 import { Button } from '@/components/ui/button';
@@ -17,6 +20,7 @@ import { Sheet, SheetClose, SheetContent, SheetHeader, SheetTitle, SheetTrigger 
 import { Skeleton } from '@/components/ui/skeleton';
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from '@/components/ui/tooltip';
 import { cn } from '@/lib/utils';
+import { setHeaderHidden, useHeaderHidden } from '@/lib/appHeader';
 import { apiRequest, getBootstrap, type BootstrapUser } from '../lib/api';
 import { PermissionsProvider } from '../lib/permissions';
 import { NotificationBell } from '../features/finance/NotificationBell';
@@ -350,7 +354,16 @@ function AccountMenu({ user, csrfToken }: { user: BootstrapUser; csrfToken: stri
     <DropdownMenuContent align="end" className="w-52">
       <DropdownMenuItem render={<NavLink to="/profil" />}>Profil saya</DropdownMenuItem>
       <DropdownMenuSeparator />
-      <form method="post" action="/logout">
+      <form method="post" action="/logout" onSubmit={(event) => {
+        const form = event.currentTarget;
+        if (form.dataset.sure) return;
+        event.preventDefault();
+        const unsent = offlineState().ops.length + uploadQueue.getSnapshot().length;
+        if (unsent && !window.confirm(`${unsent} isian atau foto belum terkirim. Tetap tersimpan di perangkat ini, dan baru dikirim setelah Anda masuk lagi dengan akun yang sama. Tetap keluar?`)) return;
+        form.dataset.sure = '1';
+        // Nobody's data stays behind on a shared device.
+        void forgetData().finally(() => form.submit());
+      }}>
         <input type="hidden" name="csrf_token" value={csrfToken} />
         <DropdownMenuItem nativeButton variant="destructive" render={<button type="submit" />}>Keluar</DropdownMenuItem>
       </form>
@@ -373,6 +386,8 @@ function AppShellSkeleton({ collapsed }: { collapsed: boolean }) {
 }
 
 export function AppShell() {
+  const headerHidden = useHeaderHidden();
+  const swipeFrom = useRef(0);
   const [sidebarCollapsed, setSidebarCollapsed] = useState(() => {
     try { return window.localStorage.getItem(sidebarPreferenceKey) === 'true'; } catch { return false; }
   });
@@ -419,15 +434,33 @@ export function AppShell() {
         <Navigation permissions={user.permissions} collapsed={sidebarCollapsed} />
         <SidebarFooter collapsed={sidebarCollapsed} state={connectionState} />
       </aside>
-      <div className="min-w-0">
-        <header className="sticky top-0 z-30 flex h-16 items-center gap-3 border-b bg-background/95 px-4 backdrop-blur sm:px-6">
-          <MobileNavigation permissions={user.permissions} connectionState={connectionState} />
-          <PageContext />
-          <UploadQueueIndicator userId={user.id} />
-          <NotificationBell />
-          <LiveClock />
-          <PageHelp permissions={user.permissions} />
-          <AccountMenu user={user} csrfToken={bootstrap.data.meta.csrf_token} />
+      <div className="app-column min-w-0" style={{ '--app-header': headerHidden ? '28px' : '64px' } as CSSProperties}>
+        <header data-folded={headerHidden || undefined} className="sticky top-0 z-30 h-(--app-header) touch-manipulation overflow-clip"
+          onTouchStart={(event) => { swipeFrom.current = event.touches[0].clientY; }}
+          onTouchEnd={(event) => {
+            // Pulled down by its slim bar.
+            if (headerHidden && event.changedTouches[0].clientY - swipeFrom.current > 18) setHeaderHidden(false);
+          }}>
+          <div aria-hidden="true" className="absolute inset-0 border-b bg-background/95 backdrop-blur" />
+          <div aria-hidden="true" className={cn('absolute inset-0 bg-sidebar transition-opacity duration-300 motion-reduce:transition-none', headerHidden ? 'opacity-100' : 'opacity-0')} />
+          {/* Folded, not taken away: it holds the upload queue and the notifications. */}
+          <div inert={headerHidden} className={cn('absolute inset-x-0 top-0 flex h-16 items-center gap-3 pr-13 pl-4 transition-[opacity,translate] duration-250 ease-out motion-reduce:transition-none max-[380px]:gap-1.5 sm:pr-15 sm:pl-6', headerHidden ? '-translate-y-4 opacity-0' : 'translate-y-0 opacity-100')}>
+            <MobileNavigation permissions={user.permissions} connectionState={connectionState} />
+            <PageContext />
+            <OfflineIndicator />
+            <UploadQueueIndicator userId={user.id} />
+            <NotificationBell />
+            <LiveClock />
+            <PageHelp permissions={user.permissions} />
+            <AccountMenu user={user} csrfToken={bootstrap.data.meta.csrf_token} />
+          </div>
+          {/* The whole slim bar opens it. */}
+          <button type="button" tabIndex={-1} aria-hidden="true" className={cn('absolute inset-0 cursor-pointer touch-none transition-opacity duration-300', headerHidden ? '' : 'pointer-events-none opacity-0')} onClick={() => setHeaderHidden(false)}><span className="mx-auto block h-1 w-10 rounded-full bg-sidebar-ring/60" /></button>
+          <button type="button" aria-label={headerHidden ? 'Tampilkan header' : 'Sembunyikan header'} title={headerHidden ? 'Tampilkan header' : 'Sembunyikan header'} aria-expanded={!headerHidden}
+            className={cn('group absolute inset-y-0 right-1 my-auto flex h-[min(2.5rem,100%)] w-11 cursor-pointer items-center justify-center rounded-lg transition-colors duration-300 focus-visible:ring-2 focus-visible:outline-none focus-visible:ring-inset sm:right-3', headerHidden ? 'text-sidebar-ring hover:bg-white/10 focus-visible:ring-sidebar-ring' : 'text-muted-foreground hover:bg-muted hover:text-foreground focus-visible:ring-ring')}
+            onClick={() => setHeaderHidden(!headerHidden)}>
+            <span className="transition-transform duration-200 group-hover:-translate-y-0.5 group-active:scale-90 group-aria-[expanded=false]:group-hover:translate-y-0.5"><ChevronUp className={cn('size-5 transition-transform duration-300 ease-out motion-reduce:transition-none', headerHidden && 'rotate-180')} aria-hidden="true" /></span>
+          </button>
         </header>
         <main className="mx-auto w-full max-w-360 p-4 sm:p-6 lg:p-8"><PermissionsProvider permissions={user.permissions}><Outlet /></PermissionsProvider></main>
       </div>

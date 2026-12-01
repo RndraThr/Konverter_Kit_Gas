@@ -433,6 +433,34 @@ func (h *Handler) handleSettings(w http.ResponseWriter, r *http.Request, rc requ
 	}
 }
 
+// handleFieldOptions: GET system/field-options tells field officers the
+// settings that change how their screens work.
+func (h *Handler) handleFieldOptions(w http.ResponseWriter, r *http.Request, rc requestContext) {
+	if h.deps.Settings == nil {
+		writeUnavailable(w)
+		return
+	}
+	if r.Method != http.MethodGet {
+		methodNotAllowed(w, http.MethodGet)
+		return
+	}
+	if !h.authorizeAny(w, r, rc.principal, documentationExampleReadPermissions...) {
+		return
+	}
+	list, err := h.deps.Settings.List(r.Context())
+	if err != nil {
+		writeServiceError(w, err)
+		return
+	}
+	options := map[string]bool{"ktp_reading": true}
+	for _, setting := range list {
+		if setting.Key == "ktp_reading" {
+			options["ktp_reading"] = setting.Value != "off"
+		}
+	}
+	writeData(w, http.StatusOK, options)
+}
+
 func (h *Handler) handleSystemHealth(w http.ResponseWriter, r *http.Request, rc requestContext) {
 	if r.Method != http.MethodGet {
 		methodNotAllowed(w, http.MethodGet)
@@ -661,6 +689,8 @@ func writeServiceError(w http.ResponseWriter, err error) {
 		writeError(w, http.StatusConflict, "already_completed", "Distribusi untuk nomor bagi ini sudah selesai")
 	case errors.Is(err, distribution.ErrRevisionNotCompleted):
 		writeError(w, http.StatusConflict, "revision_not_completed", "Hanya distribusi selesai yang dapat dibuka untuk revisi")
+	case errors.Is(err, distribution.ErrUnlinkNotAllowed):
+		writeError(w, http.StatusConflict, "unlink_not_allowed", "Nomor bagi yang sedang direvisi tidak bisa dilepas. Pakai Cari orang lain")
 	case errors.Is(err, distribution.ErrRecipientNotLinked):
 		writeError(w, http.StatusConflict, "recipient_not_linked", "Nomor bagi belum terhubung ke penerima")
 	case errors.Is(err, distribution.ErrCandidateNeedsReview):
@@ -716,7 +746,8 @@ func writeServiceError(w http.ResponseWriter, err error) {
 		writeFieldError(w, http.StatusBadRequest, "validation_failed", err.Error(), validationFields(err))
 	case errors.Is(err, distribution.ErrMediaTypeInvalid), errors.Is(err, distribution.ErrMediaSourceInvalid), errors.Is(err, distribution.ErrMediaLocationRequired),
 		errors.Is(err, distribution.ErrMediaCapturedAtRequired), errors.Is(err, distribution.ErrMediaLimitReached):
-		writeFieldError(w, http.StatusBadRequest, "media_invalid", err.Error(), map[string]string{"file": err.Error()})
+		message := mediaMessage(err)
+		writeFieldError(w, http.StatusBadRequest, "media_invalid", message, map[string]string{"file": message})
 	case errors.Is(err, dcp3.ErrHeadersInvalid):
 		writeFieldError(w, http.StatusBadRequest, "dcp3_headers_invalid", err.Error(), map[string]string{"file": err.Error()})
 	case errors.Is(err, dcp3.ErrMappingInvalid), errors.Is(err, dcp3.ErrTooManyRows), errors.Is(err, dcp3.ErrTooManyColumns),
@@ -773,5 +804,23 @@ func validationFields(err error) map[string]string {
 		return map[string]string{"phone_number": err.Error()}
 	default:
 		return map[string]string{"request": err.Error()}
+	}
+}
+
+// mediaMessage tells the field officer why a photo was not taken.
+func mediaMessage(err error) string {
+	switch {
+	case errors.Is(err, distribution.ErrMediaTypeInvalid):
+		return "Jenis file ini tidak bisa dipakai untuk dokumentasi"
+	case errors.Is(err, distribution.ErrMediaSourceInvalid):
+		return "Foto ini harus diambil dengan cara yang ditentukan untuk slotnya"
+	case errors.Is(err, distribution.ErrMediaLocationRequired):
+		return "Foto ini wajib memiliki lokasi. Nyalakan GPS lalu ulangi"
+	case errors.Is(err, distribution.ErrMediaCapturedAtRequired):
+		return "Waktu pengambilan foto tidak terbaca. Ambil ulang fotonya"
+	case errors.Is(err, distribution.ErrMediaLimitReached):
+		return "Slot foto ini sudah terisi penuh. Ganti atau hapus foto lamanya dulu"
+	default:
+		return err.Error()
 	}
 }

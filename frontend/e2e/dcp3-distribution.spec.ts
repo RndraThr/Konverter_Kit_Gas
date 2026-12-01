@@ -59,7 +59,7 @@ test('DCP3 to completed package distribution', async ({ page }, testInfo) => {
   await page.getByRole('button', { name: 'Buat Nomor 1' }).click();
   await page.getByRole('button', { name: 'Mulai dokumentasi' }).click();
   const mesin = page.getByRole('region', { name: 'POS Mesin' });
-  await expect(mesin.getByRole('heading', { name: 'Nomor bagi #1' })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Nomor bagi #1' })).toBeVisible();
   await mesin.getByRole('textbox', { name: 'Serial Number Mesin', exact: true }).fill(`MESIN-${project}`);
   await mesin.getByRole('textbox', { name: 'Serial Number Konkit/Reducer', exact: true }).fill(`KONKIT-${project}`);
   await mesin.getByRole('button', { name: 'Simpan nomor seri' }).click();
@@ -67,36 +67,40 @@ test('DCP3 to completed package distribution', async ({ page }, testInfo) => {
 
   const dokumen = page.getByRole('region', { name: 'POS Dokumen' });
   await dokumen.getByLabel('Tanggal distribusi').fill(new Date().toISOString().slice(0, 10));
-  await dokumen.getByRole('button', { name: 'Simpan tanggal distribusi' }).click();
   // Titik serah: shared list of the regency; a new name creates the location.
   await dokumen.getByLabel('Lokasi penyerahan').fill('Balai Desa E2E');
   await dokumen.getByRole('button', { name: /simpan titik serah/i }).click();
   await expect(dokumen.getByText('Wajib diisi sebelum penyerahan diselesaikan.', { exact: false })).toBeHidden();
 
-  const recipientNIK = page.getByLabel('NIK Penerima');
-  await recipientNIK.fill('9100000000000099');
+  // Who the recipient is, step by step: found and linked, their identity, their signature.
+  await dokumen.getByRole('button', { name: 'KTP belum ada? Cari penerima dulu' }).click();
+  const stepper = page.getByRole('dialog', { name: 'Nomor bagi #1' });
+  const search = stepper.getByRole('searchbox');
+  await search.fill('9100000000000099');
   // People who already received a package are not offered as candidates.
-  await expect(page.getByText('Penerima dengan awalan NIK tersebut tidak ditemukan.')).toBeVisible();
-
-  await recipientNIK.fill(cleanNIK);
-  await page.getByRole('option', { name: `${cleanNIK} ${storedCleanName}` }).click();
-  await expect(page.getByLabel('Nama')).toHaveValue(storedCleanName);
-  await page.getByLabel('Nomor HP').fill('081234567890');
-  await page.getByRole('button', { name: 'Hubungkan ke Nomor Bagi Ini' }).click();
-  const recipientHeading = page.getByRole('heading', { name: storedCleanName });
-  await expect(recipientHeading).toBeVisible();
-  await expect.poll(() => recipientHeading.evaluate((element) => element.clientHeight >= element.scrollHeight)).toBe(true);
-
-  // The recipient signs in POS Dokumen; Berita Acara uses the signature.
-  const signaturePad = dokumen.getByLabel('Area tanda tangan penerima');
-  await signaturePad.scrollIntoViewIfNeeded();
+  await expect(stepper.getByRole('button', { name: /9100 0000 0000 0099/ })).toHaveCount(0);
+  await search.fill(cleanNIK);
+  await stepper.getByRole('button', { name: new RegExp(storedCleanName) }).click();
+  await stepper.getByRole('button', { name: 'Ya, hubungkan' }).click();
+  await stepper.getByLabel('Alamat sesuai KTP (wajib)').fill('DUSUN E2E RT 01 RW 02');
+  await stepper.getByLabel('Telepon (boleh nanti)').fill('081234567890');
+  await stepper.getByRole('button', { name: 'Petani', exact: true }).click();
+  await stepper.getByRole('button', { name: 'Lanjut' }).click();
+  // The KTP is photographed later, with the other photos.
+  await stepper.getByRole('button', { name: 'Nanti' }).click();
+  await stepper.getByRole('button', { name: 'Tanda tangan', exact: true }).click();
+  const signaturePad = page.getByLabel('Area tanda tangan penerima');
+  await expect(signaturePad).toBeVisible();
+  await page.waitForTimeout(300);
   const pad = await signaturePad.boundingBox();
   expect(pad).not.toBeNull();
   await page.mouse.move(pad!.x + 30, pad!.y + pad!.height / 2);
   await page.mouse.down();
   for (const [dx, dy] of [[80, -30], [140, 25], [200, -20], [260, 15]]) await page.mouse.move(pad!.x + dx, pad!.y + pad!.height / 2 + dy, { steps: 6 });
   await page.mouse.up();
-  await dokumen.getByRole('button', { name: 'Simpan tanda tangan' }).click();
+  await page.getByRole('button', { name: 'Simpan tanda tangan' }).click();
+  await stepper.getByRole('button', { name: 'Selesai' }).click();
+  await expect(stepper).toBeHidden();
   await expect(dokumen.getByRole('img', { name: `Tanda tangan ${storedCleanName}` })).toBeVisible();
 
   await chooseOption(dokumen.getByLabel('Merk/Tipe Mesin'), /Shark/i);
@@ -125,13 +129,6 @@ test('DCP3 to completed package distribution', async ({ page }, testInfo) => {
 		await slot.getByLabel('Pilih galeri').setInputFiles(imagePath);
 		const response = await uploadResponse;
 		expect(response.ok(), `${response.status()} ${await response.text()}`).toBe(true);
-		if (label === 'Foto KTP dan Nomor Urut') {
-			// The KTP is confirmed next to its photo; farmer or not must be picked.
-			const ktp = page.getByRole('dialog', { name: /^Cek KTP/ });
-			await ktp.getByRole('button', { name: 'Petani', exact: true }).click();
-			await ktp.getByRole('button', { name: 'Selesai' }).click();
-			await expect(ktp).toBeHidden();
-		}
 		await expect(slot.getByText('Lengkap', { exact: true })).toBeVisible();
   }
 	const firstPhotoSlot = page.locator('article').filter({ has: page.getByRole('heading', { name: requiredPhotoLabels[0], exact: true }) });

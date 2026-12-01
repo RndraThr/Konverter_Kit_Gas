@@ -3,6 +3,8 @@
 @import "shadcn/tailwind.css";
 
 :root {
+  /* How much the app's header covers, for what sticks below it. */
+  --app-header: 64px;
   --background: #f6f7f2;
   --foreground: #17251c;
   --card: #ffffff;
@@ -93,3 +95,29 @@
     scroll-behavior: auto !important;
   }
 }
+
+/* Where a jump on the distribution page landed. */
+.konkit-flash { animation: konkit-flash 1.4s ease-out; }
+@keyframes konkit-flash { 0%, 40% { box-shadow: 0 0 0 4px #d7b76499; } 100% { box-shadow: 0 0 0 4px transparent; } }
+
+/* The distribution page has the app's denser fields. */
+.konkit-dense :is([data-slot=input], [data-slot=input-group], [data-slot=select-trigger]) { height: 2.5rem; font-size: 0.875rem; }
+.konkit-dense [data-slot=input-group-control] { height: 100%; font-size: 0.875rem; }
+.konkit-dense [data-slot=button]:is(.size-11) { width: 2.5rem; height: 2.5rem; }
+/* iOS zooms into a field with smaller text. */
+@supports (-webkit-touch-callout: none) { .konkit-dense :is([data-slot=input], [data-slot=input-group-control]) { font-size: 1rem; } }
+
+/* The header folds as one movement: what sticks below it follows the same length. */
+@property --app-header { syntax: '<length>'; inherits: true; initial-value: 64px; }
+.app-column { transition: --app-header 280ms cubic-bezier(0.22, 1, 0.36, 1); }
+@media (prefers-reduced-motion: reduce) { .app-column { transition: none; } }
+
+.konkit-dense .konkit-search[data-slot=input-group] { height: 3rem; }
+.konkit-dense .konkit-search [data-slot=input-group-control] { font-weight: 600; }
+.konkit-rise { animation: konkit-rise 420ms cubic-bezier(0.22, 1, 0.36, 1) backwards; }
+@keyframes konkit-rise { from { opacity: 0; translate: 0 6px; } }
+.konkit-grow { animation: konkit-grow 700ms cubic-bezier(0.22, 1, 0.36, 1) backwards; }
+@keyframes konkit-grow { from { scale: 0 1; } }
+.konkit-pulse { animation: konkit-pulse 2.4s ease-out infinite; }
+@keyframes konkit-pulse { 0% { box-shadow: 0 0 0 0 #d7b76499; } 70%, 100% { box-shadow: 0 0 0 7px #d7b76400; } }
+@media (prefers-reduced-motion: reduce) { .konkit-rise, .konkit-grow, .konkit-pulse { animation: none; } }

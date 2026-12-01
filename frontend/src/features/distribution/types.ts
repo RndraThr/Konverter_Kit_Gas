@@ -5,7 +5,7 @@ export type MediaStorageState = 'staging' | 'moving' | 'final' | 'move_failed';
 export type MediaFile = {
   id: string; slot_id: string; original_filename: string; mime_type: string;
   byte_size: number; source: string; status: string; content_url: string;
-  captured_at?: string; storage_state: MediaStorageState; storage_last_error?: string;
+  captured_at?: string; latitude?: number; longitude?: number; storage_state: MediaStorageState; storage_last_error?: string;
 };
 
 export type SlotSummary = {
@@ -13,6 +13,8 @@ export type SlotSummary = {
   required?: boolean; min_files?: number; max_files?: number;
   media_kind?: 'image' | 'video' | 'image_video';
   input_source?: 'camera' | 'gallery' | 'both'; require_location?: boolean; require_captured_at?: boolean; files?: MediaFile[];
+  /** Photos on this device that still have to be sent. */
+  queued?: number;
 };
 
 export type DistributionSlot = {
@@ -29,9 +31,13 @@ export type DistributionSlot = {
   documentation: SlotSummary[]; distributed_at?: string;
   needs_recompletion: boolean; reopened_at?: string; reopened_by?: string; reopened_stage?: RevisionStage; revision_reason?: string;
   recipient_signed_at?: string;
+  /** Signed on this device, not sent yet. */
+  local_signature?: string;
   revision_flags?: RevisionFlag[];
   /** POS Dokumen confirmation: KTP occupation, representative, land owner (null = not answered). */
   confirmation?: Confirmation;
+  /** Whose place a substitute takes. */
+  substitute_for?: { full_name: string; nik: string; reason: string } | null;
   created_at: string; updated_at: string;
 };
 
@@ -85,16 +91,27 @@ export type CandidateMatch = {
   sector_identifier: string; sector_identifier_type: string;
   address: string; village: string; district: string; phone_number: string;
   program_type: 'farmer' | 'fisherman';
+  /** Told only of someone who cannot receive. */
+  allocation_status?: 'replaced' | 'cancelled';
 };
 
 export type LinkSlotInput = {
   schedule_id: string; slot_number: number; nik: string;
+  /** Names the recipient by itself: nik and full_name then correct their identity. */
+  allocation_id?: string; full_name?: string;
   address: string; village: string; district: string; phone_number: string; sector_identifier: string;
+};
+
+/** What would go along when a number is moved to the right person. */
+export type MovePreview = {
+  /** Only what was typed at the number is listed; else everything the recipient has. */
+  known: boolean;
+  address: string; village: string; district: string; phone_number: string; sector_identifier: string; signed: boolean;
 };
 
 export type EquipmentOption = { code: string; brand: string; type?: string; spec?: string; is_default?: boolean };
 
-export type SlotCatalogEntry = { slot_number: number; status: 'open' | 'linked' | 'completed' | 'cancelled'; documentation_complete: boolean; needs_recompletion?: boolean; revision_open?: boolean };
+export type SlotCatalogEntry = { slot_number: number; status: 'open' | 'linked' | 'completed' | 'cancelled'; documentation_complete: boolean; needs_recompletion?: boolean; revision_open?: boolean; /** Photos, but nobody knows whose. */ unlinked?: boolean; /** Changes of it wait on this device. */ pending?: boolean };
 
 export type DataResponse<T> = { data: T };
 export type ScheduleResponse = DataResponse<Schedule[]>;

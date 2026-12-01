@@ -1,3 +1,5 @@
+import { OfflineError, through } from './offline/offline';
+
 export type BootstrapUser = {
   id: string;
   full_name: string;
@@ -45,7 +47,18 @@ function fallbackMessage(status: number) {
   return status === 413 ? 'Berkas terlalu besar untuk diunggah' : 'Permintaan tidak dapat diproses';
 }
 
+/** A request of a page: without a connection answered from this device where that is possible. */
 export async function apiRequest<T>(path: string, init: ApiRequestInit = {}): Promise<T> {
+  try {
+    return await through<T>(path, init, sendRequest);
+  } catch (error) {
+    if (error instanceof OfflineError) throw new ApiError(0, 'offline', error.message);
+    throw error;
+  }
+}
+
+/** Straight to the server. */
+export async function sendRequest<T>(path: string, init: ApiRequestInit = {}): Promise<T> {
   const { acceptedStatuses = [], ...requestInit } = init;
   const method = (requestInit.method ?? 'GET').toUpperCase();
   const headers = new Headers(requestInit.headers);
@@ -90,6 +103,11 @@ export async function apiBlobRequest(path: string, init: ApiRequestInit = {}): P
     throw new ApiError(response.status, payload.error?.code ?? 'request_failed', payload.error?.message ?? fallbackMessage(response.status), payload.error?.fields);
   }
   return response.blob();
+}
+
+/** Straight to the server: a session of its own for what waited. */
+export async function renewSession() {
+  csrfToken = (await sendRequest<BootstrapResponse>('/api/v1/me')).meta.csrf_token;
 }
 
 export async function getBootstrap(): Promise<BootstrapResponse> {

@@ -331,6 +331,8 @@ type Props = {
   label?: string;
   hint?: string;
   height?: number;
+  /** Mengisi wadahnya (halaman tanda tangan), tanpa tombol layar penuh. */
+  fill?: boolean;
 };
 
 function Swatch({ color, label, selected, onPick }: { color: string; label: string; selected: boolean; onPick: (color: string) => void }) {
@@ -409,7 +411,7 @@ export function PenPicker({ pen, size, onChange }: { pen: SignaturePen; size: nu
  * Satu baris alat yang ringkas agar kotak coretan tetap lega di HP; pena dan
  * warna dibuka bila perlu, dan pad bisa dibuat layar penuh seperti di HP.
  */
-export function SignaturePad({ saving, onSave, onCancel, label = 'Area tanda tangan penerima', hint = 'Minta penerima menandatangani di kotak putih.', height = 220 }: Props) {
+export function SignaturePad({ saving, onSave, onCancel, label = 'Area tanda tangan penerima', hint = 'Minta penerima menandatangani di kotak putih.', height = 220, fill = false }: Props) {
   const [ink, setInk] = useState(readInk);
   const [penStyle, setPenStyle] = useState(readPen);
   const [toolsOpen, setToolsOpen] = useState(false);
@@ -443,7 +445,7 @@ export function SignaturePad({ saving, onSave, onCancel, label = 'Area tanda tan
       <div className="flex shrink-0 gap-1 sm:ml-auto">
         <Button type="button" variant="outline" size="icon" aria-label="Batalkan coretan" title="Batalkan coretan" disabled={!pad.canUndo || saving} onClick={pad.undo}><Undo2 aria-hidden="true" /></Button>
         <Button type="button" variant="outline" size="icon" aria-label="Kembalikan coretan" title="Kembalikan coretan" disabled={!pad.canRedo || saving} onClick={pad.redo}><Redo2 aria-hidden="true" /></Button>
-        {fullscreen
+        {fill ? null : fullscreen
           ? <Button type="button" variant="outline" size="icon" aria-label="Keluar layar penuh" title="Keluar layar penuh" onClick={() => setFullscreen(false)}><Minimize2 aria-hidden="true" /></Button>
           : <Button type="button" variant="outline" size="icon" aria-label="Layar penuh" title="Layar penuh" onClick={() => { setFullscreen(true); setToolsOpen(false); }}><Maximize2 aria-hidden="true" /></Button>}
       </div>
@@ -456,10 +458,10 @@ export function SignaturePad({ saving, onSave, onCancel, label = 'Area tanda tan
       {...pad.canvasProps}
       onPointerDown={(event) => { setToolsOpen(false); pad.canvasProps.onPointerDown(event); }}
       aria-label={label}
-      className={cn('block w-full touch-none rounded-md border border-dashed bg-white', fullscreen && 'min-h-0 flex-1')}
-      style={fullscreen ? undefined : { height }}
+      className={cn('block w-full touch-none rounded-md border border-dashed bg-white', (fullscreen || fill) && 'min-h-0 flex-1')}
+      style={fullscreen || fill ? undefined : { height }}
     />
-    <p className="text-xs text-muted-foreground [@media(max-height:500px)]:hidden">{fullscreen ? 'Putar HP ke samping untuk kotak yang lebih lebar.' : hint}</p>
+    <p className="text-xs text-muted-foreground [@media(max-height:500px)]:hidden">{fullscreen || fill ? 'Putar HP ke samping untuk kotak yang lebih lebar.' : hint}</p>
     <div className="flex gap-2">
       <Button type="button" className="flex-1 sm:flex-none" disabled={pad.empty || saving} onClick={save}>{saving ? 'Menyimpan...' : 'Simpan tanda tangan'}</Button>
       <Button type="button" variant="outline" aria-label="Ulangi" title="Hapus semua coretan" disabled={pad.empty || saving} onClick={pad.clear}><Eraser aria-hidden="true" /><span className="max-sm:hidden">Ulangi</span></Button>
@@ -469,5 +471,5 @@ export function SignaturePad({ saving, onSave, onCancel, label = 'Area tanda tan
 
   return fullscreen
     ? createPortal(<div role="dialog" aria-modal="true" aria-label="Tanda tangan layar penuh" className="fixed inset-0 z-50 flex flex-col gap-2 bg-background p-3 pb-[max(0.75rem,env(safe-area-inset-bottom))]">{content}</div>, document.body)
-    : <div className="space-y-2">{content}</div>;
+    : <div className={fill ? 'flex min-h-0 flex-1 flex-col gap-2' : 'space-y-2'}>{content}</div>;
 }

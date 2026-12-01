@@ -114,6 +114,9 @@ type DistributionService interface {
 	UpdateEquipment(context.Context, auth.Principal, distribution.UpdateEquipmentInput, auth.ClientMeta, auth.RegencyScope) (distribution.DistributionSlot, error)
 	UpdateEquipmentSerials(context.Context, auth.Principal, distribution.UpdateEquipmentSerialsInput, auth.ClientMeta, auth.RegencyScope) (distribution.DistributionSlot, error)
 	UpdateRecipient(context.Context, auth.Principal, distribution.UpdateRecipientInput, auth.ClientMeta, auth.RegencyScope) (distribution.DistributionSlot, error)
+	PreviewMove(context.Context, string, int, auth.RegencyScope) (distribution.MovePreview, error)
+	MoveRecipient(context.Context, auth.Principal, distribution.MoveRecipientInput, auth.ClientMeta, auth.RegencyScope) (distribution.DistributionSlot, error)
+	UnlinkRecipient(context.Context, auth.Principal, string, int, auth.ClientMeta, auth.RegencyScope) (distribution.DistributionSlot, error)
 	LinkSubstitute(context.Context, auth.Principal, distribution.LinkSubstituteInput, auth.ClientMeta, auth.RegencyScope) (distribution.DistributionSlot, error)
 	ReplaceRecipient(context.Context, auth.Principal, distribution.ReplaceRecipientInput, auth.ClientMeta, auth.RegencyScope) (distribution.DistributionSlot, error)
 	ReopenSlot(context.Context, auth.Principal, distribution.ReopenSlotInput, auth.ClientMeta, auth.RegencyScope) (distribution.DistributionSlot, error)
@@ -457,6 +460,8 @@ func (h *Handler) routeProtected(w http.ResponseWriter, r *http.Request, rc requ
 		h.handlePermissions(w, r, rc)
 	case path == "system/settings":
 		h.handleSettings(w, r, rc)
+	case path == "system/field-options":
+		h.handleFieldOptions(w, r, rc)
 	case path == "documentation-examples":
 		h.handleDocumentationExamples(w, r, rc)
 	case strings.HasPrefix(path, "documentation-examples/"):

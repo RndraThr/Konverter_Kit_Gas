@@ -37,6 +37,7 @@ func (s *Server) routes() {
 
 	s.mux.HandleFunc("/", s.redirectToLogin)
 	s.mux.HandleFunc("/favicon.ico", s.favicon)
+	s.mux.HandleFunc("/sw.js", s.serviceWorker)
 	s.mux.HandleFunc("/privacy", s.privacy)
 	s.mux.HandleFunc("/privacy/", s.privacy)
 	s.mux.HandleFunc("/login", s.login)
@@ -98,6 +99,14 @@ func (s *Server) favicon(w http.ResponseWriter, r *http.Request) {
 
 	w.Header().Set("Content-Type", "image/svg+xml")
 	http.ServeFile(w, r, filepath.Join(projectRoot(), "web", "static", "images", "favicon.svg"))
+}
+
+// serviceWorker is served from the root, so it is in charge of every page; a
+// new version must be seen at once.
+func (s *Server) serviceWorker(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Content-Type", "text/javascript; charset=utf-8")
+	w.Header().Set("Cache-Control", "no-cache")
+	http.ServeFile(w, r, filepath.Join(projectRoot(), "web", "static", "sw.js"))
 }
 
 type LoginPageData struct {

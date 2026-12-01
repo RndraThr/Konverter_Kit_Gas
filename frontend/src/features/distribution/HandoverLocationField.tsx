@@ -1,5 +1,5 @@
 import { useMutation, useQuery } from '@tanstack/react-query';
-import { History, MapPin } from 'lucide-react';
+import { Check, History, MapPin } from 'lucide-react';
 import { useEffect, useId, useState } from 'react';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -56,9 +56,19 @@ export function readLast(scheduleID: string): { id?: string; name: string } | nu
   }
 }
 
-function rememberLast(scheduleID: string, location: { id?: string; name: string }) {
+/** The last place was saved today: the next recipient is most likely there too. */
+export function lastToday(scheduleID: string): { id?: string; name: string } | null {
   try {
-    window.localStorage.setItem(lastKey(scheduleID), JSON.stringify(location));
+    const raw = JSON.parse(window.localStorage.getItem(lastKey(scheduleID)) ?? '') as { day?: unknown };
+    return raw.day === new Date().toLocaleDateString('sv-SE') ? readLast(scheduleID) : null;
+  } catch {
+    return null;
+  }
+}
+
+export function rememberLast(scheduleID: string, location: { id?: string; name: string }) {
+  try {
+    window.localStorage.setItem(lastKey(scheduleID), JSON.stringify({ ...location, day: new Date().toLocaleDateString('sv-SE') }));
   } catch {
     // Only a convenience: the field still works without it.
   }
@@ -87,12 +97,15 @@ export function HandoverLocationField({ slot, editable, correctable = false, onS
   });
   const items = (Array.isArray(locations.data?.data) ? locations.data.data : []).filter((item) => typeof item.name === 'string');
   const [name, setName] = useState(slot.handover_location_name ?? '');
+  const [listOpen, setListOpen] = useState(false);
   const [confirmedNew, setConfirmedNew] = useState(false);
   useEffect(() => {
     setName(slot.handover_location_name ?? '');
     setConfirmedNew(false);
   }, [slot.id, slot.handover_location_name]);
 
+  // Everything while the saved name stands there, else what fits what is typed.
+  const shown = items.filter((item) => placeKey(name) === placeKey(slot.handover_location_name) || placeKey(item.name).includes(placeKey(name)));
   const existing = items.find((item) => placeKey(item.name) === placeKey(name));
   const similar = existing ? undefined : similarLocation(name, items);
   const save = useMutation({
@@ -121,16 +134,16 @@ export function HandoverLocationField({ slot, editable, correctable = false, onS
   const lastChoice = lastSaved && (items.find((item) => item.id === lastSaved.id) ?? items.find((item) => placeKey(item.name) === placeKey(lastSaved.name)) ?? (locations.isSuccess ? undefined : lastSaved));
   const failure = save.error ?? correct.error;
 
-  return <section aria-label="Titik serah" className="space-y-3 rounded-lg border p-4">
-    <h4 className="flex items-center gap-2 font-medium"><MapPin className="size-4 text-primary" aria-hidden="true" />Titik serah</h4>
-    <div className="flex flex-wrap items-end gap-3">
-      <div className="grid min-w-52 flex-1 gap-2">
-        <Label htmlFor={inputID}>Lokasi penyerahan</Label>
-        <Input id={inputID} list={listID} value={name} disabled={!editable && !correcting} placeholder="Cari atau ketik lokasi baru" onChange={(event) => { setName(event.target.value); setConfirmedNew(false); }} />
-        <datalist id={listID}>{items.map((item) => <option key={item.id} value={item.name} />)}</datalist>
+  return <section aria-label="Titik serah" className="space-y-3">
+    <div className="flex flex-wrap items-end gap-2">
+      <div className="relative grid min-w-52 flex-1 gap-2" onBlur={(event) => { if (!event.currentTarget.contains(event.relatedTarget)) setListOpen(false); }} onKeyDown={(event) => { if (event.key === 'Escape' && listOpen) { event.stopPropagation(); setListOpen(false); } }}>
+        <Label htmlFor={inputID}><MapPin className="size-4 text-primary" aria-hidden="true" />Lokasi penyerahan</Label>
+        <Input id={inputID} role="combobox" aria-expanded={listOpen} aria-controls={listID} autoComplete="off" value={name} disabled={!editable && !correcting} placeholder="Cari atau ketik lokasi baru" onFocus={() => setListOpen(true)} onChange={(event) => { setName(event.target.value); setConfirmedNew(false); setListOpen(true); }} />
+        {listOpen && shown.length ? <ul id={listID} role="listbox" aria-label="Titik serah kabupaten ini" className="absolute inset-x-0 top-full z-20 mt-1 max-h-60 overflow-y-auto overscroll-contain rounded-2xl border bg-popover p-1 shadow-[0_24px_48px_-20px_#173d2b59]">{shown.map((item) => <li key={item.id} role="option" aria-selected={item.id === slot.handover_location_id}>
+          <button type="button" className="flex min-h-11 w-full items-center gap-2 rounded-xl px-3 text-left text-sm hover:bg-accent hover:text-accent-foreground focus-visible:bg-accent focus-visible:outline-none" onClick={() => { setName(item.name); setListOpen(false); if (editable && item.id !== slot.handover_location_id) save.mutate({ id: item.id, name: item.name }); }}><MapPin className="size-4 shrink-0 text-primary" aria-hidden="true" /><span className="min-w-0 flex-1">{item.name}</span>{item.id === slot.handover_location_id ? <Check className="size-4 shrink-0 text-primary" aria-hidden="true" /> : null}</button></li>)}</ul> : null}
       </div>
-      {editable && <Button type="button" variant="outline" disabled={placeKey(name) === '' || saved || save.isPending || (Boolean(similar) && !confirmedNew)} onClick={submit}>{existing || saved ? 'Simpan titik serah' : 'Tambah & simpan titik serah'}</Button>}
-      {correcting && <Button type="button" variant="outline" disabled={!existing || saved || correct.isPending} onClick={() => existing && correct.mutate(existing)}>Koreksi titik serah</Button>}
+      {editable && <Button type="button" variant="outline" className="h-10 max-sm:w-full" disabled={placeKey(name) === '' || saved || save.isPending || (Boolean(similar) && !confirmedNew)} onClick={submit}>{existing || saved ? 'Simpan titik serah' : 'Tambah & simpan titik serah'}</Button>}
+      {correcting && <Button type="button" variant="outline" className="h-10 max-sm:w-full" disabled={!existing || saved || correct.isPending} onClick={() => existing && correct.mutate(existing)}>Koreksi titik serah</Button>}
     </div>
     {lastChoice && <div className="space-y-1">
       <Button type="button" variant="secondary" className="max-w-full" disabled={save.isPending} onClick={() => { setName(lastChoice.name); save.mutate({ id: lastChoice.id, name: lastChoice.name }); }}>

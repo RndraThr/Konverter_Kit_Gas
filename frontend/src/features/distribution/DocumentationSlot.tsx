@@ -1,4 +1,4 @@
-import { Camera, CheckCircle2, CircleAlert, CircleHelp, Clock3, ImagePlus, RefreshCw, Trash2, UploadCloud, Video, X } from 'lucide-react';
+import { Camera, CheckCircle2, CircleAlert, Clock3, ImagePlus, Images, MapPin, RefreshCw, Trash2, UploadCloud, Video, X } from 'lucide-react';
 import { useMutation } from '@tanstack/react-query';
 import { type DragEvent, lazy, type ReactNode, Suspense, useEffect, useMemo, useRef, useState } from 'react';
 import { apiRequest } from '../../lib/api';
@@ -6,14 +6,16 @@ import { sameTarget, uploadQueue, useUploadCompletions, useUploadJobs, type Uplo
 import { useObjectURL } from '../../lib/useObjectURL';
 import type { DataResponse, MediaFile, MediaStorageState, SlotSummary } from './types';
 import styles from './Distribution.module.css';
-import { Badge } from '@/components/ui/badge';
-import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/dialog';
+import { AlertDialog, AlertDialogContent, AlertDialogDescription, AlertDialogHeader, AlertDialogTitle } from '@/components/ui/alert-dialog';
+import { Button } from '@/components/ui/button';
 import { MediaPreviewDialog } from '@/components/MediaPreviewDialog';
 import { cn } from '@/lib/utils';
 import type { CapturedPhoto } from '../camera/types';
 import { shrinkGalleryImage } from '../camera/shrinkGalleryImage';
+import { useSlotPlace } from './SlotPlace';
+import { keepPhoto } from '@/lib/offline/photos';
 import { useWatermarkProgram } from '../camera/WatermarkProgramContext';
-import { type SlotExample, useSlotExample } from './slotExamples';
+import { useSlotExample } from './slotExamples';
 import { usesPhoneCamera } from '../camera/distributionCamera';
 import { getFix, type Fix } from '../camera/location';
 
@@ -43,6 +45,8 @@ type Props = {
   canReplace?: boolean;
   /** A photo was taken or picked and is now being uploaded. */
   onPhoto?: (photo: File) => void;
+  /** What the photo is compared with, shown under it. */
+  previewLines?: string[];
 };
 
 const storageStateCopy: Record<MediaStorageState, { label: string; detail?: string }> = {
@@ -52,7 +56,7 @@ const storageStateCopy: Record<MediaStorageState, { label: string; detail?: stri
   move_failed: { label: 'Pemindahan gagal — akan dicoba kembali' },
 };
 
-export function DocumentationSlot({ slot, canManage, canRetryMove = false, onChanged, onRetryMove, actions, flags = {}, canReplace = false, onPhoto }: Props) {
+export function DocumentationSlot({ slot, canManage, canRetryMove = false, onChanged, onRetryMove, actions, flags = {}, canReplace = false, onPhoto, previewLines }: Props) {
   const [files, setFiles] = useState<MediaFile[]>(slot.files ?? []);
   const [previewIndex, setPreviewIndex] = useState<number | null>(null);
   const [dragging, setDragging] = useState(false);
@@ -72,7 +76,8 @@ export function DocumentationSlot({ slot, canManage, canRetryMove = false, onCha
 
   // Unggahan berjalan di antrian aplikasi (lib/uploadQueue), jadi tetap
   // diproses saat halaman ini ditinggalkan atau dimuat ulang.
-  const target = useMemo<UploadTarget | null>(() => (slot.id ? { kind: 'distribution-slot', slotId: slot.id } : null), [slot.id]);
+  const place = useSlotPlace();
+  const target = useMemo<UploadTarget | null>(() => (slot.id ? { kind: 'distribution-slot', slotId: slot.id, ...(place ? { place: { ...place, code: slot.code } } : {}) } : null), [place, slot.code, slot.id]);
   const allJobs = useUploadJobs();
   const queue = useMemo(() => (target ? allJobs.filter((job) => sameTarget(job.target, target)) : []), [allJobs, target]);
 
@@ -144,7 +149,10 @@ export function DocumentationSlot({ slot, canManage, canRetryMove = false, onCha
     else if (rejectedCapacity) setFileError(`Hanya ${capacity} ${mediaLabel} lagi yang dapat ditambahkan pada slot ini.`);
     else setFileError('');
     if (!accepted.length) return;
+    const refused = uploadQueue.refuses(accepted.reduce((sum, item) => sum + item.file.size, 0));
+    if (refused) { setFileError(refused); return; }
     for (const item of accepted) {
+      if (item.source === 'camera') void keepPhoto(item.file, `${slot.label}${place ? ` · #${place.number}` : ''}`);
       const fields: [string, string][] = [['source', item.source], ['file_size', String(item.file.size)], ['captured_at', item.capturedAt.toISOString()]];
       if (item.latitude !== null && item.longitude !== null) fields.push(['latitude', String(item.latitude)], ['longitude', String(item.longitude)]);
       if (replace) fields.push(['replace_media_id', replace]);
@@ -211,142 +219,147 @@ export function DocumentationSlot({ slot, canManage, canRetryMove = false, onCha
     replaceRef.current = id;
     replaceInput.current?.click();
   };
+  // Asked for from elsewhere on the page (the next-step bar, the stepper); a
+  // photo that is there already is replaced by the new one.
+  const card = useRef<HTMLElement>(null);
+  const capture = useRef(() => undefined as void);
+  capture.current = () => {
+    const last = files.at(-1);
+    if (!canManage) return;
+    if (last && remainingCapacity === 0) replacePhoto(last.id);
+    else if (inputSource !== 'gallery' && allowsImages) openCamera();
+    else { replaceRef.current = null; replaceInput.current?.click(); }
+  };
+  useEffect(() => {
+    const node = card.current;
+    const run = () => capture.current();
+    node?.addEventListener('konkit:capture', run);
+    return () => node?.removeEventListener('konkit:capture', run);
+  }, []);
   const replaceable = canReplace || canManage;
   const uploadError = queue.find((item) => item.status === 'error');
-  const dropHandlers = {
+  // A single photo is replaced by what is dropped on its card.
+  const dropReplaces = canManage && remainingCapacity === 0 && maxFiles === 1 && files.length === 1 && queue.length === 0 ? files[0].id : null;
+  const droppable = canAddMore || dropReplaces !== null;
+  const dropHandlers = droppable ? {
     onDragEnter: (event: DragEvent) => { event.preventDefault(); setDragging(true); },
     onDragOver: (event: DragEvent) => { event.preventDefault(); setDragging(true); },
     onDragLeave: (event: DragEvent) => { if (!event.currentTarget.contains(event.relatedTarget as Node | null)) setDragging(false); },
-    onDrop: (event: DragEvent) => { event.preventDefault(); setDragging(false); chooseMany(event.dataTransfer.files, 'gallery'); },
-  };
+    onDrop: (event: DragEvent) => { event.preventDefault(); setDragging(false); chooseMany(event.dataTransfer.files, 'gallery', dropReplaces); },
+  } : {};
+  const [deleting, setDeleting] = useState<MediaFile | null>(null);
+  const takesPhoto = inputSource !== 'gallery' && allowsImages;
+  const picksFile = inputSource !== 'camera';
+  const marked = files.filter((file) => file.id in flags);
+  const fixable = replaceable ? marked.find((file) => !queue.some((job) => job.fields.some(([key, value]) => key === 'replace_media_id' && value === file.id))) : undefined;
+  const tiles = files.length > 1 || (maxFiles > 1 && files.length > 0);
+  const single = tiles ? undefined : files[0];
+  const status = complete ? 'Lengkap' : slot.required ? 'Belum lengkap' : 'Belum diisi';
+  const taken = files.at(-1)?.captured_at;
+  const media = (file: MediaFile) => file.mime_type.startsWith('video/') ? <video src={file.content_url} preload="metadata" className="size-full object-cover" /> : <img src={file.content_url} alt="" className="size-full object-cover" />;
+  const thumb = (file: MediaFile, size: string) => <figure key={file.id} className={cn('relative shrink-0 overflow-hidden rounded-[10px] bg-muted', size, file.id in flags && 'ring-2 ring-destructive')}>
+    <button type="button" aria-label={`Lihat ${file.original_filename}`} className="absolute inset-0 size-full cursor-zoom-in rounded-[10px] focus-visible:ring-3 focus-visible:ring-ring focus-visible:outline-none focus-visible:ring-inset" onClick={() => setPreviewIndex(files.indexOf(file))}>{media(file)}</button>
+    <StorageBadge state={file.storage_state} />
+    {file.latitude != null && file.longitude != null ? <span title="Foto berkoordinat GPS" className="pointer-events-none absolute right-0.5 bottom-0.5 z-10 grid size-4 place-items-center rounded-full bg-white/90 text-primary"><MapPin className="size-3" aria-hidden="true" /><span className="sr-only">Berkoordinat GPS</span></span> : null}
+    {canManage && tiles ? <button className={cn(styles.removeMedia, 'absolute top-0.5 right-0.5 z-10 size-6! rounded-full! bg-black/60! hover:bg-destructive!')} type="button" aria-label={`Hapus ${file.original_filename}`} title="Hapus foto" onClick={() => setDeleting(file)}><X className="size-3.5" aria-hidden="true" /></button> : null}
+  </figure>;
+  const button = 'inline-flex h-[38px] min-w-0 flex-1 cursor-pointer items-center justify-center gap-1.5 rounded-lg px-2 text-[13px] font-semibold whitespace-nowrap transition-colors focus-visible:ring-3 focus-visible:ring-ring/50 focus-visible:outline-none';
+  const filled = 'bg-primary text-primary-foreground hover:bg-primary/90', outlined = 'border border-input bg-card hover:bg-muted';
 
   return <article
+    ref={card}
     aria-label={slot.label}
-    className={cn('space-y-3 rounded-lg border border-l-4 bg-card p-4', complete ? 'border-l-primary' : slot.required ? 'border-l-destructive bg-destructive/[0.03]' : 'border-l-muted-foreground/30')}
+    className={cn('relative grid grid-cols-[4rem_minmax(0,1fr)] gap-x-3 rounded-xl border bg-card p-2.5 transition-colors @xl:grid-cols-[4rem_minmax(0,1fr)_15rem] @xl:items-center @xl:min-h-[5.75rem] @xl:gap-x-4 @xl:p-3', marked.length ? 'border-2 border-destructive bg-destructive/5' : 'border-border', dragging && 'border-primary')}
+    {...dropHandlers}
   >
-    <header className="flex items-start justify-between gap-3">
-      <div className="min-w-0 space-y-1">
-        <div className="flex flex-wrap items-center gap-2">
-          <h4 className="text-sm font-medium">{slot.label}</h4>
-          {slot.required
-            ? <Badge className="bg-destructive/10 font-semibold uppercase tracking-wide text-destructive">Wajib</Badge>
-            : <Badge variant="outline" className="uppercase tracking-wide text-muted-foreground">Opsional</Badge>}
-        </div>
-        <p className="text-xs text-muted-foreground">{maxFiles > 1
-          ? `${files.length} ${mediaLabel}${required > 0 ? ` · min. ${required}` : ''} · maks. ${maxFiles}`
-          : `${files.length} dari ${required} ${mediaLabel}${slot.required ? ' wajib' : ''}`}</p>
-      </div>
-      <div className="flex shrink-0 items-center gap-1.5">
-        <span className={cn('inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-xs font-semibold', complete ? 'bg-primary/10 text-primary' : slot.required ? 'bg-destructive/10 text-destructive' : 'bg-muted text-muted-foreground')}>
-          {complete ? <CheckCircle2 className="size-4" aria-hidden="true" /> : <CircleAlert className="size-4" aria-hidden="true" />}
-          {complete ? 'Lengkap' : slot.required ? 'Belum lengkap' : 'Belum diisi'}
-        </span>
-        {example && <button type="button" aria-label={`Contoh foto ${slot.label}`} title="Lihat contoh foto" className="-m-2.5 inline-flex size-11 items-center justify-center rounded-full text-muted-foreground transition-colors hover:text-primary focus-visible:outline-none focus-visible:ring-3 focus-visible:ring-ring/50" onClick={() => setExampleOpen(true)}><CircleHelp className="size-5" aria-hidden="true" /></button>}
-      </div>
-    </header>
+    {single ? thumb(single, 'size-16')
+      : example && !tiles && queue.length === 0 ? <button type="button" aria-label={`Lihat contoh ${slot.label}`} className="relative size-16 shrink-0 cursor-zoom-in overflow-hidden rounded-[10px] bg-muted focus-visible:ring-3 focus-visible:ring-ring focus-visible:outline-none" onClick={() => setExampleOpen(true)}>
+        {/* No photo yet: the example, faded, shows what to take. */}
+        <img src={example.image_url} alt="" className="size-full object-cover opacity-55" /><span className="absolute inset-x-0 bottom-0 bg-black/70 py-0.5 text-center text-[10px] leading-none font-bold text-white">Contoh</span>
+      </button>
+        : queue.length > 0 && !tiles ? <QueuedMedia job={queue[0]} slotLabel={slot.label} className="size-16" />
+          : <span className="grid size-16 shrink-0 place-items-center rounded-[10px] border border-input bg-background text-muted-foreground">{mediaKind === 'video' ? <Video className="size-6" aria-hidden="true" /> : <ImagePlus className="size-6" aria-hidden="true" />}</span>}
 
-    {(files.length > 0 || queue.length > 0) && <div className="grid grid-cols-3 gap-2 sm:grid-cols-4">
-      {files.map((file, index) => <figure key={file.id} className={cn('group relative aspect-square overflow-hidden rounded-lg border bg-muted', file.id in flags && 'border-2 border-destructive')}>
-        <button type="button" aria-label={`Lihat ${file.original_filename}`} className="absolute inset-0 size-full cursor-zoom-in focus-visible:outline-none focus-visible:ring-3 focus-visible:ring-inset focus-visible:ring-ring" onClick={() => setPreviewIndex(index)}>
-          {file.mime_type.startsWith('video/') ? <video src={file.content_url} preload="metadata" className="size-full object-cover" /> : <img src={file.content_url} alt="" className="size-full object-cover transition-transform duration-200 group-hover:scale-105" />}
-        </button>
-        <StorageBadge state={file.storage_state} />
-        {file.id in flags && replaceable && !queue.some((job) => job.fields.some(([key, value]) => key === 'replace_media_id' && value === file.id)) && <button type="button" className="absolute right-1 bottom-1 z-10 inline-flex h-7 items-center gap-1 rounded-full bg-destructive px-2.5 text-xs font-semibold text-white shadow-sm hover:bg-destructive/90" aria-label={`Ganti ${file.original_filename}`} onClick={() => replacePhoto(file.id)}><RefreshCw className="size-3.5" aria-hidden="true" />Ganti</button>}
-        {canManage && <button className={cn(styles.removeMedia, 'absolute top-1 right-1 z-10 size-7! rounded-full! bg-black/60! backdrop-blur-sm hover:bg-destructive!')} type="button" aria-label={`Hapus ${file.original_filename}`} title="Hapus foto" onClick={() => remove.mutate(file.id)}><Trash2 className="size-3.5" aria-hidden="true" /></button>}
-      </figure>)}
-      {queue.map((item) => <QueuedMedia key={item.id} job={item} slotLabel={slot.label} />)}
-      {canAddMore && files.length + queue.length > 0 && <div
-        role="group"
-        aria-label={`Tambah ${mediaLabel} ${slot.label}`}
-        className={cn('flex aspect-square flex-col items-center justify-center gap-1.5 rounded-lg border-2 border-dashed p-1.5 text-muted-foreground transition-colors', dragging ? 'border-primary bg-primary/10' : 'border-border hover:border-primary/50')}
-        {...dropHandlers}
-      >
-        <span className="text-[11px] font-medium">Tambah</span>
-        <div className="flex gap-1">
-          {inputSource !== 'gallery' && allowsImages && <button type="button" aria-label="Buka kamera" title="Ambil dengan kamera" className={cn(styles.captureControl, 'inline-flex size-8 shrink-0 items-center justify-center rounded-md bg-primary text-primary-foreground hover:bg-primary/90')} onClick={() => openCamera()}><Camera className="size-4" aria-hidden="true" /></button>}
-          {inputSource !== 'gallery' && allowsVideos && <label title="Rekam video" className={cn(styles.captureControl, 'inline-flex size-8 shrink-0 items-center justify-center rounded-md cursor-pointer border bg-background hover:bg-muted')}><Video className="size-4" aria-hidden="true" /><input className="sr-only" aria-label="Rekam video" type="file" accept={videoAccept} capture="environment" onChange={(event) => { chooseMany(event.target.files, 'camera'); event.target.value = ''; }} /></label>}
-          {inputSource !== 'camera' && <label title="Pilih dari galeri" className={cn(styles.captureControl, 'inline-flex size-8 shrink-0 items-center justify-center rounded-md cursor-pointer border bg-background hover:bg-muted')}><ImagePlus className="size-4" aria-hidden="true" /><input className="sr-only" aria-label="Pilih galeri" type="file" accept={acceptedTypes} multiple onChange={(event) => { chooseMany(event.target.files, 'gallery'); event.target.value = ''; }} /></label>}
+    <div className={cn('min-w-0', example && '@xl:pr-23')}>
+      <h4 className="text-sm leading-snug font-semibold">{slot.label}</h4>
+      {marked.map((file) => <p key={file.id} className="mt-0.5 text-xs font-semibold text-destructive">Revisi pusat: {flags[file.id] || 'foto perlu diganti'}</p>)}
+      <div className="mt-1.5 flex flex-wrap items-center gap-x-2 gap-y-1 text-[11.5px] text-muted-foreground">
+        <span className={cn('rounded-full px-2 py-0.5 font-bold', complete ? 'bg-secondary text-secondary-foreground' : slot.required ? 'bg-accent text-accent-foreground' : 'bg-muted text-muted-foreground')}>{status}</span>
+        {slot.required ? null : <span>Opsional</span>}
+        {maxFiles > 1 ? <span>{`${files.length} ${mediaLabel}${required > 0 ? ` · min. ${required}` : ''} · maks. ${maxFiles}`}</span> : taken ? <span>{new Date(taken).toLocaleString('id-ID', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' })}</span> : null}
+        {droppable && files.length === 0 ? <span className="hidden [@media(hover:hover)]:@3xl:inline">atau seret foto ke sini</span> : null}
+        {requireLocation && files.length === 0 ? <span className="font-semibold text-accent-foreground">Wajib lokasi</span> : null}
+        {example ? <button type="button" aria-label={`Contoh foto ${slot.label}`} title="Lihat contoh foto" className="group/contoh -my-2 -mr-1.5 ml-auto shrink-0 cursor-pointer py-2 pr-1.5 pl-1 @xl:absolute @xl:inset-y-0 @xl:right-67 @xl:m-0 @xl:flex @xl:items-center @xl:p-0" onClick={() => setExampleOpen(true)}><span className="inline-flex items-center gap-1 rounded-full border border-primary/35 bg-secondary px-2 py-0.5 text-[11.5px] font-bold text-primary transition-colors group-hover/contoh:border-primary group-hover/contoh:bg-primary group-hover/contoh:text-primary-foreground @xl:px-2.5 @xl:py-1"><Images className="size-3.5" aria-hidden="true" />Contoh</span></button> : null}
+      </div>
+      <StorageSummary files={files} />
+      {tiles || (queue.length > 0 && files.length > 0) ? <div className="mt-2 flex flex-wrap gap-1.5">{tiles ? files.map((file) => thumb(file, 'size-14')) : null}{queue.map((item) => <QueuedMedia key={item.id} job={item} slotLabel={slot.label} className="size-14" />)}</div>
+        : queue.slice(1).length ? <div className="mt-2 flex flex-wrap gap-1.5">{queue.slice(1).map((item) => <QueuedMedia key={item.id} job={item} slotLabel={slot.label} className="size-14" />)}</div> : null}
+      {files.filter((file) => file.storage_state === 'move_failed').map((file) => <div key={file.id} className="mt-1 flex flex-wrap items-center gap-2 text-xs font-medium text-destructive">
+        <span className="min-w-0 flex-1">{file.storage_last_error || storageStateCopy.move_failed.label}</span>
+        {canRetryMove && <button type="button" className="inline-flex min-h-9 items-center gap-1 font-semibold text-primary underline-offset-4 hover:underline disabled:opacity-50" aria-label={`Coba pindahkan lagi ${file.original_filename}`} disabled={retryMove.isPending} onClick={() => { setMoveError(''); retryMove.mutate(file.id); }}><RefreshCw className="size-3.5" aria-hidden="true" />Coba lagi</button>}
+      </div>)}
+
+      {uploadError && <p role="alert" className="mt-1 text-sm text-destructive">{uploadError.file.name}: {uploadError.errorMessage ?? 'Foto belum dapat diunggah.'}</p>}
+      {fileError && <p role="alert" className="mt-1 text-sm text-destructive">{fileError}</p>}
+      {moveError && <p role="alert" className="mt-1 text-sm text-destructive">{moveError}</p>}
+      {remove.isError && <p role="alert" className="mt-1 text-sm text-destructive">{remove.error instanceof Error ? remove.error.message : 'Foto belum dapat dihapus.'}</p>}
+    </div>
+    <div className="col-start-2 mt-2 empty:hidden @xl:col-start-3 @xl:row-start-1 @xl:mt-0">
+      {fixable ? <>
+        <p className="text-xs font-semibold">Ganti foto revisi dari</p>
+        <div className="mt-1 flex gap-2">
+          {takesPhoto ? <button type="button" aria-label={`Ganti ${fixable.original_filename}`} className={cn(button, filled)} onClick={() => openCamera(fixable.id)}><Camera className="size-4" aria-hidden="true" />Kamera</button> : null}
+          {picksFile || !takesPhoto ? <button type="button" aria-label={takesPhoto ? `Ganti ${fixable.original_filename} dari galeri` : `Ganti ${fixable.original_filename}`} className={cn(button, takesPhoto ? outlined : filled)} onClick={() => { replaceRef.current = fixable.id; replaceInput.current?.click(); }}><ImagePlus className="size-4" aria-hidden="true" />Galeri</button> : null}
         </div>
-        <span className="text-[10px]">{remainingCapacity} lagi</span>
-      </div>}
-    </div>}
-    {files.filter((file) => file.id in flags).map((file) => <p key={file.id} className="flex items-start gap-1.5 text-xs font-medium text-destructive">
-      <CircleAlert className="mt-px size-3.5 shrink-0" aria-hidden="true" />Revisi pusat: {flags[file.id] || 'foto perlu diganti'}
-    </p>)}
+      </> : canAddMore ? <div role="group" aria-label={`${files.length + queue.length === 0 ? 'Unggah' : 'Tambah'} ${mediaLabel} ${slot.label}${files.length + queue.length === 0 ? ' melalui galeri' : ''}`} className="flex gap-2">
+        {takesPhoto ? <button type="button" aria-label="Buka kamera" className={cn(styles.captureControl, button, filled)} onClick={() => openCamera()}><Camera className="size-4" aria-hidden="true" />Kamera</button> : null}
+        {inputSource !== 'gallery' && allowsVideos ? <label className={cn(styles.captureControl, button, allowsImages ? outlined : filled)}><Video className="size-4" aria-hidden="true" />Rekam<input className="sr-only" aria-label="Rekam video" type="file" accept={videoAccept} capture="environment" onChange={(event) => { chooseMany(event.target.files, 'camera'); event.target.value = ''; }} /></label> : null}
+        {picksFile ? <label className={cn(styles.captureControl, button, takesPhoto || (inputSource !== 'gallery' && allowsVideos) ? outlined : filled)}><ImagePlus className="size-4" aria-hidden="true" />Galeri<input className="sr-only" aria-label="Pilih galeri" type="file" accept={acceptedTypes} multiple onChange={(event) => { chooseMany(event.target.files, 'gallery'); event.target.value = ''; }} /></label> : null}
+      </div> : canManage && single ? <div className="flex gap-2">
+        <button type="button" aria-label={`Foto ulang ${slot.label}`} className={cn(button, outlined)} onClick={() => replacePhoto(single.id)}><RefreshCw className="size-4" aria-hidden="true" />Ganti foto</button>
+        <button type="button" aria-label={`Hapus ${single.original_filename}`} title="Hapus foto" className={cn(styles.removeMedia, 'size-[38px]! rounded-lg! border! border-solid! border-input! bg-card! text-destructive! hover:bg-destructive/10!')} onClick={() => setDeleting(single)}><Trash2 className="size-4" aria-hidden="true" /></button>
+      </div> : null}
+    </div>
+    {actions ? <div className="col-span-full mt-2">{actions}</div> : null}
+
+    {dragging ? <div aria-hidden="true" className="pointer-events-none absolute inset-0 z-20 grid place-items-center rounded-xl border-2 border-dashed border-primary bg-secondary/95 text-sm font-bold text-primary"><span className="flex items-center gap-2"><UploadCloud className="size-5" />{dropReplaces ? 'Lepas untuk mengganti foto' : `Lepas ${mediaLabel} di sini`}</span></div> : null}
     <input ref={replaceInput} className="sr-only" aria-hidden="true" tabIndex={-1} type="file" accept={acceptedTypes} onChange={(event) => { chooseMany(event.target.files, 'gallery', replaceRef.current); replaceRef.current = null; event.target.value = ''; }} />
     <input ref={phoneCamera} className="sr-only" aria-hidden="true" tabIndex={-1} data-testid="phone-camera" type="file" accept={imageAccept} capture="environment" onChange={(event) => { void takePhonePhoto(event.target.files?.[0]); event.target.value = ''; }} />
-    {files.length > 0 && <StorageSummary files={files} />}
-    {files.filter((file) => file.storage_state === 'move_failed').map((file) => <div key={file.id} className="flex flex-wrap items-center gap-2 rounded-md bg-destructive/5 px-3 py-2 text-xs text-destructive">
-      <CircleAlert className="size-3.5 shrink-0" aria-hidden="true" />
-      <span className="min-w-0 flex-1">{file.original_filename}: {file.storage_last_error || storageStateCopy.move_failed.label}</span>
-      {canRetryMove && <button type="button" className="inline-flex min-h-11 items-center gap-1 font-medium text-primary underline-offset-4 hover:underline disabled:opacity-50" aria-label={`Coba pindahkan lagi ${file.original_filename}`} disabled={retryMove.isPending} onClick={() => { setMoveError(''); retryMove.mutate(file.id); }}><RefreshCw className="size-3.5" aria-hidden="true" />Coba lagi</button>}
-    </div>)}
-
-    {canAddMore && files.length + queue.length === 0 && <div
-      role="group"
-      aria-label={`Unggah ${mediaLabel} ${slot.label} melalui galeri`}
-      className={cn('flex flex-col items-center justify-center gap-3 rounded-lg border-2 border-dashed px-4 py-5 text-center transition-colors', dragging ? 'border-primary bg-primary/10' : 'border-border bg-muted/25')}
-      {...dropHandlers}
-    >
-      <UploadCloud className="size-6 text-muted-foreground" aria-hidden="true" />
-      <span className="text-xs text-muted-foreground">{inputSource === 'camera' ? `Ambil ${mediaLabel} dengan kamera` : `Ambil dengan kamera, pilih dari galeri, atau seret ${mediaLabel} ke sini`}</span>
-      <div className="flex flex-wrap justify-center gap-2">
-        {inputSource !== 'gallery' && allowsImages && <button type="button" className={cn(styles.captureControl, 'inline-flex h-11 cursor-pointer items-center gap-1.5 rounded-lg bg-primary px-4 text-sm font-medium text-primary-foreground transition-colors hover:bg-primary/90')} onClick={() => openCamera()}><Camera className="size-4" aria-hidden="true" />Buka kamera</button>}
-        {inputSource !== 'gallery' && allowsVideos && <label className={cn(styles.captureControl, 'inline-flex h-11 cursor-pointer items-center gap-1.5 rounded-lg border border-border bg-background px-3 text-sm font-medium transition-colors hover:bg-muted')}><Video className="size-4" aria-hidden="true" />Rekam video<input className="sr-only" aria-label="Rekam video" type="file" accept={videoAccept} capture="environment" onChange={(event) => { chooseMany(event.target.files, 'camera'); event.target.value = ''; }} /></label>}
-        {inputSource !== 'camera' && <label className={cn(styles.captureControl, 'inline-flex h-11 cursor-pointer items-center gap-1.5 rounded-lg border border-border bg-background px-3 text-sm font-medium transition-colors hover:bg-muted')}><ImagePlus className="size-4" aria-hidden="true" />Pilih galeri<input className="sr-only" aria-label="Pilih galeri" type="file" accept={acceptedTypes} multiple onChange={(event) => { chooseMany(event.target.files, 'gallery'); event.target.value = ''; }} /></label>}
-      </div>
-    </div>}
-    {uploadError && <p role="alert" className="text-sm text-destructive">{uploadError.file.name}: {uploadError.errorMessage ?? 'Foto belum dapat diunggah.'}</p>}
-    {fileError && <p role="alert" className="text-sm text-destructive">{fileError}</p>}
-    {moveError && <p role="alert" className="text-sm text-destructive">{moveError}</p>}
-    {actions}
     {cameraOpen && <Suspense fallback={null}><WatermarkCamera title={slot.label} programId={programId} watermark={false} onCapture={capturePhoto} onClose={() => { replaceRef.current = null; setCameraOpen(false); }} /></Suspense>}
-    {example && <SlotExampleDialog label={slot.label} example={example} open={exampleOpen} onOpenChange={setExampleOpen} />}
-    <MediaPreviewDialog items={files.map((mediaFile) => ({ id: mediaFile.id, url: mediaFile.content_url, title: mediaFile.original_filename, mediaType: mediaFile.mime_type.startsWith('video/') ? 'video' : 'image' }))} index={previewIndex} onIndexChange={setPreviewIndex} />
+    {example ? <MediaPreviewDialog items={[{ id: 'contoh', url: example.image_url, title: `Contoh foto ${slot.label}`, heading: slot.label, kicker: 'Contoh foto' }]} index={exampleOpen ? 0 : null} onIndexChange={(i) => setExampleOpen(i !== null)} caption={example.caption}
+      action={canAddMore ? { label: takesPhoto ? 'Ambil foto sekarang' : 'Pilih foto', run: () => { setExampleOpen(false); capture.current(); } } : undefined} /> : null}
+    <MediaPreviewDialog items={files.map((file) => ({ id: file.id, url: file.content_url, title: file.original_filename, heading: slot.label, kicker: [file.captured_at ? new Date(file.captured_at).toLocaleString('id-ID', { dateStyle: 'medium', timeStyle: 'short' }) : '', file.source === 'camera' ? 'Kamera' : file.source === 'gallery' ? 'Galeri' : '', file.latitude != null ? 'GPS' : ''].filter(Boolean).join(' · '), mediaType: file.mime_type.startsWith('video/') ? 'video' : 'image' }))} index={previewIndex} onIndexChange={setPreviewIndex} details={previewLines} />
+    <AlertDialog open={deleting !== null} onOpenChange={(open) => { if (!open) setDeleting(null); }}><AlertDialogContent>
+      <AlertDialogHeader><AlertDialogTitle>Hapus foto?</AlertDialogTitle><AlertDialogDescription>Foto &quot;{slot.label}&quot; akan dihapus dari server.</AlertDialogDescription></AlertDialogHeader>
+      <div className="grid grid-cols-2 gap-2"><Button type="button" variant="outline" onClick={() => setDeleting(null)}>Batal</Button><Button type="button" variant="destructive" onClick={() => { if (deleting) remove.mutate(deleting.id); setDeleting(null); }}>Hapus</Button></div>
+    </AlertDialogContent></AlertDialog>
   </article>;
 }
 
-/** The reference photo for the slot: the angle and framing officers should copy. */
-function SlotExampleDialog({ label, example, open, onOpenChange }: { label: string; example: SlotExample; open: boolean; onOpenChange: (open: boolean) => void }) {
-  return <Dialog open={open} onOpenChange={onOpenChange}>
-    <DialogContent className="max-w-lg gap-3">
-      <DialogHeader>
-        <DialogTitle>Contoh foto</DialogTitle>
-        <DialogDescription>{label}</DialogDescription>
-      </DialogHeader>
-      <img src={example.image_url} alt={`Contoh foto ${label}`} className="max-h-[65vh] w-full rounded-lg border bg-muted object-contain" />
-      {example.caption && <p className="whitespace-pre-line text-sm">{example.caption}</p>}
-    </DialogContent>
-  </Dialog>;
-}
-
-/** Where a photo is: a small corner mark, the words are in the title and the summary below. */
+/** Where a photo is: a small corner mark, the words are in the title and the summary. */
 function StorageBadge({ state }: { state: MediaStorageState }) {
   const copy = storageStateCopy[state];
   const [Icon, tone] = state === 'final' ? [CheckCircle2, 'bg-primary text-primary-foreground'] : state === 'move_failed' ? [CircleAlert, 'bg-destructive text-white'] : [Clock3, 'bg-amber-500 text-white'];
-  return <span title={copy.detail ? `${copy.label} · ${copy.detail}` : copy.label} className={cn('pointer-events-none absolute bottom-1 left-1 z-10 grid size-5 place-items-center rounded-full shadow-sm', tone)}>
-    <Icon className="size-3" aria-hidden="true" /><span className="sr-only">{copy.label}</span>
+  return <span title={copy.detail ? `${copy.label} · ${copy.detail}` : copy.label} className={cn('pointer-events-none absolute bottom-0.5 left-0.5 z-10 grid size-4 place-items-center rounded-full shadow-sm', tone)}>
+    <Icon className="size-2.5" aria-hidden="true" /><span className="sr-only">{copy.label}</span>
   </span>;
 }
 
-/** One line for the slot instead of a caption under every photo. */
+/** Said only while the photos are not in their final folder yet. */
 function StorageSummary({ files }: { files: MediaFile[] }) {
-  const counts = files.reduce<Record<string, number>>((acc, file) => ({ ...acc, [file.storage_state]: (acc[file.storage_state] ?? 0) + 1 }), {});
-  if (counts.final === files.length) return <p className="flex items-center gap-1 text-xs text-muted-foreground"><CheckCircle2 className="size-3.5 text-primary" aria-hidden="true" />{storageStateCopy.final.label}</p>;
-  const waiting = (counts.staging ?? 0) + (counts.moving ?? 0);
-  if (!waiting) return null;
-  return <p className="flex items-center gap-1 text-xs text-muted-foreground"><Clock3 className="size-3.5 text-amber-500" aria-hidden="true" />{counts.moving ? storageStateCopy.moving.label : `${storageStateCopy.staging.label} · ${storageStateCopy.staging.detail}`}</p>;
+  if (files.some((file) => file.storage_state === 'moving')) return <p className="mt-1 text-[11.5px] text-muted-foreground">{storageStateCopy.moving.label}</p>;
+  if (files.some((file) => file.storage_state === 'staging')) return <p className="mt-1 text-[11.5px] text-muted-foreground">{`${storageStateCopy.staging.label} · ${storageStateCopy.staging.detail}`}</p>;
+  return null;
 }
 
-function QueuedMedia({ job, slotLabel }: { job: UploadJob; slotLabel: string }) {
+function QueuedMedia({ job, slotLabel, className }: { job: UploadJob; slotLabel: string; className: string }) {
   const previewURL = useObjectURL(job.file);
-  return <figure className="relative aspect-square overflow-hidden rounded-lg border bg-muted">
+  return <figure className={cn('relative shrink-0 overflow-hidden rounded-[10px] bg-muted', className)}>
     {previewURL && (acceptedVideoTypes.has(job.file.type) ? <video src={previewURL} aria-label={`Preview ${slotLabel}`} preload="metadata" className="size-full object-cover opacity-50" /> : <img src={previewURL} alt={`Preview ${slotLabel}`} className="size-full object-cover opacity-50" />)}
-    <div className="absolute inset-0 flex flex-col items-center justify-center gap-1 bg-black/40 text-center text-white">
-      {job.status === 'uploading' && <UploadCloud className="size-5 animate-pulse" aria-hidden="true" />}
-      <span className="text-[10px] font-medium">{job.status === 'error' ? (job.autoRetry ? 'Gagal, dicoba lagi otomatis' : 'Upload gagal') : job.status === 'uploading' ? `${job.progress}%` : 'Menunggu antrian...'}</span>
+    <div className="absolute inset-0 flex flex-col items-center justify-center bg-black/50 text-center text-white *:[button]:size-7!">
+      <span className="px-0.5 text-[10px] leading-tight font-medium">{job.status === 'error' ? (job.autoRetry ? 'Dicoba lagi' : 'Gagal') : job.status === 'uploading' ? `${job.progress}%` : 'Antre'}</span>
       {job.status !== 'error' && <button className={styles.removeMedia} type="button" aria-label="Batalkan unggahan" title="Batalkan unggahan" onClick={() => uploadQueue.cancel(job.id)}><X className="size-4" /></button>}
-      {job.status === 'error' && <div className="flex items-center gap-1">
+      {job.status === 'error' && <div className="flex items-center *:size-7!">
         <button className={styles.removeMedia} type="button" aria-label="Coba unggah lagi" title="Coba unggah lagi" onClick={() => uploadQueue.retry(job.id)}><RefreshCw className="size-4" /></button>
         <button className={styles.removeMedia} type="button" aria-label="Batalkan unggahan" title="Batalkan unggahan" onClick={() => uploadQueue.cancel(job.id)}><X className="size-4" /></button>
       </div>}

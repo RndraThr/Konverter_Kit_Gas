@@ -1,6 +1,6 @@
 import { expect, test } from 'vitest';
 import { mergeReads } from './ktpReader';
-import { farmerOf, ktpOf, nikIn, occupationIn, parseKtp, parseKtps, recipientFarmer, type KtpLine, type KtpText } from './ktpText';
+import { farmerOf, nikIn, occupationIn, parseKtp, parseKtps, type KtpLine, type KtpText } from './ktpText';
 
 // Invented people; the layout is the one of a KTP.
 const at = (text: string, left: number, top: number, width = 300): KtpLine => ({ text, left, top, right: left + width, bottom: top + 30 });
@@ -33,14 +33,7 @@ test('occupations: a farm labourer is no farmer, a fisherman is for the officer'
   expect([farmerOf('PETANI/PEKEBUN'), farmerOf('BURUH TANI/PERKEBUNAN'), farmerOf('NELAYAN/PERIKANAN'), farmerOf('')]).toEqual([true, false, null, null]);
 });
 
-test('only the card of the recipient answers for them', () => {
-  const other: KtpText = { ...whole, nik: '3507014506850002', occupation: 'WIRASWASTA' };
-  expect(recipientFarmer([whole], undefined, false)).toBe(true);
-  expect(recipientFarmer([whole, other], undefined, false)).toBeNull();
-  expect(recipientFarmer([other], undefined, true)).toBeNull();
-  expect(recipientFarmer([other, whole], whole.nik, true)).toBe(true);
-  expect(recipientFarmer([other], whole.nik, false)).toBeNull();
-  expect(ktpOf([whole, other])).toBeUndefined();
+test('a photo without a KTP has none', () => {
   expect(parseKtps([at('NOMOR URUT', 0, 0)])).toEqual([]);
 });
 

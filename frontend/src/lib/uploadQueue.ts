@@ -1,5 +1,8 @@
 import { useEffect, useRef, useSyncExternalStore } from 'react';
 import { ApiError } from './api';
+import { documentOnServer, askToStay } from './offline/offline';
+import { sendRequest } from './api';
+import { PRACTICE, practisePhoto } from './offline/practice';
 import { uploadRequest } from './upload';
 
 // Antrian unggah dokumentasi (foto/video) tingkat aplikasi. Berkas yang dipilih
@@ -11,8 +14,11 @@ import { uploadRequest } from './upload';
 // dipakai bergantian, berkas akun lain tidak pernah ditampilkan atau diunggah
 // dengan sesi akun yang sedang masuk.
 
+export type UploadPlace = { schedule: string; number: number; code: string };
+const samePlace = (a?: UploadPlace, b?: UploadPlace) => Boolean(a && b) && a!.schedule === b!.schedule && a!.number === b!.number && a!.code === b!.code;
+
 export type UploadTarget =
-  | { kind: 'distribution-slot'; slotId: string }
+  | { kind: 'distribution-slot'; slotId: string; /** Where it belongs, also before the server made the slot. */ place?: UploadPlace }
   | { kind: 'activity'; programId: string; regencyId: string; activityType: string };
 
 export type UploadJobStatus = 'queued' | 'uploading' | 'error';
@@ -33,6 +39,8 @@ export type UploadJob = {
   errorMessage?: string;
   /** Kegagalan jaringan atau server sibuk: dicoba lagi otomatis. */
   autoRetry?: boolean;
+  /** Pernah dikirim: jawabannya mungkin hilang di jalan. */
+  tried?: boolean;
 };
 
 export type NewUploadJob = Pick<UploadJob, 'target' | 'label' | 'fields' | 'file'>;
@@ -60,6 +68,9 @@ type ChannelMessage =
 const DB_NAME = 'konkit-upload-queue';
 const STORE = 'jobs';
 const LOCK_NAME = 'konkit-upload-queue';
+/** Berkas yang menunggu tidak boleh memenuhi perangkat. */
+export const MAX_QUEUE_BYTES = 300 * 1024 * 1024;
+const MIN_FREE_BYTES = 50 * 1024 * 1024;
 const AUTO_RETRY_MS = 15_000;
 const RETRYABLE_STATUSES = new Set([0, 408, 429, 502, 503, 504]);
 
@@ -70,7 +81,7 @@ export function uploadPath(target: UploadTarget) {
 }
 
 export function sameTarget(a: UploadTarget, b: UploadTarget) {
-  if (a.kind === 'distribution-slot' && b.kind === 'distribution-slot') return a.slotId === b.slotId;
+  if (a.kind === 'distribution-slot' && b.kind === 'distribution-slot') return a.slotId === b.slotId || samePlace(a.place, b.place);
   if (a.kind === 'activity' && b.kind === 'activity') return a.programId === b.programId && a.regencyId === b.regencyId && a.activityType === b.activityType;
   return false;
 }
@@ -149,6 +160,7 @@ class UploadQueue {
       void this.persist({ ...active, status: 'queued', progress: 0 });
     }
     this.setJobs(this.jobs);
+    this.waitAgain();
     this.pump();
   }
 
@@ -170,6 +182,7 @@ class UploadQueue {
         this.channel.onmessage = (event: MessageEvent<ChannelMessage>) => this.handleMessage(event.data);
       }
       await this.reload();
+      void this.measure();
       if (typeof window !== 'undefined') window.addEventListener('online', this.retryWaiting);
       this.acquireLeadership();
     });
@@ -180,11 +193,34 @@ class UploadQueue {
     // createdAt selalu naik agar urutan antrian tetap sama setelah dimuat dari IndexedDB.
     const createdAt = Math.max(Date.now(), ...this.jobs.map((item) => item.createdAt + 1));
     const job: UploadJob = { ...input, id: crypto.randomUUID(), ownerId: this.owner, createdAt, status: 'queued', progress: 0 };
+    if (input.target.kind === 'distribution-slot' && input.target.place?.schedule === PRACTICE) {
+      const { code } = input.target.place;
+      setTimeout(() => { const response = { data: practisePhoto(code, job.file) }; this.completionListeners.forEach((listener) => listener({ job, response })); }, 400);
+      return job;
+    }
     this.unsaved.add(job.id);
     this.setJobs([...this.jobs, job]);
     void this.persist(job).then(() => { this.unsaved.delete(job.id); this.broadcast({ type: 'changed' }); this.pump(); });
     this.pump();
+    void this.measure();
+    void askToStay();
     return job;
+  }
+
+  private freeBytes = Infinity;
+  private async measure() {
+    try {
+      const { quota = 0, usage = 0 } = await navigator.storage.estimate();
+      this.freeBytes = quota ? quota - usage : Infinity;
+    } catch { this.freeBytes = Infinity; }
+  }
+
+  /** Alasan berkas sebesar ini tidak bisa ditampung lagi; kosong bila bisa. */
+  refuses(bytes: number): string {
+    const waiting = this.jobs.reduce((sum, job) => sum + job.file.size, 0);
+    if (waiting + bytes > MAX_QUEUE_BYTES) return 'Antrean foto sudah 300 MB. Cari sinyal dulu agar foto terkirim.';
+    if (this.freeBytes - bytes < MIN_FREE_BYTES) return 'Penyimpanan HP hampir penuh. Kosongkan ruang atau cari sinyal dulu.';
+    return '';
   }
 
   retry(id: string) {
@@ -299,6 +335,7 @@ class UploadQueue {
   private becomeLeader() {
     this.leader = true;
     this.setJobs(this.jobs.map((item) => item.status === 'uploading' && this.active?.id !== item.id ? { ...item, status: 'queued', progress: 0 } : item));
+    this.waitAgain();
     this.pump();
   }
 
@@ -311,6 +348,14 @@ class UploadQueue {
   private broadcast(message: ChannelMessage) {
     try { this.channel?.postMessage(message); } catch { /* tab lain tidak wajib menerima */ }
   }
+
+  /** Yang gagal karena sinyal sebelum halaman dimuat ulang tetap dicoba lagi. */
+  private waitAgain() {
+    if (this.jobs.some((item) => item.status === 'error' && item.autoRetry && item.ownerId === this.owner)) this.scheduleAutoRetry();
+  }
+
+  /** Sinyal kembali: tidak menunggu giliran berikutnya. */
+  signalBack() { this.retryWaiting(); }
 
   private retryWaiting = () => {
     let requeued = false;
@@ -325,6 +370,23 @@ class UploadQueue {
     this.retryTimer = setTimeout(() => { this.retryTimer = null; this.retryWaiting(); }, AUTO_RETRY_MS);
   }
 
+  // Tujuan sebenarnya. Slot yang dibuat tanpa sinyal dicari dulu di server, dan
+  // berkas yang pernah dikirim tidak dikirim dua kali bila ternyata sudah sampai.
+  private async destination(job: UploadJob, tried: boolean): Promise<{ target: UploadTarget } | { stored: unknown }> {
+    const { target } = job;
+    if (target.kind !== 'distribution-slot' || !target.place || (!tried && !target.slotId.startsWith('local:'))) return { target };
+    const { schedule, number, code } = target.place;
+    const found = await documentOnServer(schedule, number, code, sendRequest);
+    if (found === 'waiting') {
+      if (target.slotId.startsWith('local:')) throw new ApiError(0, 'waiting', 'Menunggu isian nomor bagi terkirim.');
+      return { target };
+    }
+    if (!found?.id) throw new ApiError(404, 'slot_missing', 'Slot foto ini sudah tidak ada.');
+    const captured = job.fields.find(([key]) => key === 'captured_at')?.[1];
+    const same = found.files?.find((file) => file.byte_size === job.file.size && file.original_filename === job.file.name && (!captured || !file.captured_at || Math.abs(Date.parse(file.captured_at) - Date.parse(captured)) < 1000));
+    return same ? { stored: { data: same } } : { target: { ...target, slotId: found.id } };
+  }
+
   private pump() {
     if (!this.leader || this.active) return;
     const next = this.jobs.find((item) => item.status === 'queued' && item.ownerId === this.owner);
@@ -332,12 +394,13 @@ class UploadQueue {
     const controller = new AbortController();
     const generation = this.generation;
     this.active = { id: next.id, controller };
-    this.update(next.id, { status: 'uploading', progress: 0, errorMessage: undefined });
+    const tried = next.tried === true;
+    this.update(next.id, { status: 'uploading', progress: 0, errorMessage: undefined, tried: true });
     const body = new FormData();
     next.fields.forEach(([key, value]) => body.set(key, value));
     body.set('file', next.file);
     let lastBroadcast = 0;
-    uploadRequest<unknown>(uploadPath(next.target), body, {
+    this.destination(next, tried).then((to) => 'stored' in to ? to.stored : uploadRequest<unknown>(uploadPath(to.target), body, {
       signal: controller.signal,
       onProgress: (progress) => {
         if (this.active?.id !== next.id) return;
@@ -345,7 +408,7 @@ class UploadQueue {
         const now = Date.now();
         if (now - lastBroadcast > 500 || progress === 100) { lastBroadcast = now; this.broadcast({ type: 'progress', id: next.id, progress }); }
       },
-    }).then((response) => {
+    })).then((response) => {
       if (generation !== this.generation || this.active?.id !== next.id) return;
       this.active = null;
       this.setJobs(this.jobs.filter((item) => item.id !== next.id));

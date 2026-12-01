@@ -674,6 +674,11 @@ func (r *Repository) getSlotByID(ctx context.Context, id string) (DistributionSl
 	if slot.Confirmation, err = r.confirmation(ctx, id); err != nil {
 		return DistributionSlot{}, err
 	}
+	if said(slot.Confirmation.Substitute) {
+		if slot.SubstituteFor, err = r.substituteFor(ctx, id); err != nil {
+			return DistributionSlot{}, err
+		}
+	}
 	if slot.RevisionFlags, err = r.revisionFlags(ctx, id); err != nil {
 		return DistributionSlot{}, err
 	}
@@ -1059,6 +1064,8 @@ func (r *Repository) ListSlotCatalog(ctx context.Context, scheduleID string, sco
 			) AS documentation_complete,
 			ds.needs_recompletion,
 			`+OpenRevisionSQL+` AS revision_open,
+			ds.status='open' AND EXISTS(SELECT 1 FROM documentation_slots dcs JOIN media_files m ON m.documentation_slot_id=dcs.id AND m.status='accepted'
+				WHERE dcs.distribution_slot_id=ds.id AND dcs.stage<>'mesin') AS unlinked,
 			GREATEST(
 				ds.updated_at,
 				(SELECT max(dcs.updated_at) FROM documentation_slots dcs WHERE dcs.distribution_slot_id = ds.id),
@@ -1078,7 +1085,7 @@ func (r *Repository) ListSlotCatalog(ctx context.Context, scheduleID string, sco
 	entries := []SlotCatalogEntry{}
 	for rows.Next() {
 		var entry SlotCatalogEntry
-		if err := rows.Scan(&entry.SlotNumber, &entry.Status, &entry.DocumentationComplete, &entry.NeedsRecompletion, &entry.RevisionOpen, &entry.LastActivityAt); err != nil {
+		if err := rows.Scan(&entry.SlotNumber, &entry.Status, &entry.DocumentationComplete, &entry.NeedsRecompletion, &entry.RevisionOpen, &entry.Unlinked, &entry.LastActivityAt); err != nil {
 			return nil, fmt.Errorf("scan slot catalog entry: %w", err)
 		}
 		entries = append(entries, entry)
@@ -1224,6 +1231,36 @@ func (r *Repository) SuggestCandidates(ctx context.Context, scheduleID, query st
 		return nil, fmt.Errorf("suggest candidates: %w", err)
 	}
 	return items, nil
+}
+
+// InactiveCandidates finds replaced and cancelled recipients by NIK prefix or
+// name: nobody is found twice, and a wrong cancellation can be taken back.
+func (r *Repository) InactiveCandidates(ctx context.Context, scheduleID, query string, limit int, scope auth.RegencyScope) ([]CandidateMatch, error) {
+	rows, err := r.pool.Query(ctx, `
+		SELECT pa.id::text, p.full_name, COALESCE(p.nik,''), COALESCE(p.address,''), COALESCE(p.village,''), COALESCE(p.district,''), cn.program_type, pa.status
+		FROM package_allocations pa
+		JOIN candidate_nominations cn ON cn.id = pa.nomination_id
+		JOIN program_schedules ps ON ps.id = pa.schedule_id
+		JOIN people p ON p.id = cn.person_id
+		WHERE pa.schedule_id = $1 AND CASE WHEN $2 ~ '[A-Z]' THEN strpos(upper(p.full_name), $2) > 0 ELSE p.nik LIKE $2 || '%' END
+			AND pa.distribution_number IS NULL AND pa.status IN ('replaced','cancelled')
+			AND ($3 OR ps.regency_id::text = ANY($4))
+		ORDER BY p.full_name
+		LIMIT $5
+	`, scheduleID, query, scope.Unrestricted, scope.RegencyIDs, limit)
+	if err != nil {
+		return nil, fmt.Errorf("find inactive candidates: %w", err)
+	}
+	defer rows.Close()
+	items := []CandidateMatch{}
+	for rows.Next() {
+		var c CandidateMatch
+		if err := rows.Scan(&c.AllocationID, &c.FullName, &c.NIK, &c.Address, &c.Village, &c.District, &c.ProgramType, &c.AllocationStatus); err != nil {
+			return nil, fmt.Errorf("scan inactive candidate: %w", err)
+		}
+		items = append(items, c)
+	}
+	return items, rows.Err()
 }
 
 // LookupCandidate classifies a single NIK so the interface can explain an empty suggestion list
@@ -1423,10 +1460,18 @@ func (r *Repository) linkSlot(ctx context.Context, tx pgx.Tx, actor auth.Princip
 	metadata := map[string]any{"slot_number": input.SlotNumber}
 	var candidate lockedCandidate
 	var err error
+	// Before anything is corrected: given back if they are the wrong person.
+	var origin recipientOrigin
 	if input.AllocationID != "" {
+		if origin, err = readOrigin(ctx, tx, input.AllocationID); err != nil {
+			return "", err
+		}
 		candidate, err = correctCandidate(ctx, tx, input, metadata)
 	} else {
 		candidate, err = lockCandidateByNIK(ctx, tx, input.ScheduleID, input.NIK)
+		if err == nil {
+			origin, err = readOrigin(ctx, tx, candidate.AllocationID)
+		}
 	}
 	if err != nil {
 		return "", err
@@ -1467,6 +1512,9 @@ func (r *Repository) linkSlot(ctx context.Context, tx pgx.Tx, actor auth.Princip
 	}
 	if _, err := tx.Exec(ctx, `UPDATE distribution_slots SET allocation_id=$2, recipient_person_id=$3, status='linked', substitute=CASE WHEN substitute THEN NULL ELSE substitute END, updated_at=now() WHERE id=$1`, slotID, allocationID, personID); err != nil {
 		return "", fmt.Errorf("link distribution slot: %w", err)
+	}
+	if err := saveOrigin(ctx, tx, slotID, origin); err != nil {
+		return "", err
 	}
 	if err := r.queueMediaMovesForSlot(ctx, tx, slotID); err != nil {
 		return "", err
@@ -1628,6 +1676,10 @@ func (r *Repository) replaceRecipient(ctx context.Context, tx pgx.Tx, actor auth
 	if err := previousReceiptError(ctx, tx, newPersonID, slotID); err != nil {
 		return "", err
 	}
+	newOrigin, err := readOrigin(ctx, tx, newAllocationID)
+	if err != nil {
+		return "", err
+	}
 	if err := updateRecipientDetails(ctx, tx, newPersonID, programType, input.Address, input.Village, input.District, input.PhoneNumber, input.SectorIdentifier); err != nil {
 		return "", err
 	}
@@ -1643,11 +1695,24 @@ func (r *Repository) replaceRecipient(ctx context.Context, tx pgx.Tx, actor auth
 	if _, err := tx.Exec(ctx, `UPDATE distribution_slots SET allocation_id=$2,recipient_person_id=$3,updated_at=now() WHERE id=$1`, slotID, newAllocationID, newPersonID); err != nil {
 		return "", fmt.Errorf("replace slot recipient: %w", err)
 	}
+	if err := saveOrigin(ctx, tx, slotID, newOrigin); err != nil {
+		return "", err
+	}
 	// A substitute picked wrong and corrected is still a substitute.
 	if err := resetConfirmation(ctx, tx, slotID, input.Substitute || said(before.Substitute)); err != nil {
 		return "", err
 	}
-	if _, err := tx.Exec(ctx, `
+	// The wrong substitute was picked: the right one stands in for the same
+	// recipient, and the wrong one is as before.
+	corrected := false
+	if said(before.Substitute) && !input.Substitute {
+		if corrected, err = correctSubstitute(ctx, tx, slotID, *oldAllocationID, newAllocationID, newPersonID, origin); err != nil {
+			return "", err
+		}
+	}
+	if corrected {
+		// Recorded already.
+	} else if _, err := tx.Exec(ctx, `
 		INSERT INTO recipient_replacements(distribution_slot_id,old_allocation_id,old_person_id,new_allocation_id,new_person_id,origin,reason,replaced_by)
 		VALUES($1,$2,$3,$4,$5,$6,$7,NULLIF($8,'')::uuid)
 	`, slotID, *oldAllocationID, *oldPersonID, newAllocationID, newPersonID, origin, reason, actor.UserID); err != nil {
