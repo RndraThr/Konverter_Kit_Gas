@@ -1,6 +1,7 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
+import { toast } from 'sonner';
 import { MemoryRouter } from 'react-router-dom';
 import { beforeEach, afterEach, expect, test, vi } from 'vitest';
 import { apiRequest } from '../../lib/api';
@@ -91,6 +92,7 @@ function renderPage(path: string, permissions = ['monitoring.view', 'monitoring.
   // The photo checks made during the test, by slot, as the server would keep them.
   const reviews: Record<number, Record<string, MediaReview>> = {};
   const activityReviews: Record<string, MediaReview> = {};
+  const removedActivity = new Set<string>();
   const baReviews: Record<string, MediaReview> = {};
   const check = (slot: number, ids: string[], status: MediaReview['status']) => {
     reviews[slot] = { ...reviews[slot], ...Object.fromEntries(ids.map((id) => [id, { status, reason: '', reviewed_by: 'Rendra', reviewed_at: '2026-11-20T05:00:00Z' }])) };
@@ -133,12 +135,18 @@ function renderPage(path: string, permissions = ['monitoring.view', 'monitoring.
       keys.forEach((key) => { baReviews[key] = { status: body.keys ? 'approved' : 'rejected', reason: '', reviewed_by: 'Rendra', reviewed_at: '2026-11-28T05:00:00Z' }; });
       return Promise.resolve({ data: { saved: true } });
     }
-    if (url.startsWith('/api/v1/monitoring/activities/album')) return Promise.resolve({ data: { ...album, photos: album.photos.map((p) => ({ ...p, review: activityReviews[p.id] ?? null })) } });
+    if (url.startsWith('/api/v1/monitoring/activities/album')) return Promise.resolve({ data: { ...album, photos: album.photos.filter((p) => !removedActivity.has(p.id)).map((p) => ({ ...p, review: activityReviews[p.id] ?? null })) } });
     if (url === '/api/v1/monitoring/activities/approve' || url === '/api/v1/monitoring/activities/revision') {
       const body = JSON.parse(init!.body as string);
       const ids: string[] = body.media_ids ?? body.flags.map((f: { media_id: string }) => f.media_id);
       ids.forEach((id) => { activityReviews[id] = { status: body.flags ? 'rejected' : 'approved', reason: '', reviewed_by: 'Rendra', reviewed_at: '2026-11-20T05:00:00Z' }; });
-      return Promise.resolve({ data: { ...album, photos: album.photos.map((p) => ({ ...p, review: activityReviews[p.id] ?? null })) } });
+      return Promise.resolve({ data: { ...album, photos: album.photos.filter((p) => !removedActivity.has(p.id)).map((p) => ({ ...p, review: activityReviews[p.id] ?? null })) } });
+    }
+    const change = /activities\/media-(remove|restore)$/.exec(url);
+    if (change) {
+      const { media_id } = JSON.parse(init!.body as string);
+      if (change[1] === 'remove') removedActivity.add(media_id); else removedActivity.delete(media_id);
+      return Promise.resolve({ data: { ...album, photos: album.photos.filter((p) => !removedActivity.has(p.id)) } });
     }
     return Promise.reject(new Error(`Unexpected request: ${url}`));
   });
@@ -551,4 +559,37 @@ test('checks the signed BA of a kabupaten: approves one day, sends the other bac
   await waitFor(() => expect(calls.some((c) => c.path === '/api/v1/monitoring/ba/revision')).toBe(true));
   expect(JSON.parse(calls.find((c) => c.path === '/api/v1/monitoring/ba/revision')!.init!.body as string))
     .toEqual({ schedule_id: 's1', flags: [{ key: 'wet:dp3:2026-11-29', reason: 'Stempel belum ada' }], note: '' });
+});
+
+test('an admin removes an activity photo after a question, and can undo it', async () => {
+  const said = vi.spyOn(toast, 'success');
+  const calls = renderPage('/monitoring-distribusi?tab=kegiatan&schedule=s1&activity=rakor');
+  const sent = (action: string) => calls.filter((c) => c.path === `/api/v1/monitoring/activities/media-${action}`).map((c) => JSON.parse(c.init!.body as string));
+  const body = { schedule_id: 's1', activity_type: 'rakor', media_id: 'rk1' };
+  expect(await screen.findByAltText('RAKOR rk1')).toBeVisible();
+  // Asked first; Esc leaves it.
+  fireEvent.keyDown(window, { key: 'Delete' });
+  expect(screen.getByRole('alertdialog', { name: 'Konfirmasi hapus foto' })).toBeVisible();
+  fireEvent.keyDown(window, { key: 'Escape' });
+  expect(screen.queryByRole('alertdialog')).toBeNull();
+  expect(sent('remove')).toEqual([]);
+  await userEvent.click(screen.getByRole('button', { name: 'Hapus foto' }));
+  await userEvent.click(screen.getByRole('button', { name: /^Hapus Enter$/ }));
+  await waitFor(() => expect(sent('remove')).toEqual([body]));
+  expect(await screen.findByAltText('RAKOR rk2')).toBeVisible();
+  expect(screen.queryByAltText('RAKOR rk1')).toBeNull();
+  const last = said.mock.calls.at(-1)!;
+  expect(last[0]).toBe('Foto dihapus');
+  act(() => { (last[1] as unknown as { action: { onClick: () => void } }).action.onClick(); });
+  await waitFor(() => expect(sent('restore')).toEqual([body]));
+  expect(await screen.findByAltText('RAKOR rk1')).toBeVisible();
+});
+
+test('a reviewer who is not an admin cannot remove an activity photo', async () => {
+  const calls = renderPage('/monitoring-distribusi?tab=kegiatan&schedule=s1&activity=rakor', ['monitoring.view', 'monitoring.review']);
+  expect(await screen.findByAltText('RAKOR rk1')).toBeVisible();
+  expect(screen.queryByRole('button', { name: 'Hapus foto' })).toBeNull();
+  fireEvent.keyDown(window, { key: 'Delete' });
+  expect(screen.queryByRole('alertdialog')).toBeNull();
+  expect(calls.some((c) => c.path.includes('media-remove'))).toBe(false);
 });

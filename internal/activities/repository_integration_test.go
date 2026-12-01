@@ -254,3 +254,46 @@ func TestInsertDokumenPendukungDocumentRow(t *testing.T) {
 		t.Fatalf("fetched = %+v, want round-trip of created row", fetched)
 	}
 }
+
+func TestKnownFindsOnlyTheUploadersOwnActiveFile(t *testing.T) {
+	pool := activitiesIntegrationPool(t)
+	repo := NewRepository(pool)
+	ctx := context.Background()
+	fixture := seedActivityFixture(t, pool)
+	actor := auth.Principal{UserID: fixture.actorUserID}
+	all := auth.RegencyScope{Unrestricted: true}
+	var program string
+	must(t, pool.QueryRow(ctx, `INSERT INTO programs(code,name,program_type,fiscal_year,status) VALUES('KNOWN-TEST','Known Test','farmer',2099,'active') RETURNING id::text`).Scan(&program))
+	t.Cleanup(func() {
+		_, _ = pool.Exec(context.Background(), `DELETE FROM activity_media WHERE program_id = $1`, program)
+		_, _ = pool.Exec(context.Background(), `DELETE FROM programs WHERE id = $1`, program)
+	})
+	created, err := repo.Insert(ctx, actor, insertInput{
+		ProgramID: program, RegencyID: fixture.inScopeRegencyID, ActivityType: "rakor", StorageKey: "known-1", DisplayName: "known", OriginalFilename: "v.mp4",
+		MediaType: "video", MimeType: "video/mp4", ByteSize: 10, Checksum: "known-checksum", Source: "camera",
+	}, auth.ClientMeta{})
+	must(t, err)
+	find := func(user, kind, checksum string, scope auth.RegencyScope) error {
+		item, err := repo.Known(ctx, auth.Principal{UserID: user}, program, fixture.inScopeRegencyID, kind, checksum, scope)
+		if err == nil && item.ID != created.ID {
+			t.Fatalf("found %s", item.ID)
+		}
+		return err
+	}
+	must(t, find(actor.UserID, "rakor", "known-checksum", all))
+	for name, err := range map[string]error{
+		"other user":    find("00000000-0000-0000-0000-000000000000", "rakor", "known-checksum", all),
+		"other album":   find(actor.UserID, "training_100", "known-checksum", all),
+		"other content": find(actor.UserID, "rakor", "x", all),
+		"other scope":   find(actor.UserID, "rakor", "known-checksum", auth.RegencyScope{RegencyIDs: []string{fixture.outOfScopeRegencyID}}),
+	} {
+		if !errors.Is(err, ErrNotFound) {
+			t.Errorf("%s: err = %v", name, err)
+		}
+	}
+	_, err = repo.SoftDelete(ctx, actor, created.ID, auth.ClientMeta{}, all)
+	must(t, err)
+	if err := find(actor.UserID, "rakor", "known-checksum", all); !errors.Is(err, ErrNotFound) {
+		t.Errorf("deleted: err = %v", err)
+	}
+}

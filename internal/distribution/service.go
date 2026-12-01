@@ -337,6 +337,12 @@ func (s *Service) LinkSlot(ctx context.Context, actor auth.Principal, input Link
 	if len(input.NIK) != 16 {
 		return DistributionSlot{}, ErrNIKInvalid
 	}
+	input.AllocationID = strings.TrimSpace(input.AllocationID)
+	input.FullName = strings.Join(strings.Fields(textnorm.BusinessUpper(input.FullName)), " ")
+	if input.AllocationID == "" && input.FullName != "" {
+		// The name is corrected only of a recipient named by itself.
+		input.FullName = ""
+	}
 	input.Address, input.Village, input.District, input.PhoneNumber, input.SectorIdentifier = normalizeRecipientFields(input.Address, input.Village, input.District, input.PhoneNumber, input.SectorIdentifier)
 	if !validPhoneNumber(input.PhoneNumber) {
 		return DistributionSlot{}, ErrPhoneInvalid
@@ -571,7 +577,7 @@ func (s *Service) UploadMedia(ctx context.Context, actor auth.Principal, input U
 		return MediaFile{}, ErrMediaTooLarge
 	}
 	if detected.Kind == media.KindVideo {
-		release, ok := s.videoLimiter.TryAcquire()
+		release, ok := s.videoLimiter.Acquire(ctx)
 		if !ok {
 			return MediaFile{}, ErrVideoUploadBusy
 		}

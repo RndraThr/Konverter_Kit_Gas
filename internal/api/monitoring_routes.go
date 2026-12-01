@@ -28,6 +28,8 @@ type MonitoringService interface {
 	ActivityAlbum(ctx context.Context, ref monitoring.ActivityRef, scope auth.RegencyScope) (monitoring.ActivityAlbum, error)
 	ApproveActivity(ctx context.Context, actor auth.Principal, input monitoring.ActivityApproveInput, scope auth.RegencyScope, meta auth.ClientMeta) (monitoring.ActivityAlbum, error)
 	RequestActivityRevision(ctx context.Context, actor auth.Principal, input monitoring.ActivityRevisionInput, scope auth.RegencyScope, meta auth.ClientMeta) (monitoring.ActivityAlbum, error)
+	RemoveActivityMedia(ctx context.Context, actor auth.Principal, input monitoring.ActivityMediaInput, scope auth.RegencyScope, meta auth.ClientMeta) (monitoring.ActivityAlbum, error)
+	RestoreActivityMedia(ctx context.Context, actor auth.Principal, input monitoring.ActivityMediaInput, scope auth.RegencyScope, meta auth.ClientMeta) (monitoring.ActivityAlbum, error)
 	ActivityRejections(ctx context.Context, scheduleID string, scope auth.RegencyScope) ([]monitoring.ActivityRejection, error)
 	SerialDuplicates(ctx context.Context, programID string, scope auth.RegencyScope) ([]monitoring.SerialDuplicate, error)
 	NotifySerialDuplicate(ctx context.Context, actor auth.Principal, programID, field, serial string, scope auth.RegencyScope) (int, error)
@@ -176,6 +178,25 @@ func (h *Handler) handleMonitoring(w http.ResponseWriter, r *http.Request, rc re
 			return
 		}
 		result, err := service.RequestActivityRevision(r.Context(), rc.principal, input, scope, clientMeta(r))
+		writeMonitoringResult(w, result, err)
+	case (path == "activities/media-remove" || path == "activities/media-restore") && r.Method == http.MethodPost:
+		var input monitoring.ActivityMediaInput
+		if !decodeJSON(w, r, &input) {
+			return
+		}
+		if !rc.principal.IsAdmin() {
+			writeError(w, http.StatusForbidden, "forbidden", "Hanya admin dan super admin yang dapat menghapus foto")
+			return
+		}
+		change := service.RemoveActivityMedia
+		if path == "activities/media-restore" {
+			change = service.RestoreActivityMedia
+		}
+		result, err := change(r.Context(), rc.principal, input, scope, clientMeta(r))
+		if errors.Is(err, monitoring.ErrActivityFlagUnknown) {
+			writeError(w, http.StatusConflict, "activity_media_gone", "Foto ini sudah dihapus atau bukan bagian dari kegiatan ini; muat ulang")
+			return
+		}
 		writeMonitoringResult(w, result, err)
 	case strings.HasPrefix(path, "slots/"):
 		parts := strings.Split(strings.TrimPrefix(path, "slots/"), "/")

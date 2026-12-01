@@ -115,6 +115,10 @@ export const approveActivityPhotos = (scheduleId: string, activityType: string, 
 export const requestActivityRevision = (scheduleId: string, activityType: string, body: { flags: { media_id: string; reason: string }[]; note: string }) =>
   apiRequest<DataResponse<ActivityAlbum>>(`/api/v1/monitoring/activities/revision`, { method: 'POST', body: JSON.stringify({ schedule_id: scheduleId, activity_type: activityType, ...body }) }).then((r) => r.data);
 
+/** Admins take a file out of an activity album, or put it back. */
+export const changeActivityMedia = (scheduleId: string, activityType: string, action: 'remove' | 'restore', mediaId: string) =>
+  apiRequest<DataResponse<ActivityAlbum>>(`/api/v1/monitoring/activities/media-${action}`, { method: 'POST', body: JSON.stringify({ schedule_id: scheduleId, activity_type: activityType, media_id: mediaId }) }).then((r) => r.data);
+
 /** Activity photos uploaded, deleted or checked: refresh the grid and the open album. */
 export function useActivitySignals() {
   const queryClient = useQueryClient();

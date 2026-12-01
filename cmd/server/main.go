@@ -40,6 +40,7 @@ import (
 	"konkit/internal/reports"
 	"konkit/internal/settings"
 	"konkit/internal/slotexamples"
+	"konkit/internal/uploads"
 	"konkit/internal/web"
 )
 
@@ -177,6 +178,11 @@ func run(ctx context.Context, cfg config.Config) error {
 	distributionService := distribution.NewService(distributionRepository, mediaStorage, videoLimiter)
 	monitoringService := monitoring.NewService(pool, distributionRepository, notificationService).WithStorage(mediaStorage).WithEditor(distributionService)
 	go monitoringService.RunProgress(ctx)
+	// Files phones send in pieces, on the server's own disk until complete.
+	uploadStore, err := uploads.New(filepath.Join(cfg.StoragePath, "uploads"), 1536<<20)
+	if err != nil {
+		return err
+	}
 	apiHandler := apihttp.NewHandler(apihttp.Dependencies{
 		Auth:                  authService,
 		AppReleases:           appReleaseService,
@@ -263,6 +269,7 @@ func run(ctx context.Context, cfg config.Config) error {
 		Training100:       bastTraining100Service,
 		SessionSecret:     cfg.SessionSecret,
 		Realtime:          realtimeHub,
+		Uploads:           uploadStore,
 	})
 	handler := web.NewHandler(web.Dependencies{
 		Auth:                authService,

@@ -2,12 +2,14 @@ package media
 
 import (
 	"bytes"
+	"context"
 	"errors"
 	"io"
 	"net/http"
 	"path/filepath"
 	"strings"
 	"sync"
+	"time"
 )
 
 type Kind string
@@ -107,6 +109,30 @@ func NewVideoLimiter(maxConcurrent int) *VideoLimiter {
 		maxConcurrent = 1
 	}
 	return &VideoLimiter{permits: make(chan struct{}, maxConcurrent)}
+}
+
+// VideoWait is how long Acquire waits for a place.
+var VideoWait = 15 * time.Second
+
+// Acquire is TryAcquire that waits a moment, so a phone is not sent away while
+// another video is about to finish.
+func (l *VideoLimiter) Acquire(ctx context.Context) (release func(), ok bool) {
+	deadline := time.NewTimer(VideoWait)
+	defer deadline.Stop()
+	again := time.NewTicker(100 * time.Millisecond)
+	defer again.Stop()
+	for {
+		if release, ok := l.TryAcquire(); ok {
+			return release, true
+		}
+		select {
+		case <-again.C:
+		case <-deadline.C:
+			return nil, false
+		case <-ctx.Done():
+			return nil, false
+		}
+	}
 }
 
 func (l *VideoLimiter) TryAcquire() (release func(), ok bool) {

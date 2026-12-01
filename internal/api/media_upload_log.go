@@ -23,6 +23,9 @@ func (w *statusTrackingResponseWriter) WriteHeader(status int) {
 	w.ResponseWriter.WriteHeader(status)
 }
 
+// Unwrap lets http.ResponseController reach the connection.
+func (w *statusTrackingResponseWriter) Unwrap() http.ResponseWriter { return w.ResponseWriter }
+
 func mediaKindFromMIME(mimeType string) media.Kind {
 	if strings.HasPrefix(mimeType, "image/") {
 		return media.KindImage

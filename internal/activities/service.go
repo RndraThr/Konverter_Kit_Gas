@@ -120,7 +120,7 @@ func (s *Service) Upload(ctx context.Context, actor auth.Principal, input Upload
 		return ActivityMedia{}, ErrFileTooLarge
 	}
 	if detected.Kind == media.KindVideo {
-		release, ok := s.videoLimiter.TryAcquire()
+		release, ok := s.videoLimiter.Acquire(ctx)
 		if !ok {
 			return ActivityMedia{}, ErrVideoUploadBusy
 		}
@@ -176,6 +176,19 @@ func (s *Service) store(ctx context.Context, actor auth.Principal, prepared prep
 		_ = s.storage.Delete(context.Background(), storageKey)
 		return ActivityMedia{}, ErrFileTooLarge
 	}
+	// The same file again: the phone did not get the first answer.
+	if known, ok := s.repository.(knownFiles); ok && prepared.ActivityType != "dokumen_pendukung" {
+		existing, err := known.Known(ctx, actor, prepared.ProgramID, prepared.RegencyID, prepared.ActivityType, checksum, auth.RegencyScope{Unrestricted: true})
+		if err == nil {
+			_ = s.storage.Delete(context.Background(), storageKey)
+			existing.ContentURL = MediaContentURL(existing.ID, existing.ContentVersion)
+			return existing, nil
+		}
+		if !errors.Is(err, ErrNotFound) {
+			_ = s.storage.Delete(context.Background(), storageKey)
+			return ActivityMedia{}, err
+		}
+	}
 	stored, err := s.repository.Insert(ctx, actor, insertInput{
 		ProgramID: prepared.ProgramID, RegencyID: prepared.RegencyID, ActivityType: prepared.ActivityType, StorageKey: storageKey,
 		DisplayName: prepared.DisplayName, OriginalFilename: prepared.OriginalFilename,
@@ -187,6 +200,24 @@ func (s *Service) store(ctx context.Context, actor auth.Principal, prepared prep
 	}
 	stored.ContentURL = "/api/v1/activities/media/" + stored.ID + "/content"
 	return stored, nil
+}
+
+type knownFiles interface {
+	Known(ctx context.Context, actor auth.Principal, programID, regencyID, activityType, checksum string, scope auth.RegencyScope) (ActivityMedia, error)
+}
+
+// Known finds a file the actor already stored in an album, by its checksum.
+func (s *Service) Known(ctx context.Context, actor auth.Principal, programID, regencyID, activityType, checksum string, scope auth.RegencyScope) (ActivityMedia, error) {
+	known, ok := s.repository.(knownFiles)
+	if !ok {
+		return ActivityMedia{}, ErrNotFound
+	}
+	item, err := known.Known(ctx, actor, programID, regencyID, activityType, checksum, scope)
+	if err != nil {
+		return ActivityMedia{}, err
+	}
+	item.ContentURL = MediaContentURL(item.ID, item.ContentVersion)
+	return item, nil
 }
 
 func activityFileExtension(mimeType string) string {
