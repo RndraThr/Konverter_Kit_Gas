@@ -111,7 +111,7 @@ export function BAReviewDialog({ scheduleId, type, regencyName, onClose }: { sch
       else if (flagging && key === 'Enter' && event.shiftKey && reason.trim() && !busy) revise.mutate();
       else if (key === 'ArrowDown' || key === 'ArrowRight') setIndex((i) => Math.min(i + 1, list.length - 1));
       else if (key === 'ArrowUp' || key === 'ArrowLeft') setIndex((i) => Math.max(i - 1, 0));
-      else if (key === 'a' && event.shiftKey && canReview && fresh.length > 0 && !busy) setConfirmAll(true);
+      else if (key === 'a' && event.shiftKey) { if (!event.repeat && canReview && fresh.length > 0 && !busy) approve.mutate(fresh.map((item) => item.key)); }
       else if (key === 'a' && canApprove && !busy) approve.mutate([current.key]);
       else if (key === 'q' && canRotate) rotation.rotate('ba', current.key, -90, kind);
       else if (key === 'e' && canRotate) rotation.rotate('ba', current.key, 90, kind);

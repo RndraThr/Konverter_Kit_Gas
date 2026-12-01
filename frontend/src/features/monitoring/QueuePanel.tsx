@@ -1,5 +1,6 @@
 import { CircleCheck, Search } from 'lucide-react';
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
+import { toast } from 'sonner';
 import { DataState } from '@/components/DataState';
 import { SearchableSelect } from '@/components/SearchableSelect';
 import { Checkbox } from '@/components/ui/checkbox';
@@ -59,6 +60,33 @@ export function QueuePanel({ overview, userId, canSeeAll, scheduleId, slot, onSc
     return (unchecked.find((item) => items.indexOf(item) > position) ?? unchecked[0])?.slot_number ?? null;
   };
 
+  // The recipients opened so far, in that order: an approved one leaves the list
+  // of new photos, so going back follows this instead of the list.
+  const scheduleKey = selected?.schedule_id ?? '';
+  const trail = useRef<{ key: string; slots: number[]; at: number }>({ key: '', slots: [], at: -1 });
+  useEffect(() => {
+    const t = trail.current;
+    if (t.key !== scheduleKey) { t.key = scheduleKey; t.slots = []; t.at = -1; }
+    if (slot === null) return;
+    const known = t.slots.indexOf(slot);
+    if (known >= 0) { t.at = known; return; }
+    t.slots.splice(t.at + 1, 0, slot);
+    t.at += 1;
+  }, [scheduleKey, slot]);
+  const step = (current: number, by: number) => {
+    const t = trail.current;
+    const opened = t.slots[t.slots.indexOf(current) + by];
+    const position = items.findIndex((item) => item.slot_number === current);
+    const target = opened ?? (position >= 0 ? items[position + by]?.slot_number : by > 0 ? nextAfter(current) : undefined);
+    if (target != null) onSlot(target); else toast.info(by < 0 ? 'Ini pelanggan pertama' : 'Ini pelanggan terakhir');
+  };
+  const next = (current: number) => {
+    const target = nextAfter(current);
+    onSlot(target);
+    // The last one closes the dialog: still one click away.
+    if (target === null) toast.success('Semua foto di daftar ini sudah dicek', { action: { label: `Kembali ke #${current}`, onClick: () => onSlot(current) } });
+  };
+
   return <section className="grid gap-4 lg:grid-cols-[17.5rem_minmax(0,1fr)] lg:items-start" aria-label="Antrean cek">
     <RegencyPicker rows={regencies} selectedId={selected?.schedule_id ?? ''} onSelect={onSchedule}
       scopeToggle={canSeeAll ? { all: showAll, mine: mine.length, onChange: setShowAll } : null} />
@@ -92,12 +120,7 @@ export function QueuePanel({ overview, userId, canSeeAll, scheduleId, slot, onSc
                 <tbody>{items.map((item) => <QueueRow key={item.slot_number} item={item} onOpen={() => onSlot(item.slot_number)} />)}</tbody>
               </table>
             </div>}
-          <ReviewDialog scheduleId={selected.schedule_id} slot={slot} onClose={() => onSlot(null)} onNext={(current) => onSlot(nextAfter(current))}
-            onStep={(current, step) => {
-              const position = items.findIndex((item) => item.slot_number === current);
-              const target = items[position + step];
-              if (target) onSlot(target.slot_number);
-            }} />
+          <ReviewDialog scheduleId={selected.schedule_id} slot={slot} onClose={() => onSlot(null)} onNext={next} onStep={step} />
         </>}
     </div>
   </section>;
