@@ -12,6 +12,7 @@ import { MediaPreviewDialog } from '@/components/MediaPreviewDialog';
 import { cn } from '@/lib/utils';
 import type { CapturedPhoto } from '../camera/types';
 import { shrinkGalleryImage } from '../camera/shrinkGalleryImage';
+import { ensureSendableImage, UNREADABLE_PHOTO_MESSAGE } from '../../lib/imageBytes';
 import { useSlotPlace } from './SlotPlace';
 import { keepPhoto } from '@/lib/offline/photos';
 import { useWatermarkProgram } from '../camera/WatermarkProgramContext';
@@ -162,6 +163,22 @@ export function DocumentationSlot({ slot, canManage, canRetryMove = false, onCha
     if (photo) onPhoto?.(photo.file);
   };
 
+  // Photos are checked by their bytes first: a phone may label HEIC or an
+  // unreadable file as JPEG. Those are converted to JPEG, or refused right
+  // away instead of being refused by the server after waiting in the queue.
+  const enqueueChecked = async (items: Incoming[], replace: string | null = null) => {
+    const checked = await Promise.all(items.map(async (item) => {
+      const { file } = item;
+      const maybeImage = file.type.startsWith('image/') || (!file.type && /\.(jpe?g|png|webp|hei[cf])$/i.test(file.name));
+      if (!maybeImage || !allowsImages) return item;
+      const sendable = await ensureSendableImage(file);
+      return sendable ? { ...item, file: sendable } : null;
+    }));
+    const usable = checked.filter((item): item is Incoming => item !== null);
+    enqueue(usable, replace);
+    if (usable.length < items.length) setFileError(UNREADABLE_PHOTO_MESSAGE);
+  };
+
   const fromFiles = (list: File[], source: 'camera' | 'gallery'): Incoming[] =>
     list.map((file) => ({ file, source, capturedAt: new Date(file.lastModified || Date.now()), latitude: null, longitude: null }));
 
@@ -171,11 +188,11 @@ export function DocumentationSlot({ slot, canManage, canRetryMove = false, onCha
     // Gallery photos are shrunk before upload (videos untouched); rejected ones are not worth resizing.
     const shrink = source === 'gallery' && !requireLocation;
     if (!shrink || !incoming.some((file) => acceptedImageTypes.has(file.type) && allowsImages)) {
-      enqueue(fromFiles(incoming, source), replace);
+      void enqueueChecked(fromFiles(incoming, source), replace);
       return;
     }
     void Promise.all(incoming.map((file) => (acceptedImageTypes.has(file.type) && allowsImages ? shrinkGalleryImage(file) : file)))
-      .then((prepared) => enqueue(fromFiles(prepared, source), replace));
+      .then((prepared) => enqueueChecked(fromFiles(prepared, source), replace));
   };
 
   // The phone's own camera: the position is looked up while it is open.
@@ -187,7 +204,7 @@ export function DocumentationSlot({ slot, canManage, canRetryMove = false, onCha
     if (!file) return;
     const [photo, fix] = await Promise.all([shrinkGalleryImage(file), phoneFix.current]);
     if (requireLocation && !fix) { setFileError(LOCATION_REQUIRED_CAMERA); return; }
-    enqueue([{ file: photo, source: 'camera', capturedAt: new Date(), latitude: fix?.latitude ?? null, longitude: fix?.longitude ?? null }], replace);
+    await enqueueChecked([{ file: photo, source: 'camera', capturedAt: new Date(), latitude: fix?.latitude ?? null, longitude: fix?.longitude ?? null }], replace);
   };
 
   const openCamera = (replace: string | null = null) => {
@@ -208,7 +225,7 @@ export function DocumentationSlot({ slot, canManage, canRetryMove = false, onCha
       setFileError(LOCATION_REQUIRED_CAMERA);
       return;
     }
-    enqueue([{ file: photo.file, source: 'camera', capturedAt: photo.capturedAt, latitude: photo.latitude, longitude: photo.longitude }], replace);
+    void enqueueChecked([{ file: photo.file, source: 'camera', capturedAt: photo.capturedAt, latitude: photo.latitude, longitude: photo.longitude }], replace);
   };
   // Replace a marked photo: the camera when the slot takes photos from it, else the gallery.
   const replacePhoto = (id: string) => {

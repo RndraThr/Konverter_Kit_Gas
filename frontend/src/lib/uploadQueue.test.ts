@@ -14,8 +14,10 @@ async function freshQueue() {
   return module.uploadQueue;
 }
 
+const JPEG_START = new Uint8Array([0xff, 0xd8, 0xff, 0xe0]);
+
 function photo(name: string) {
-  return new File([`bytes-${name}`], name, { type: 'image/jpeg' });
+  return new File([JPEG_START, `bytes-${name}`], name, { type: 'image/jpeg' });
 }
 
 async function clearDatabase() {

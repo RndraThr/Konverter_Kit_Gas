@@ -6,6 +6,8 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log"
+	"path/filepath"
 	"regexp"
 	"strings"
 	"time"
@@ -565,6 +567,8 @@ func (s *Service) UploadMedia(ctx context.Context, actor auth.Principal, input U
 	}
 	detected, err := media.DetectUpload(input.Data, input.OriginalFilename)
 	if errors.Is(err, media.ErrUnsupportedUpload) {
+		// Only the format marker (first bytes) and the extension: no picture content.
+		log.Printf("media_refused regency=%q slot_number=%d label=%q ext=%q head=%x", slot.RegencyName, slot.SlotNumber, slot.Label, strings.ToLower(filepath.Ext(input.OriginalFilename)), detected.Head)
 		return MediaFile{}, ErrMediaTypeInvalid
 	}
 	if err != nil {

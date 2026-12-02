@@ -98,6 +98,17 @@ func TestPolicyAllows(t *testing.T) {
 	}
 }
 
+func TestDetectUploadKeepsTheFirstBytesOfARefusedFile(t *testing.T) {
+	heic := append([]byte{0, 0, 0, 0x18}, []byte("ftypheic\x00\x00\x00\x00mif1heic")...)
+	detected, err := DetectUpload(bytes.NewReader(heic), "image.jpg")
+	if !errors.Is(err, ErrUnsupportedUpload) {
+		t.Fatalf("err %v, want unsupported", err)
+	}
+	if !bytes.Equal(detected.Head, heic[:16]) {
+		t.Fatalf("head %x, want %x", detected.Head, heic[:16])
+	}
+}
+
 func TestDetectUploadRecognizesPDF(t *testing.T) {
 	pdfBytes := []byte("%PDF-1.4\n%fake-but-valid-magic-bytes-for-detection\n")
 	detected, err := DetectUpload(bytes.NewReader(pdfBytes), "scan.pdf")

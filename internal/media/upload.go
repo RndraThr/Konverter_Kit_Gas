@@ -32,7 +32,12 @@ type DetectedUpload struct {
 	Extension string
 	Reader    io.Reader
 	MaxBytes  int64
+	// Head: the first bytes, also when the upload is refused, so a refusal can
+	// be logged with what the file really started with (a format marker).
+	Head []byte
 }
+
+const headBytes = 16
 
 func DetectUpload(source io.Reader, filename string) (DetectedUpload, error) {
 	if source == nil {
@@ -49,8 +54,10 @@ func DetectUpload(source io.Reader, filename string) (DetectedUpload, error) {
 	prefix = prefix[:n]
 	mimeType := http.DetectContentType(prefix)
 	extension := strings.ToLower(filepath.Ext(filename))
+	head := bytes.Clone(prefix[:min(n, headBytes)])
+	refused := DetectedUpload{Head: head}
 
-	detected := DetectedUpload{Reader: io.MultiReader(bytes.NewReader(prefix), source)}
+	detected := DetectedUpload{Reader: io.MultiReader(bytes.NewReader(prefix), source), Head: head}
 	switch mimeType {
 	case "image/jpeg":
 		detected.Kind, detected.MimeType, detected.Extension, detected.MaxBytes = KindImage, mimeType, ".jpg", MaxImageBytes
@@ -77,10 +84,10 @@ func DetectUpload(source io.Reader, filename string) (DetectedUpload, error) {
 		case ".webm":
 			detected.MimeType, detected.Extension = "video/webm", extension
 		default:
-			return DetectedUpload{}, ErrUnsupportedUpload
+			return refused, ErrUnsupportedUpload
 		}
 	default:
-		return DetectedUpload{}, ErrUnsupportedUpload
+		return refused, ErrUnsupportedUpload
 	}
 	return detected, nil
 }

@@ -12,6 +12,8 @@ import type { CandidateMatch, Confirmation, DistributionSlot, SlotSummary } from
 
 const readKtp = vi.hoisted(() => vi.fn(async () => [] as unknown[]));
 vi.mock('../../lib/upload', () => ({ uploadRequest: vi.fn() }));
+// The fixtures are tiny text files labelled as photos; byte checks have their own tests.
+vi.mock('../../lib/imageBytes', async (original) => ({ ...await original<typeof import('../../lib/imageBytes')>(), ensureSendableImage: async (file: File) => file }));
 vi.mock('../camera/shrinkGalleryImage', () => ({ shrinkGalleryImage: async (file: File) => file }));
 vi.mock('./ktpReader', () => ({ readKtp }));
 vi.mock('../../lib/api', async () => {
