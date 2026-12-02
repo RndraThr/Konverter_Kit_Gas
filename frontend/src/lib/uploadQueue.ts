@@ -3,7 +3,7 @@ import { ApiError } from './api';
 import { documentOnServer, askToStay } from './offline/offline';
 import { sendRequest } from './api';
 import { PRACTICE, practisePhoto } from './offline/practice';
-import { uploadRequest } from './upload';
+import { UPLOAD_STALLED_MESSAGE, uploadRequest } from './upload';
 
 // Antrian unggah dokumentasi (foto/video) tingkat aplikasi. Berkas yang dipilih
 // langsung disimpan di IndexedDB lalu diunggah satu per satu, jadi unggahan
@@ -72,6 +72,10 @@ const LOCK_NAME = 'konkit-upload-queue';
 export const MAX_QUEUE_BYTES = 300 * 1024 * 1024;
 const MIN_FREE_BYTES = 50 * 1024 * 1024;
 const AUTO_RETRY_MS = 15_000;
+const LOOKUP_MS = 30_000;
+/** A visible tab waits this long without any upload activity before it takes
+ * the upload turn from a tab the phone put to sleep. */
+export const IDLE_TAKEOVER_MS = 30_000;
 const RETRYABLE_STATUSES = new Set([0, 408, 429, 502, 503, 504]);
 
 export function uploadPath(target: UploadTarget) {
@@ -131,6 +135,10 @@ class UploadQueue {
   private channel: BroadcastChannel | null = null;
   private started = false;
   private leader = false;
+  private holding = false;
+  /** Last sign that an upload moved, here or in another tab. */
+  private lastActivity = Date.now();
+  private idleTimer: ReturnType<typeof setInterval> | null = null;
   private retryTimer: ReturnType<typeof setTimeout> | null = null;
   private generation = 0;
   // Perubahan yang belum selesai ditulis ke IndexedDB, agar muat ulang dari
@@ -183,7 +191,12 @@ class UploadQueue {
       }
       await this.reload();
       void this.measure();
-      if (typeof window !== 'undefined') window.addEventListener('online', this.retryWaiting);
+      if (typeof window !== 'undefined') {
+        window.addEventListener('online', this.retryWaiting);
+        window.addEventListener('pageshow', this.takeOverIfIdle);
+        document.addEventListener('visibilitychange', this.takeOverIfIdle);
+        this.idleTimer = setInterval(this.takeOverIfIdle, 10_000);
+      }
       this.acquireLeadership();
     });
   }
@@ -245,7 +258,15 @@ class UploadQueue {
     this.retryTimer = null;
     this.channel?.close();
     this.channel = null;
-    if (typeof window !== 'undefined') window.removeEventListener('online', this.retryWaiting);
+    if (typeof window !== 'undefined') {
+      window.removeEventListener('online', this.retryWaiting);
+      window.removeEventListener('pageshow', this.takeOverIfIdle);
+      document.removeEventListener('visibilitychange', this.takeOverIfIdle);
+    }
+    if (this.idleTimer) clearInterval(this.idleTimer);
+    this.idleTimer = null;
+    this.holding = false;
+    this.lastActivity = Date.now();
     void this.database?.then((db) => db?.close());
     this.jobs = [];
     this.visible = [];
@@ -317,20 +338,56 @@ class UploadQueue {
     this.setJobs([...merged, ...pendingLocal].sort((a, b) => a.createdAt - b.createdAt));
   }
 
-  private acquireLeadership() {
+  private acquireLeadership(steal = false) {
     const generation = this.generation;
     const locks = typeof navigator !== 'undefined' ? navigator.locks : undefined;
     if (!locks || !this.channel) {
       this.becomeLeader();
       return;
     }
-    void locks.request(LOCK_NAME, () => {
-      if (generation !== this.generation) return undefined;
+    void locks.request(LOCK_NAME, steal ? { steal: true } : {}, () => {
+      if (generation !== this.generation || this.holding) return undefined;
+      this.holding = true;
       this.becomeLeader();
       // Kunci dipegang selama tab ini terbuka.
       return new Promise<void>(() => undefined);
-    }).catch(() => this.becomeLeader());
+    }).catch((error: unknown) => {
+      if (generation !== this.generation) return;
+      if (error instanceof DOMException && error.name === 'AbortError') {
+        // Tab lain yang terlihat mengambil giliran: berhenti mengunggah, antre lagi.
+        this.holding = false;
+        this.loseLeadership();
+        this.acquireLeadership();
+        return;
+      }
+      this.becomeLeader();
+    });
   }
+
+  private loseLeadership() {
+    this.leader = false;
+    const active = this.active;
+    if (!active) return;
+    this.active = null;
+    active.controller.abort();
+    this.update(active.id, { status: 'queued', progress: 0 });
+  }
+
+  /**
+   * Di HP, tab yang memegang giliran bisa ditidurkan sistem sehingga tab yang
+   * sedang dilihat hanya menampilkan "Antre". Tab yang terlihat mengambil
+   * giliran bila lama tidak ada unggahan yang bergerak.
+   */
+  private takeOverIfIdle = () => {
+    if (typeof document !== 'undefined' && document.visibilityState !== 'visible') return;
+    this.retryWaiting();
+    if (this.leader) { this.pump(); return; }
+    const waiting = this.jobs.some((item) => item.ownerId === this.owner && item.status !== 'error');
+    if (waiting && Date.now() - this.lastActivity > IDLE_TAKEOVER_MS) {
+      this.lastActivity = Date.now();
+      this.acquireLeadership(true);
+    }
+  };
 
   private becomeLeader() {
     this.leader = true;
@@ -340,6 +397,7 @@ class UploadQueue {
   }
 
   private handleMessage(message: ChannelMessage) {
+    if (message.type !== 'changed') this.lastActivity = Date.now();
     if (message.type === 'changed') void this.reload().then(() => this.pump());
     else if (message.type === 'progress') this.update(message.id, { status: 'uploading', progress: message.progress }, false);
     else if (message.type === 'completed' && message.job.ownerId === this.owner) this.completionListeners.forEach((listener) => listener({ job: message.job, response: message.response }));
@@ -376,7 +434,12 @@ class UploadQueue {
     const { target } = job;
     if (target.kind !== 'distribution-slot' || !target.place || (!tried && !target.slotId.startsWith('local:'))) return { target };
     const { schedule, number, code } = target.place;
-    const found = await documentOnServer(schedule, number, code, sendRequest);
+    // The lookup gets the same limit as a stalled upload, so it cannot hold the queue.
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const found = await Promise.race([
+      documentOnServer(schedule, number, code, sendRequest),
+      new Promise<never>((_, reject) => { timer = setTimeout(() => reject(new ApiError(0, 'lookup_stalled', UPLOAD_STALLED_MESSAGE)), LOOKUP_MS); }),
+    ]).finally(() => clearTimeout(timer));
     if (found === 'waiting') {
       if (target.slotId.startsWith('local:')) throw new ApiError(0, 'waiting', 'Menunggu isian nomor bagi terkirim.');
       return { target };
@@ -394,6 +457,7 @@ class UploadQueue {
     const controller = new AbortController();
     const generation = this.generation;
     this.active = { id: next.id, controller };
+    this.lastActivity = Date.now();
     const tried = next.tried === true;
     this.update(next.id, { status: 'uploading', progress: 0, errorMessage: undefined, tried: true });
     const body = new FormData();
@@ -404,6 +468,7 @@ class UploadQueue {
       signal: controller.signal,
       onProgress: (progress) => {
         if (this.active?.id !== next.id) return;
+        this.lastActivity = Date.now();
         this.update(next.id, { progress }, false);
         const now = Date.now();
         if (now - lastBroadcast > 500 || progress === 100) { lastBroadcast = now; this.broadcast({ type: 'progress', id: next.id, progress }); }
