@@ -189,7 +189,14 @@ func (r *Repository) Overview(ctx context.Context, scheduleID string, scope auth
 
 	// Tanda tangan basah: mode efektif per BA dan tanggal yang sudah dipindai.
 	wetTypes := map[string]string{}
+	var signaturesInline bool
+	if err := r.pool.QueryRow(ctx, `SELECT COALESCE((SELECT signatures_inline FROM bast_schedule_settings WHERE schedule_id::text=$1), false)`, scheduleID).Scan(&signaturesInline); err != nil {
+		return Overview{}, fmt.Errorf("overview signatures inline: %w", err)
+	}
 	for key, documentKey := range overviewWetKeys {
+		if !pageScanSupported(documentKey, signaturesInline) {
+			continue
+		}
 		effective, err := r.effectiveSignatureRules(ctx, scheduleID, documentKey)
 		if err != nil {
 			return Overview{}, err

@@ -35,6 +35,19 @@ var wetSignatureDocuments = map[string]bool{
 	"training-100": true, "ba-pemeriksaan": true,
 }
 
+// inlineSignatureDocuments are the BA whose signature table can follow the
+// content (schedule setting signatures_inline); then they have no page of
+// their own to scan, only the full scan.
+var inlineSignatureDocuments = map[string]bool{
+	"rekap-harian": true, "closing-titik-serah": true, "closing-kabupaten": true, "ba-pemeriksaan": true,
+	"sosialisasi": true, "training-10": true, "training-100": true, "tkdn": true,
+}
+
+// pageScanSupported: the BA has a page-scan wet signature for a schedule.
+func pageScanSupported(documentKey string, signaturesInline bool) bool {
+	return wetSignatureDocuments[documentKey] && !(signaturesInline && inlineSignatureDocuments[documentKey])
+}
+
 const wetScanImageKey = "wetscan"
 
 // WetSignature menyertai snapshot BA. PageOnly hanya untuk mencetak halaman

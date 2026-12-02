@@ -212,3 +212,15 @@ func TestInlineTKDNFitsOnePage(t *testing.T) {
 		t.Fatalf("inline %d pages", inline.PageCount)
 	}
 }
+
+// The page scan is offered as long as there is a page of its own to scan.
+func TestPageScanSupportedFollowsTheSetting(t *testing.T) {
+	for key := range inlineSignatureDocuments {
+		if !wetSignatureDocuments[key] || !pageScanSupported(key, false) || pageScanSupported(key, true) {
+			t.Fatalf("%s: page scan off=%v on=%v", key, pageScanSupported(key, false), pageScanSupported(key, true))
+		}
+	}
+	if !pageScanSupported("dp3", true) || !pageScanSupported("gas-elpiji", true) {
+		t.Fatal("BA without a Pertamina signature keep the page scan")
+	}
+}
