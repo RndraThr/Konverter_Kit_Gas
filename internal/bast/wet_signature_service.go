@@ -73,12 +73,20 @@ func (s *WetSignatureService) Page(ctx context.Context, documentKey, scheduleID,
 	if !ok || !validWetInput(scheduleID, date) {
 		return AggregatePreview{}, "", ErrInvalidInput
 	}
-	pageCtx, request := withWetPage(ctx)
-	preview, err := previewer.Preview(pageCtx, strings.TrimSpace(scheduleID), strings.TrimSpace(date), scope)
+	preview, request, err := s.page(ctx, previewer, scheduleID, date, scope)
 	if err != nil {
 		return AggregatePreview{}, "", err
 	}
+	if request.inline {
+		return AggregatePreview{}, "", ErrInvalidInput
+	}
 	return preview, request.code, nil
+}
+
+func (s *WetSignatureService) page(ctx context.Context, previewer WetPreviewer, scheduleID, date string, scope auth.RegencyScope) (AggregatePreview, *wetPageRequest, error) {
+	pageCtx, request := withWetPage(ctx)
+	preview, err := previewer.Preview(pageCtx, strings.TrimSpace(scheduleID), strings.TrimSpace(date), scope)
+	return preview, request, err
 }
 
 func (s *WetSignatureService) Status(ctx context.Context, documentKey, scheduleID, date string, scope auth.RegencyScope) (WetSignatureStatus, error) {
@@ -96,8 +104,14 @@ func (s *WetSignatureService) Status(ctx context.Context, documentKey, scheduleI
 	if !enabled {
 		return status, nil
 	}
-	if _, code, err := s.Page(ctx, documentKey, scheduleID, date, scope); err == nil {
-		status.Code = code
+	if previewer, ok := s.document(documentKey); ok {
+		if _, request, err := s.page(ctx, previewer, scheduleID, date, scope); err == nil {
+			if request.inline {
+				// Signatures under the content: only the full scan applies.
+				return WetSignatureStatus{}, nil
+			}
+			status.Code = request.code
+		}
 	}
 	key, err := s.scanKey(ctx, documentKey, scheduleID, scope)
 	if err != nil {

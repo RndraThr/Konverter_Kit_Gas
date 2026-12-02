@@ -14,6 +14,7 @@ import { uppercaseBusinessText } from '@/lib/text';
 import { InlineSignatureCanvas } from './InlineSignatureCanvas';
 import { SignatureTableEditor, type EditorDrawing, type EditorItem, type EditorSelection } from './SignatureTableEditor';
 import { WetSignatureBar } from './WetSignatureBar';
+import { inlineSignatureDocuments, useSignaturesInline } from './useSignaturesInline';
 
 // The camera scanner loads OpenCV.js: only when a scan opens.
 const DocumentScanner = lazy(() => import('../activities/DocumentScanner'));
@@ -69,6 +70,9 @@ export function SignatureSettingsPanel({ scheduleID, document, documentLabel, da
   const canManage = useCan('bast.manage');
   const queryClient = useQueryClient();
   const switchID = useId();
+  const inlineSwitch = useSignaturesInline(scheduleID);
+  const inlineSupported = inlineSignatureDocuments.has(document);
+  const inline = inlineSupported && inlineSwitch.inline;
   const settings = useQuery({
     queryKey: ['bast', 'signatures', scheduleID, document],
     queryFn: () => apiRequest<DataResponse<SignatureSettings>>(`/api/v1/bast/signatures?schedule_id=${encodeURIComponent(scheduleID)}&document=${encodeURIComponent(document)}`),
@@ -203,7 +207,9 @@ export function SignatureSettingsPanel({ scheduleID, document, documentLabel, da
   // Saat diaktifkan, aturan khusus dimulai dari aturan global; saat dimatikan
   // BA kembali memakai global (aturan khusus tetap tersimpan, tidak aktif).
   const toggleOverride = () => saveRules.mutate({ override: !data.override, rules: data.global_rules, wet_signature: data.wet_signature });
-  const mode: SigningMode = data.wet_supported && data.wet_signature ? 'wet' : 'digital';
+  // Under the content there is no page of its own to print and scan.
+  const wetSupported = data.wet_supported && !inline;
+  const mode: SigningMode = wetSupported && data.wet_signature ? 'wet' : 'digital';
   const setMode = (next: SigningMode) => { if (next !== mode) saveRules.mutate({ override: data.override, rules: data.rules, wet_signature: next === 'wet' }); };
   const wet = mode !== 'digital';
 
@@ -215,7 +221,17 @@ export function SignatureSettingsPanel({ scheduleID, document, documentLabel, da
   return <Card>
     <CardHeader className="border-b"><CardTitle className="flex items-center gap-2 text-base"><Signature className="size-4 text-primary" aria-hidden="true" />Penandatangan</CardTitle></CardHeader>
     <CardContent className="grid gap-4 pt-5">
-      {data.wet_supported && <ModeTabs mode={mode} wetSupported={data.wet_supported} fullSupported={false} disabled={!canManage || saveRules.isPending} onChange={setMode} />}
+      {inlineSupported && <SwitchRow
+        id={`${switchID}-inline`}
+        checked={inline}
+        disabled={!canManage || !inlineSwitch.ready || inlineSwitch.saving}
+        onToggle={() => inlineSwitch.set(!inline)}
+        label="Tanda tangan menyambung dengan isi"
+        description={inline
+          ? 'Tabel tanda tangan dicetak tepat di bawah isi. Bila tidak muat, bagian akhir isi ikut pindah ke halaman berikutnya bersama tanda tangan. Berlaku untuk semua BA kabupaten ini yang memuat tanda tangan Pertamina. Tanda tangan basah memakai pindai lengkap.'
+          : 'Tabel tanda tangan dicetak di halaman tersendiri. Nyalakan bila penandatangan meminta tanda tangan satu lembar dengan isinya. Berlaku untuk semua BA kabupaten ini yang memuat tanda tangan Pertamina.'}
+      />}
+      {wetSupported && <ModeTabs mode={mode} wetSupported={wetSupported} fullSupported={false} disabled={!canManage || saveRules.isPending} onChange={setMode} />}
       <SwitchRow
         id={switchID}
         checked={data.override}

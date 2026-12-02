@@ -259,10 +259,46 @@ func drawFormalTotalRow(pdf *fpdf.Fpdf, widths []float64, totalColumn, total int
 
 // renderFormalSignatures menaruh tabel tanda tangan empat pihak di halaman
 // terakhir tersendiri, paling atas, seperti Sosialisasi.
-func renderFormalSignatures(pdf *fpdf.Fpdf, logos []registeredLogo, headers, names []string, agricultureNIP string, marks SignatureMarks) {
-	layout := layoutSignatures(pdf, activitySignatureTableMM, headers, names, agricultureNIP).withMarks(fourSignatories, marks)
-	addFormalPage(pdf, logos, activitySignatureGap)
+func renderFormalSignatures(pdf *fpdf.Fpdf, logos []registeredLogo, headers, names []string, agricultureNIP string, marks SignatureMarks, inline bool) {
+	layout := formalSignatureLayout(pdf, headers, names, agricultureNIP).withMarks(fourSignatories, marks)
+	placeSignatures(pdf, logos, inline, layout.height())
 	renderActivitySignatures(pdf, layout)
+}
+
+func formalSignatureLayout(pdf *fpdf.Fpdf, headers, names []string, agricultureNIP string) activitySignatureLayout {
+	return layoutSignatures(pdf, activitySignatureTableMM, headers, names, agricultureNIP)
+}
+
+// inlineSignatureGapMM is the space between the content and a signature
+// table that follows it on the same page.
+const inlineSignatureGapMM = 8.0
+
+// inlineTailRows is how many rows of an attendance list at least go with
+// the signatures to the next page.
+const inlineTailRows = 5
+
+// signatureRoom is the room under the last part of the content that a
+// signature table following it needs: that part moves to the next page with
+// the table rather than leave the table alone there. Zero when the table has
+// a page of its own.
+func signatureRoom(inline bool, height float64) float64 {
+	if !inline {
+		return 0
+	}
+	return inlineSignatureGapMM + height
+}
+
+// placeSignatures moves to where the signature table is drawn: a page of its
+// own, or right under the content when the schedule asks for it (and there
+// is room, which the content kept free with signatureRoom).
+func placeSignatures(pdf *fpdf.Fpdf, logos []registeredLogo, inline bool, height float64) {
+	if inline {
+		if y := pdf.GetY() + inlineSignatureGapMM; y+height <= pageHeightMM-bottomMarginMM {
+			pdf.SetXY(marginMM, y)
+			return
+		}
+	}
+	addFormalPage(pdf, logos, activitySignatureGap)
 }
 
 // fixPDFDates mengisi tanggal pembuatan dan perubahan PDF dari tanggal

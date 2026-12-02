@@ -109,6 +109,7 @@ func buildTKDNSnapshot(ctx DP3Context, settings ScheduleSettings, profile TKDNPr
 			InstallerName:         textnorm.BusinessUpper(settings.InstallerName),
 			SupervisorName:        textnorm.BusinessUpper(settings.SupervisorName),
 			PertaminaRepName:      textnorm.BusinessUpper(settings.PertaminaRepName),
+			Inline:                settings.SignaturesInline,
 		},
 	}
 }

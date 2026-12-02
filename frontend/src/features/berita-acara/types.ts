@@ -71,6 +71,8 @@ export type ScheduleSettings = {
   servis_1_end: string;
   servis_2_start: string;
   servis_2_end: string;
+  /** Tabel tanda tangan BA menyambung dengan isi, tidak di halaman tersendiri. */
+  signatures_inline?: boolean;
   /** Nama Organisasi (Sistem > Pengaturan), dipakai bila Konsultan Distribusi dikosongkan. */
   consultant_company_default?: string;
 };

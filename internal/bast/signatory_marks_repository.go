@@ -283,7 +283,7 @@ func (r *Repository) GetSignatureSettings(ctx context.Context, scheduleID, docum
 	}
 	view := SignatureSettingsView{
 		DocumentKey: documentKey, Override: effective.override, Rules: effective.rules, GlobalRules: effective.global,
-		WetSignature: effective.wet, WetSupported: wetSignatureDocuments[documentKey], Signatories: []SignatoryCard{},
+		WetSignature: effective.wet, WetSupported: pageScanSupported(documentKey, settings.SignaturesInline), Signatories: []SignatoryCard{},
 	}
 	for _, role := range signatureDocuments[documentKey] {
 		card := SignatoryCard{Role: role, Name: names[role]}

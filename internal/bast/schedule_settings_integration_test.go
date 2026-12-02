@@ -45,4 +45,29 @@ func TestScheduleSettingsSaveWithEmptyLocations(t *testing.T) {
 	if settings.RakordaLocation != "" || settings.SosialisasiLocation != "" {
 		t.Fatalf("locations = %q, %q; want empty", settings.RakordaLocation, settings.SosialisasiLocation)
 	}
+
+	if settings.SignaturesInline {
+		t.Fatal("signatures on their own page by default")
+	}
+
+	// Signatures under the content: turned on, kept when an older app saves
+	// the settings without knowing the field, turned off again.
+	on, off := true, false
+	scope := auth.RegencyScope{Unrestricted: true}
+	for _, step := range []struct {
+		value *bool
+		want  bool
+	}{{&on, true}, {nil, true}, {&off, false}} {
+		settings, err = service.Put(ctx, auth.Principal{}, ScheduleSettingsInput{ScheduleID: scheduleID, SignaturesInline: step.value}, scope, auth.ClientMeta{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		read, err := service.Get(ctx, scheduleID, scope)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if settings.SignaturesInline != step.want || read.SignaturesInline != step.want {
+			t.Fatalf("inline after %v = %v (read %v), want %v", step.value, settings.SignaturesInline, read.SignaturesInline, step.want)
+		}
+	}
 }

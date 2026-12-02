@@ -74,6 +74,7 @@ func buildRakordaSnapshot(spec rakordaDocumentSpec, ctx DP3Context, settings Sch
 			InstallerName:         textnorm.BusinessUpper(settings.InstallerName),
 			SupervisorName:        textnorm.BusinessUpper(settings.SupervisorName),
 			PertaminaRepName:      textnorm.BusinessUpper(settings.PertaminaRepName),
+			Inline:                settings.SignaturesInline,
 		},
 	}, nil
 }

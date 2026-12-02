@@ -22,6 +22,8 @@ export type TrainingConfig = {
   name: string;
   documentTitle: string;
   locationKey: 'training_10_location' | 'training_100_location';
+  /** Rows of the blank attendance list. */
+  rowCountKey: 'training_10_row_count' | 'training_100_row_count';
   folder: string;
   filenamePrefix: string;
   /** Penjelasan cara peserta dipilih untuk tanggal tersebut. */
@@ -50,6 +52,9 @@ export function TrainingPanel({ config, scheduleID, regencyName, programType }: 
   const settings = useQuery({ queryKey: ['bast', 'schedule-settings', scheduleID], queryFn: () => apiRequest<DataResponse<ScheduleSettings>>(`/api/v1/bast/schedules/${encodeURIComponent(scheduleID)}/settings`), enabled });
   const savedLocation = settings.data?.data[config.locationKey] ?? '';
   useEffect(() => setLocation(savedLocation), [savedLocation]);
+  const savedRowCount = settings.data?.data[config.rowCountKey] ?? 0;
+  const [rowCount, setRowCount] = useState(0);
+  useEffect(() => setRowCount(savedRowCount), [savedRowCount]);
   const dates = useQuery({ queryKey: ['bast', config.apiPath, 'dates', scheduleID], queryFn: () => apiRequest<DataResponse<TrainingDate[]>>(`${apiBase}/dates?schedule_id=${encodeURIComponent(scheduleID)}`), enabled });
   const dateItems = dates.data?.data ?? [];
   // Manual: daftar kosong untuk tanggal bebas (Training sebelum distribusi).
@@ -64,7 +69,7 @@ export function TrainingPanel({ config, scheduleID, regencyName, programType }: 
   // Lokasi boleh kosong: dicetak kosong.
   const ready = /^\d{4}-\d{2}-\d{2}$/.test(selectedDate);
   const preview = useQuery({
-    queryKey: ['bast', config.apiPath, 'preview', scheduleID, selectedDate, savedLocation, manual],
+    queryKey: ['bast', config.apiPath, 'preview', scheduleID, selectedDate, savedLocation, savedRowCount, manual],
     queryFn: () => apiBlobRequest(`${apiBase}/preview`, { method: 'POST', body: JSON.stringify({ schedule_id: scheduleID, date: selectedDate, ...(manual ? { blank: true } : {}) }) }),
     enabled: enabled && ready,
   });
@@ -77,13 +82,22 @@ export function TrainingPanel({ config, scheduleID, regencyName, programType }: 
     onSuccess: () => { queryClient.invalidateQueries({ queryKey: ['bast', 'schedule-settings', scheduleID] }); toast.success(`Lokasi ${config.name} tersimpan.`); },
     onError: (error) => toast.error(error instanceof ApiError || error instanceof Error ? error.message : 'Permintaan belum dapat diproses.'),
   });
+  const saveRowCount = useMutation({
+    mutationFn: async () => {
+      const current = settings.data?.data;
+      if (!current) throw new Error('Pengaturan belum dimuat');
+      return apiRequest<DataResponse<ScheduleSettings>>(`/api/v1/bast/schedules/${encodeURIComponent(scheduleID)}/settings`, { method: 'PUT', body: JSON.stringify({ ...current, [config.rowCountKey]: rowCount, updated_at: undefined }) });
+    },
+    onSuccess: () => { queryClient.invalidateQueries({ queryKey: ['bast', 'schedule-settings', scheduleID] }); toast.success(`Jumlah baris ${config.name} tersimpan.`); },
+    onError: (error) => toast.error(error instanceof ApiError || error instanceof Error ? error.message : 'Permintaan belum dapat diproses.'),
+  });
+  const rowCountValid = Number.isInteger(rowCount) && rowCount >= 5 && rowCount <= 500;
 
   if (programType === 'fisherman') return <DataState kind="empty" title={`${config.name} Nelayan belum tersedia`} description="Format daftar hadir saat ini mengikuti program Petani." />;
   if (dates.isPending || settings.isPending) return <DataState kind="loading" title={`Memuat ${config.name}`} description="Menyiapkan tanggal distribusi selesai." />;
   if (dates.isError || settings.isError) return <DataState kind="error" title={`${config.name} belum dapat dimuat`} description="Periksa koneksi lalu coba kembali." action={{ label: 'Coba lagi', onClick: () => { dates.refetch(); settings.refetch(); } }} />;
 
   const fileName = `${config.filenamePrefix}${manual ? '-MANUAL' : ''}-${regencyName}-${selectedDate}.pdf`;
-  const rowCount = settings.data?.data.training_10_row_count;
   const downloadPreview = () => {
     if (!preview.data) return;
     const url = URL.createObjectURL(preview.data); const anchor = document.createElement('a'); anchor.href = url; anchor.download = fileName; anchor.click(); setTimeout(() => URL.revokeObjectURL(url), 1000);
@@ -109,8 +123,17 @@ export function TrainingPanel({ config, scheduleID, regencyName, programType }: 
             <label className="grid gap-1.5 text-sm font-medium">Tanggal pelaksanaan
               <Input type="date" aria-label="Tanggal pelaksanaan" value={manualDate} onChange={(e) => setManualDate(e.target.value)} />
             </label>
+            <div className="grid gap-1.5">
+              <label htmlFor={`${config.apiPath}-rows`} className="text-sm font-medium">Jumlah baris</label>
+              <div className="flex gap-2">
+                <Input id={`${config.apiPath}-rows`} type="number" inputMode="numeric" min={5} max={500} value={rowCount || ''} disabled={!canManage} aria-invalid={!rowCountValid}
+                  onChange={(e) => setRowCount(Math.trunc(Number(e.target.value)))} onKeyDown={(e) => { if (e.key === 'Enter' && rowCountValid && rowCount !== savedRowCount) saveRowCount.mutate(); }} />
+                {canManage && <Button variant="outline" disabled={!rowCountValid || rowCount === savedRowCount || saveRowCount.isPending} onClick={() => saveRowCount.mutate()}><Save aria-hidden="true" />{saveRowCount.isPending ? 'Menyimpan...' : 'Simpan'}</Button>}
+              </div>
+              {!rowCountValid && <p className="text-xs text-destructive">Isi 5 sampai 500 baris.</p>}
+            </div>
             {manual
-              ? <p className="text-xs leading-5 text-muted-foreground">Daftar hadir kosong{rowCount ? ` (${rowCount} baris, atur di Pengaturan BA)` : ''} untuk Training yang dilakukan sebelum distribusi. Cetak, isi dan tanda tangan basah, lalu unggah hasil scan di arsip di bawah dengan tanggal yang sama.</p>
+              ? <p className="text-xs leading-5 text-muted-foreground">Daftar hadir kosong {savedRowCount} baris untuk Training yang dilakukan sebelum distribusi. Cetak, isi dan tanda tangan basah, lalu unggah hasil scan di arsip di bawah dengan tanggal yang sama.</p>
               : <p className="text-xs leading-5 text-muted-foreground">Belum ada distribusi selesai di {regencyName}: preview berupa format kosong. Peserta terisi otomatis setelah penyerahan diselesaikan.</p>}
           </div>}
           {!manual && dateItems.map((item) => <button key={item.local_date} type="button" aria-pressed={item.local_date === selectedDate} onClick={() => setChosenDate(item.local_date)}

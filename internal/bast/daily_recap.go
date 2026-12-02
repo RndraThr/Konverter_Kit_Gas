@@ -46,6 +46,8 @@ type dailyRecapSignatories struct {
 	InstallerName         string `json:"installer_name"`
 	SupervisorName        string `json:"supervisor_name"`
 	PertaminaRepName      string `json:"pertamina_rep_name"`
+	// Inline: tabel tanda tangan menyambung dengan isi (pengaturan jadwal).
+	Inline bool `json:"inline,omitempty"`
 }
 
 type dailyRecapRecipientSnapshot struct {
@@ -106,6 +108,7 @@ func buildDailyRecapSnapshot(ctx DP3Context, settings ScheduleSettings, logos []
 			InstallerName:         settings.InstallerName,
 			SupervisorName:        settings.SupervisorName,
 			PertaminaRepName:      settings.PertaminaRepName,
+			Inline:                settings.SignaturesInline,
 		},
 		Recipients: rows,
 		Variants:   variants,

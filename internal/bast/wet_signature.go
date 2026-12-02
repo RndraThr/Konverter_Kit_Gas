@@ -35,6 +35,19 @@ var wetSignatureDocuments = map[string]bool{
 	"training-100": true, "ba-pemeriksaan": true,
 }
 
+// inlineSignatureDocuments are the BA whose signature table can follow the
+// content (schedule setting signatures_inline); then they have no page of
+// their own to scan, only the full scan.
+var inlineSignatureDocuments = map[string]bool{
+	"rekap-harian": true, "closing-titik-serah": true, "closing-kabupaten": true, "ba-pemeriksaan": true,
+	"sosialisasi": true, "training-10": true, "training-100": true, "tkdn": true,
+}
+
+// pageScanSupported: the BA has a page-scan wet signature for a schedule.
+func pageScanSupported(documentKey string, signaturesInline bool) bool {
+	return wetSignatureDocuments[documentKey] && !(signaturesInline && inlineSignatureDocuments[documentKey])
+}
+
 const wetScanImageKey = "wetscan"
 
 // WetSignature menyertai snapshot BA. PageOnly hanya untuk mencetak halaman
@@ -53,7 +66,12 @@ type WetSignature struct {
 // wetPageRequest menandai permintaan "cetak halaman tanda tangan": Preview BA
 // yang menerima konteks ini hanya merender halaman tanda tangan (tanpa
 // pindaian) dan menuliskan kode dokumennya ke sini.
-type wetPageRequest struct{ code string }
+type wetPageRequest struct {
+	code string
+	// inline: the signature table follows the content, so there is no page
+	// of its own to print and scan (the full scan is used instead).
+	inline bool
+}
 
 type wetPageKey struct{}
 
@@ -87,6 +105,21 @@ func contentCode(documentKey, date string, snapshot any) string {
 	return strings.ToUpper(hex.EncodeToString(sum[:])[:8])
 }
 
+// signaturesInline reports whether a BA snapshot asks for its signature
+// table under the content (signatories.inline).
+func signaturesInline(snapshot any) bool {
+	raw, err := json.Marshal(snapshot)
+	if err != nil {
+		return false
+	}
+	var fields struct {
+		Signatories struct {
+			Inline bool `json:"inline"`
+		} `json:"signatories"`
+	}
+	return json.Unmarshal(raw, &fields) == nil && fields.Signatories.Inline
+}
+
 // wetSignatureLoader dipenuhi Repository; stub uji tanpa metode ini berarti
 // mode tanda tangan basah tidak aktif.
 type wetSignatureLoader interface {
@@ -103,12 +136,16 @@ func loadWetSignature(ctx context.Context, repository any, scheduleID, documentK
 		return WetSignature{PageOnly: true}, nil, nil
 	}
 	code := contentCode(documentKey, date, snapshot)
+	inline := signaturesInline(snapshot)
 	if request := wetPageFrom(ctx); request != nil {
-		request.code = code
+		request.code, request.inline = code, inline
 		return WetSignature{Enabled: true, Code: code, PageOnly: true}, nil, nil
 	}
 	if full, ok, err := loadFullScan(ctx, repository, scheduleID, documentKey, date, code); err != nil || ok {
 		return full, nil, err
+	}
+	if inline {
+		return WetSignature{}, nil, nil
 	}
 	loader, ok := repository.(wetSignatureLoader)
 	if !ok {

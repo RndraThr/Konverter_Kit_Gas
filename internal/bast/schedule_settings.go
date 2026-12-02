@@ -11,27 +11,30 @@ import (
 // ScheduleSettings menyimpan konfigurasi Berita Acara per jadwal yang dipakai
 // header dan halaman tanda tangan DP3 serta Rekap Harian.
 type ScheduleSettings struct {
-	ScheduleID            string    `json:"schedule_id"`
-	HandoverLocation      string    `json:"handover_location"`
-	ConsultantCompanyName string    `json:"consultant_company_name"`
-	AgricultureOfficeName string    `json:"agriculture_office_name"`
-	AgricultureOfficeNIP  string    `json:"agriculture_office_nip"`
-	InstallerName         string    `json:"installer_name"`
-	SupervisorName        string    `json:"supervisor_name"`
-	PertaminaRepName      string    `json:"pertamina_rep_name"`
-	RakordaLocation       string    `json:"rakorda_location"`
-	RakordaRowCount       int       `json:"rakorda_row_count"`
-	SosialisasiLocation   string    `json:"sosialisasi_location"`
-	SosialisasiRowCount   int       `json:"sosialisasi_row_count"`
-	Training10Location    string    `json:"training_10_location"`
-	Training10RowCount    int       `json:"training_10_row_count"`
-	Training100Location   string    `json:"training_100_location"`
-	Training100RowCount   int       `json:"training_100_row_count"`
-	Servis1Start          string    `json:"servis_1_start"`
-	Servis1End            string    `json:"servis_1_end"`
-	Servis2Start          string    `json:"servis_2_start"`
-	Servis2End            string    `json:"servis_2_end"`
-	UpdatedAt             time.Time `json:"updated_at"`
+	ScheduleID            string `json:"schedule_id"`
+	HandoverLocation      string `json:"handover_location"`
+	ConsultantCompanyName string `json:"consultant_company_name"`
+	AgricultureOfficeName string `json:"agriculture_office_name"`
+	AgricultureOfficeNIP  string `json:"agriculture_office_nip"`
+	InstallerName         string `json:"installer_name"`
+	SupervisorName        string `json:"supervisor_name"`
+	PertaminaRepName      string `json:"pertamina_rep_name"`
+	RakordaLocation       string `json:"rakorda_location"`
+	RakordaRowCount       int    `json:"rakorda_row_count"`
+	SosialisasiLocation   string `json:"sosialisasi_location"`
+	SosialisasiRowCount   int    `json:"sosialisasi_row_count"`
+	Training10Location    string `json:"training_10_location"`
+	Training10RowCount    int    `json:"training_10_row_count"`
+	Training100Location   string `json:"training_100_location"`
+	Training100RowCount   int    `json:"training_100_row_count"`
+	Servis1Start          string `json:"servis_1_start"`
+	Servis1End            string `json:"servis_1_end"`
+	Servis2Start          string `json:"servis_2_start"`
+	Servis2End            string `json:"servis_2_end"`
+	// SignaturesInline: tabel tanda tangan BA menyambung dengan isi, bukan di
+	// halaman tersendiri.
+	SignaturesInline bool      `json:"signatures_inline"`
+	UpdatedAt        time.Time `json:"updated_at"`
 	// ConsultantCompanyDefault adalah Nama Organisasi (Sistem > Pengaturan),
 	// dipakai bila Konsultan Distribusi jadwal dikosongkan. Hanya baca.
 	ConsultantCompanyDefault string `json:"consultant_company_default"`
@@ -80,6 +83,9 @@ type ScheduleSettingsInput struct {
 	Servis1End   string `json:"servis_1_end"`
 	Servis2Start string `json:"servis_2_start"`
 	Servis2End   string `json:"servis_2_end"`
+	// SignaturesInline nil (aplikasi lama yang belum mengenalnya) membiarkan
+	// nilai tersimpan.
+	SignaturesInline *bool `json:"signatures_inline,omitempty"`
 	// ConsultantCompanyDefault diterima agar formulir yang mengirim ulang isi
 	// GET tidak ditolak, tetapi diabaikan (nilainya dari Nama Organisasi).
 	ConsultantCompanyDefault string `json:"consultant_company_default"`

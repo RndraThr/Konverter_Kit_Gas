@@ -26,6 +26,7 @@ func (r *Repository) GetScheduleSettings(ctx context.Context, scheduleID string,
 			COALESCE(st.servis_1_end::text,''), COALESCE(st.servis_2_start::text,''),
 			COALESCE(st.servis_2_end::text,''),
 			COALESCE(st.updated_at, now()),
+			COALESCE(st.signatures_inline, false),
 			COALESCE((SELECT value #>> '{}' FROM system_settings WHERE key='organization_name'), '')
 		FROM program_schedules ps
 		LEFT JOIN bast_schedule_settings st ON st.schedule_id = ps.id
@@ -40,7 +41,7 @@ func (r *Repository) GetScheduleSettings(ctx context.Context, scheduleID string,
 		&settings.Training10RowCount, &settings.Training100Location,
 		&settings.Training100RowCount, &settings.Servis1Start,
 		&settings.Servis1End, &settings.Servis2Start,
-		&settings.Servis2End, &settings.UpdatedAt, &settings.ConsultantCompanyDefault,
+		&settings.Servis2End, &settings.UpdatedAt, &settings.SignaturesInline, &settings.ConsultantCompanyDefault,
 	)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return ScheduleSettings{}, ErrNotFound
@@ -106,6 +107,9 @@ func (r *Repository) UpsertScheduleSettings(ctx context.Context, actor auth.Prin
 	)
 	if err != nil {
 		return ScheduleSettings{}, fmt.Errorf("upsert schedule settings: %w", err)
+	}
+	if err := tx.QueryRow(ctx, `UPDATE bast_schedule_settings SET signatures_inline=COALESCE($2, signatures_inline) WHERE schedule_id=$1 RETURNING signatures_inline`, scheduleID, input.SignaturesInline).Scan(&settings.SignaturesInline); err != nil {
+		return ScheduleSettings{}, fmt.Errorf("signatures inline: %w", err)
 	}
 
 	if err := audit.Record(ctx, tx, audit.Event{ActorUserID: actor.UserID, Action: "bast.schedule_settings_updated", ResourceType: "bast_schedule_setting", ResourceID: scheduleID, Metadata: map[string]any{"schedule_id": scheduleID}, IPAddress: meta.IPAddress, UserAgent: meta.UserAgent}); err != nil {

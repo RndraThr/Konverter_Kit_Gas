@@ -57,3 +57,25 @@ test('prints a blank manual sheet for any date, also before any distribution', a
   await waitFor(() => expect(apiBlobRequest).toHaveBeenCalledWith('/api/v1/bast/training-10/preview',
     expect.objectContaining({ body: JSON.stringify({ schedule_id: 'schedule-1', date: (date as HTMLInputElement).value }) })))
 })
+
+test('sets the rows of the blank manual sheet', async () => {
+  vi.mocked(apiRequest).mockImplementation(async (path, init) => {
+    if (path.includes('/settings')) return { data: init?.method === 'PUT' ? { ...settings, ...JSON.parse(String(init.body)) } : settings }
+    if (path.includes('/uploads')) return { data: [] }
+    if (path.includes('/training-10/dates')) return { data: [] }
+    throw new Error(`unexpected ${path}`)
+  })
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+  render(<QueryClientProvider client={client}><PermissionsProvider permissions={['bast.view', 'bast.manage']}>
+    <Training10Panel scheduleID="schedule-1" regencyName="Wajo" programType="farmer" defaultDate="2026-10-03" />
+  </PermissionsProvider></QueryClientProvider>)
+  const rows = await screen.findByLabelText('Jumlah baris')
+  expect(rows).toHaveValue(51)
+  fireEvent.change(rows, { target: { value: '3' } })
+  expect(screen.getByText('Isi 5 sampai 500 baris.')).toBeVisible()
+  expect(screen.getByRole('button', { name: 'Simpan' })).toBeDisabled()
+  fireEvent.change(rows, { target: { value: '30' } })
+  fireEvent.click(screen.getByRole('button', { name: 'Simpan' }))
+  await waitFor(() => expect(apiRequest).toHaveBeenCalledWith('/api/v1/bast/schedules/schedule-1/settings',
+    expect.objectContaining({ method: 'PUT', body: expect.stringContaining('"training_10_row_count":30') })))
+})

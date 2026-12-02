@@ -25,7 +25,7 @@ type DataResponse<T> = { data: T };
 const validationMessage: Record<string, string> = {
   zone_not_configured: 'Kabupaten belum dikonfigurasi ke zona.',
   ba_logo_required: 'Minimal satu logo BA aktif harus dikonfigurasi.',
-  handover_location_required: 'Belum ada penerima dengan titik serah. Titik serah dipilih petugas di POS Dokumen.',
+  handover_location_required: 'Belum ada penerima dengan titik serah: preview berupa format kosong. Titik serah dipilih petugas di POS Dokumen.',
   no_location_recipients: 'Belum ada distribusi selesai pada titik serah ini: preview berupa format kosong.',
   signatory_required: 'Penandatangan dokumen belum lengkap.',
   no_recipients: 'Belum ada distribusi selesai pada jadwal ini.',
@@ -80,7 +80,7 @@ export function ClosingTitikSerahPanel({ scheduleID, regencyName, programType, d
     queryKey: ['bast', 'closing-titik-serah', 'preview', scheduleID, locationID, documentDate],
     queryFn: () => apiBlobRequest('/api/v1/bast/closing-titik-serah/preview', { method: 'POST', body: JSON.stringify({ schedule_id: scheduleID, location_id: locationID, document_date: documentDate }) }),
     // Belum ada distribusi selesai di titik ini: preview berupa format kosong.
-    enabled: programType === 'farmer' && locationID !== '' && !rows.isError && documentDate !== '',
+    enabled: programType === 'farmer' && !rows.isError && documentDate !== '',
   });
   const finalize = useMutation({
     mutationFn: () => apiRequest<DataResponse<AggregateDocument>>('/api/v1/bast/closing-titik-serah/finalize', { method: 'POST', body: JSON.stringify({ schedule_id: scheduleID, location_id: locationID, document_date: documentDate }) }),
@@ -164,7 +164,7 @@ export function ClosingTitikSerahPanel({ scheduleID, regencyName, programType, d
               {historicalDocs.map((doc) => <div className="flex items-center justify-between gap-3 text-sm" key={doc.id}><span className="flex flex-wrap items-center gap-2 text-muted-foreground">Versi {doc.version} · {doc.document_date}{doc.status === 'stale' && <Badge variant="destructive">Perlu dibuat ulang</Badge>}</span><Button nativeButton={false} render={<a href={`/api/v1/bast/closing-titik-serah/documents/${doc.id}/content`} />} variant="ghost" size="sm"><Download />Unduh</Button></div>)}
             </div>}
 
-            {locationID !== '' && !rows.isError && <PdfPreview blob={preview.data} isPending={preview.isPending} isError={preview.isError} label="Closing Titik Serah" />}
+            {!rows.isError && <PdfPreview blob={preview.data} isPending={preview.isPending} isError={preview.isError} label="Closing Titik Serah" />}
 
             <Button className="justify-start" variant="ghost" onClick={() => setShowRows((value) => !value)}>{showRows ? 'Sembunyikan rincian' : `Lihat ${rowItems.length} baris closing harian`}</Button>
           </CardContent>

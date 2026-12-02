@@ -23,6 +23,8 @@ type closingSignatories struct {
 	InstallerName         string `json:"installer_name"`
 	SupervisorName        string `json:"supervisor_name"`
 	PertaminaRepName      string `json:"pertamina_rep_name"`
+	// Inline: tabel tanda tangan menyambung dengan isi (pengaturan jadwal).
+	Inline bool `json:"inline,omitempty"`
 }
 
 // ClosingTitikSerahSnapshot adalah bentuk bast_aggregate_documents.snapshot_json
@@ -69,6 +71,7 @@ func buildClosingTitikSerahSnapshot(ctx DP3Context, settings ScheduleSettings, l
 			InstallerName:         settings.InstallerName,
 			SupervisorName:        settings.SupervisorName,
 			PertaminaRepName:      settings.PertaminaRepName,
+			Inline:                settings.SignaturesInline,
 		},
 		Rows:       rows,
 		GrandTotal: total,

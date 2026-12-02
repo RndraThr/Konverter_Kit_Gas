@@ -47,8 +47,16 @@ func RenderDailyRecap(snapshot DailyRecapSnapshot, logoBytes map[string][]byte) 
 	}
 	registerSignatoryImages(pdf, logoBytes)
 	registerWetScan(pdf, logoBytes)
-	// Cetak halaman tanda tangan saja: isi dokumen dilewati.
-	if !snapshot.Wet.PageOnly {
+	signatories := snapshot.Signatories
+	inline := signatories.Inline
+	names := []string{
+		textnorm.DisplayTitle(signatories.AgricultureOfficeName), textnorm.DisplayTitle(signatories.InstallerName),
+		textnorm.DisplayTitle(signatories.SupervisorName), textnorm.DisplayTitle(signatories.PertaminaRepName),
+	}
+	room := signatureRoom(inline, formalSignatureLayout(pdf, closingSignatureHeaders, names, signatories.AgricultureOfficeNIP).height())
+	// Cetak halaman tanda tangan saja: isi dokumen dilewati (kecuali tanda
+	// tangan menyambung dengan isi).
+	if !snapshot.Wet.PageOnly || inline {
 		pdf.AddPage()
 		renderFormalHeader(pdf, logos, formalHeader{
 			title: dailyRecapTitle, subtitle: dailyRecapSubtitle, fiscal: snapshot.FiscalYear,
@@ -58,18 +66,20 @@ func RenderDailyRecap(snapshot DailyRecapSnapshot, logoBytes map[string][]byte) 
 				{"Konsultan Distribusi", textnorm.DisplayTitle(snapshot.ConsultantCompanyName)},
 			},
 		})
-		renderDailyRecapTable(pdf, snapshot, logos)
-		renderDailyRecapGrandTotal(pdf, snapshot, logos)
+		// The last part of the content goes with the signatures: the grand
+		// total, or the last row when there is none.
+		tableRoom := room
+		if len(snapshot.Variants) > 0 {
+			tableRoom = 0
+		}
+		renderDailyRecapTable(pdf, snapshot, logos, tableRoom)
+		renderDailyRecapGrandTotal(pdf, snapshot, logos, room)
 	}
-	signatories := snapshot.Signatories
 	// Tanda tangan basah: halaman pindaian menggantikan halaman tanda tangan.
-	if snapshot.Wet.Scanned {
+	if snapshot.Wet.Scanned && !inline {
 		drawWetScanPage(pdf, "P")
 	} else {
-		renderFormalSignatures(pdf, logos, closingSignatureHeaders, []string{
-			textnorm.DisplayTitle(signatories.AgricultureOfficeName), textnorm.DisplayTitle(signatories.InstallerName),
-			textnorm.DisplayTitle(signatories.SupervisorName), textnorm.DisplayTitle(signatories.PertaminaRepName),
-		}, signatories.AgricultureOfficeNIP, snapshot.SignatureMarks)
+		renderFormalSignatures(pdf, logos, closingSignatureHeaders, names, signatories.AgricultureOfficeNIP, snapshot.SignatureMarks, inline)
 		drawWetFooter(pdf, snapshot.Wet, "Rekap Harian", snapshot.DocumentDate)
 	}
 
@@ -80,13 +90,17 @@ func RenderDailyRecap(snapshot DailyRecapSnapshot, logoBytes map[string][]byte) 
 	return RenderedAggregate{PDF: output.Bytes(), PageCount: pdf.PageNo()}, nil
 }
 
-func renderDailyRecapTable(pdf *fpdf.Fpdf, snapshot DailyRecapSnapshot, logos []registeredLogo) {
+func renderDailyRecapTable(pdf *fpdf.Fpdf, snapshot DailyRecapSnapshot, logos []registeredLogo, room float64) {
 	renderFormalTableHeader(pdf, dailyRecapColumnWidths, dailyRecapHeaders)
 	for i, recipient := range snapshot.Recipients {
 		// Tinggi baris dihitung dan diperiksa SEBELUM baris digambar, agar
 		// baris terakhir di suatu halaman tidak pernah melewati margin bawah.
 		row := layoutFormalRowGroup(pdf, dailyRecapColumnWidths, [][]string{dailyRecapRowCells(rowNumber(recipient.RowNumber, i), recipient)})
-		if pdf.GetY()+row.height() > pageHeightMM-bottomMarginMM {
+		needed := row.height()
+		if i == len(snapshot.Recipients)-1 {
+			needed += room
+		}
+		if pdf.GetY()+needed > pageHeightMM-bottomMarginMM {
 			addFormalPage(pdf, logos, activityTopGapMM)
 			renderFormalTableHeader(pdf, dailyRecapColumnWidths, dailyRecapHeaders)
 		}
@@ -110,7 +124,7 @@ func dailyRecapRowCells(number int, recipient dailyRecapRecipientSnapshot) []str
 // "Grand Total" digabung vertikal pada kolom gabungan No./Nama Petani/No.
 // Kartu Petani, label varian pada kolom Merek Mesin, deskripsi merek/tipe pada
 // kolom Tipe Mesin, dan jumlah dalam satuan Set pada kolom No. Seri Mesin.
-func renderDailyRecapGrandTotal(pdf *fpdf.Fpdf, snapshot DailyRecapSnapshot, logos []registeredLogo) {
+func renderDailyRecapGrandTotal(pdf *fpdf.Fpdf, snapshot DailyRecapSnapshot, logos []registeredLogo, room float64) {
 	if len(snapshot.Variants) == 0 {
 		return
 	}
@@ -127,7 +141,7 @@ func renderDailyRecapGrandTotal(pdf *fpdf.Fpdf, snapshot DailyRecapSnapshot, log
 	}
 	// Seluruh baris varian dijaga dalam satu halaman agar sel "Grand Total"
 	// dapat digabung vertikal sepanjang baris-baris itu.
-	if pdf.GetY()+total > pageHeightMM-bottomMarginMM {
+	if pdf.GetY()+total+room > pageHeightMM-bottomMarginMM {
 		addFormalPage(pdf, logos, activityTopGapMM)
 		renderFormalTableHeader(pdf, dailyRecapColumnWidths, dailyRecapHeaders)
 	}

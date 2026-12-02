@@ -39,8 +39,12 @@ func RenderClosingKabupaten(snapshot ClosingKabupatenSnapshot, logoBytes map[str
 	}
 	registerSignatoryImages(pdf, logoBytes)
 	registerWetScan(pdf, logoBytes)
-	// Cetak halaman tanda tangan saja: isi dokumen dilewati.
-	if !snapshot.Wet.PageOnly {
+	inline := snapshot.Signatories.Inline
+	names := closingSignatoryNames(snapshot.Signatories)
+	room := signatureRoom(inline, formalSignatureLayout(pdf, closingSignatureHeaders, names, snapshot.Signatories.AgricultureOfficeNIP).height())
+	// Cetak halaman tanda tangan saja: isi dokumen dilewati (kecuali tanda
+	// tangan menyambung dengan isi).
+	if !snapshot.Wet.PageOnly || inline {
 		pdf.AddPage()
 		renderFormalHeader(pdf, logos, formalHeader{
 			title: closingKabupatenTitle, subtitle: closingKabupatenSubtitle, number: snapshot.DocumentNumber, fiscal: snapshot.FiscalYear,
@@ -50,13 +54,13 @@ func RenderClosingKabupaten(snapshot ClosingKabupatenSnapshot, logoBytes map[str
 			},
 			narrative: closingNarrative(snapshot.DocumentDate, snapshot.FiscalYear),
 		})
-		renderClosingKabupatenTable(pdf, snapshot, logos)
+		renderClosingKabupatenTable(pdf, snapshot, logos, room)
 	}
 	// Tanda tangan basah: halaman pindaian menggantikan halaman tanda tangan.
-	if snapshot.Wet.Scanned {
+	if snapshot.Wet.Scanned && !inline {
 		drawWetScanPage(pdf, "P")
 	} else {
-		renderFormalSignatures(pdf, logos, closingSignatureHeaders, closingSignatoryNames(snapshot.Signatories), snapshot.Signatories.AgricultureOfficeNIP, snapshot.SignatureMarks)
+		renderFormalSignatures(pdf, logos, closingSignatureHeaders, names, snapshot.Signatories.AgricultureOfficeNIP, snapshot.SignatureMarks, inline)
 		drawWetFooter(pdf, snapshot.Wet, "Closing Kabupaten", snapshot.DocumentDate)
 	}
 
@@ -67,24 +71,30 @@ func RenderClosingKabupaten(snapshot ClosingKabupatenSnapshot, logoBytes map[str
 	return RenderedAggregate{PDF: output.Bytes(), PageCount: pdf.PageNo()}, nil
 }
 
-func renderClosingKabupatenTable(pdf *fpdf.Fpdf, snapshot ClosingKabupatenSnapshot, logos []registeredLogo) {
+func renderClosingKabupatenTable(pdf *fpdf.Fpdf, snapshot ClosingKabupatenSnapshot, logos []registeredLogo, room float64) {
 	headers := []string{"No.", "Lokasi / Titik Serah", "Merek Mesin", "Tipe Mesin\n(Per-Varian)", "Jumlah Paket\n(set)", "Keterangan"}
 	renderFormalTableHeader(pdf, closingKabupatenColumnWidths, headers)
 	// Varian pada lokasi yang sama digabung: kolom No. dan Lokasi / Titik
 	// Serah dicetak satu kali sepanjang baris-baris lokasi itu.
-	for number, rows := range groupClosingKabupatenRowsByLocation(snapshot.Rows) {
+	groups := groupClosingKabupatenRowsByLocation(snapshot.Rows)
+	for number, rows := range groups {
 		cells := make([][]string, len(rows))
 		for i, row := range rows {
 			cells[i] = closingKabupatenRowCells(number+1, row)
 		}
 		group := layoutFormalRowGroup(pdf, closingKabupatenColumnWidths, cells)
-		if pdf.GetY()+group.height() > pageHeightMM-bottomMarginMM {
+		// The last group goes with the total row (and the signatures under it).
+		needed := group.height()
+		if number == len(groups)-1 {
+			needed += formalRowMinMM + room
+		}
+		if pdf.GetY()+needed > pageHeightMM-bottomMarginMM {
 			addFormalPage(pdf, logos, activityTopGapMM)
 			renderFormalTableHeader(pdf, closingKabupatenColumnWidths, headers)
 		}
 		drawFormalRowGroup(pdf, closingKabupatenColumnWidths, group, 2, closingTableAligns)
 	}
-	if pdf.GetY()+formalRowMinMM > pageHeightMM-bottomMarginMM {
+	if pdf.GetY()+formalRowMinMM+room > pageHeightMM-bottomMarginMM {
 		addFormalPage(pdf, logos, activityTopGapMM)
 		renderFormalTableHeader(pdf, closingKabupatenColumnWidths, headers)
 	}
