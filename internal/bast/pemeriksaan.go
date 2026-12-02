@@ -240,6 +240,7 @@ func buildPemeriksaanSnapshot(ctx DP3Context, settings ScheduleSettings, form Pe
 			InstallerName:         textnorm.BusinessUpper(settings.InstallerName),
 			SupervisorName:        textnorm.BusinessUpper(settings.SupervisorName),
 			PertaminaRepName:      textnorm.BusinessUpper(settings.PertaminaRepName),
+			Inline:                settings.SignaturesInline,
 		},
 	}
 }

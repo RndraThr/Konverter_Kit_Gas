@@ -25,6 +25,20 @@ const (
 	pemeriksaanChecklistRow  = 6.0
 )
 
+// pemeriksaanLayout holds the spacing of a form. The compact one, only with
+// the signature table under the content, tightens rows and gaps (never the
+// type size or the signature space) so a form with its signatures fits one page.
+type pemeriksaanLayout struct {
+	metaTop, metaRow, narrativeGap, beforeA, afterATitle, tableBodyMin, beforeB, afterBTitle, checklistRow, beforeNote float64
+}
+
+var (
+	pemeriksaanNormal  = pemeriksaanLayout{metaTop: 4, metaRow: pemeriksaanMetaRowMM, narrativeGap: 4, beforeA: 6, afterATitle: 8, tableBodyMin: pemeriksaanTableBodyMM, beforeB: 7, afterBTitle: 9, checklistRow: pemeriksaanChecklistRow, beforeNote: 5}
+	pemeriksaanCompact = pemeriksaanLayout{metaTop: 3, metaRow: 5.4, narrativeGap: 3, beforeA: 4, afterATitle: 7, tableBodyMin: 0, beforeB: 4, afterBTitle: 7.5, checklistRow: 4.8, beforeNote: 3}
+)
+
+func (l pemeriksaanLayout) checklistHeight() float64 { return 8 * l.checklistRow }
+
 // pemeriksaanContentWidthMM: identitas, pernyataan, tabel A, dan catatan
 // semuanya rata kiri dengan penanda "A."/"B." sampai margin kanan.
 const pemeriksaanContentWidthMM = pageWidthMM - marginMM - pemeriksaanSectionLeftMM
@@ -73,11 +87,15 @@ func RenderPemeriksaan(snapshots []PemeriksaanSnapshot, logoBytes map[string][]b
 			return RenderedAggregate{}, ErrInvalidInput
 		}
 		// Halaman tanda tangan sama untuk semua form: dicetak sekali.
-		if snapshot.Wet.PageOnly {
+		if snapshot.Wet.PageOnly && !snapshot.Signatories.Inline {
 			renderPemeriksaanSignaturePage(pdf, snapshot, logos)
 			break
 		}
-		renderPemeriksaanForm(pdf, snapshot, logos, len(snapshots) > 1)
+		layout := pemeriksaanNormal
+		if snapshot.Signatories.Inline && pemeriksaanFitsCompact(snapshot, logoBytes) {
+			layout = pemeriksaanCompact
+		}
+		renderPemeriksaanForm(pdf, snapshot, logos, len(snapshots) > 1, layout)
 	}
 	var output bytes.Buffer
 	if err := pdf.Output(&output); err != nil {
@@ -86,7 +104,23 @@ func RenderPemeriksaan(snapshots []PemeriksaanSnapshot, logoBytes map[string][]b
 	return RenderedAggregate{PDF: output.Bytes(), PageCount: pdf.PageNo()}, nil
 }
 
-func renderPemeriksaanForm(pdf *fpdf.Fpdf, snapshot PemeriksaanSnapshot, logos []registeredLogo, bookmark bool) {
+// pemeriksaanFitsCompact reports whether the form with its signatures under
+// it fits one page in the compact layout (tried on a scratch document).
+func pemeriksaanFitsCompact(snapshot PemeriksaanSnapshot, logoBytes map[string][]byte) bool {
+	pdf := fpdf.New("P", "mm", "A4", "")
+	pdf.SetMargins(marginMM, topMarginMM, marginMM)
+	pdf.SetAutoPageBreak(false, bottomMarginMM)
+	registerArial(pdf)
+	logos, err := registerLogos(pdf, snapshot.Logos, logoBytes, 0)
+	if err != nil {
+		return false
+	}
+	snapshot.SignatureMarks, snapshot.Wet = nil, WetSignature{}
+	renderPemeriksaanForm(pdf, snapshot, logos, false, pemeriksaanCompact)
+	return !pdf.Err() && pdf.PageNo() == 1
+}
+
+func renderPemeriksaanForm(pdf *fpdf.Fpdf, snapshot PemeriksaanSnapshot, logos []registeredLogo, bookmark bool, layout pemeriksaanLayout) {
 	contentWidth := pageWidthMM - 2*marginMM
 	textLeft := pemeriksaanSectionLeftMM
 	tableWidth := pemeriksaanContentWidthMM
@@ -103,7 +137,7 @@ func renderPemeriksaanForm(pdf *fpdf.Fpdf, snapshot PemeriksaanSnapshot, logos [
 	pdf.Ln(1)
 	renderActivityProcurementHeading(pdf, contentWidth, snapshot.FiscalYear, pemeriksaanSubtitlePt)
 
-	y := pdf.GetY() + 4
+	y := pdf.GetY() + layout.metaTop
 	pdf.SetFont(activityFont, "", activityTextPt)
 	for _, item := range []struct{ label, value string }{
 		{"No. Purchase Order (PO)", snapshot.PONumber},
@@ -112,16 +146,16 @@ func renderPemeriksaanForm(pdf *fpdf.Fpdf, snapshot PemeriksaanSnapshot, logos [
 		{"Pemasok", textnorm.DisplayTitle(snapshot.SupplierName)},
 		{"Fungsi Peminta Pengadaan", pemeriksaanRequester},
 	} {
-		y = drawMetaRow(pdf, textLeft, pemeriksaanMetaLabelMM, textLeft+tableWidth, y, pemeriksaanMetaRowMM, activityTextPt, item.label, item.value)
+		y = drawMetaRow(pdf, textLeft, pemeriksaanMetaLabelMM, textLeft+tableWidth, y, layout.metaRow, activityTextPt, item.label, item.value)
 	}
 
-	pdf.SetXY(textLeft, y+4)
+	pdf.SetXY(textLeft, y+layout.narrativeGap)
 	renderJustifiedSegments(pdf, textLeft, tableWidth, 5.4, activityTextPt, []textSegment{{text: pemeriksaanNarrative(snapshot.DocumentDate, snapshot.FiscalYear)}})
 
-	y = pdf.GetY() + 6
+	y = pdf.GetY() + layout.beforeA
 	renderPemeriksaanSectionTitle(pdf, y, "A.", "Berdasarkan")
-	pdf.SetY(y + 8)
-	renderPemeriksaanTable(pdf, snapshot, textLeft)
+	pdf.SetY(y + layout.afterATitle)
+	renderPemeriksaanTable(pdf, snapshot, textLeft, layout.tableBodyMin)
 
 	// Isian yang sangat panjang memperpanjang tabel A; bagian berikutnya lalu
 	// dipindah utuh ke halaman lanjutan agar tidak melewati batas bawah.
@@ -130,16 +164,18 @@ func renderPemeriksaanForm(pdf *fpdf.Fpdf, snapshot PemeriksaanSnapshot, logos [
 		pdf.AddPage()
 		return renderRakordaLogoStrip(pdf, logos) + activityTopGapMM
 	}
-	y = pdf.GetY() + 7
-	if y+9+pemeriksaanChecklistHeight > limit {
+	y = pdf.GetY() + layout.beforeB
+	if y+layout.afterBTitle+layout.checklistHeight() > limit {
 		y = continuePage()
 	}
 	renderPemeriksaanSectionTitle(pdf, y, "B.", "Hasil Pemeriksaan Barang")
-	pdf.SetY(y + 9)
-	renderPemeriksaanChecklist(pdf, snapshot.Form.Checklist)
+	pdf.SetY(y + layout.afterBTitle)
+	renderPemeriksaanChecklist(pdf, snapshot.Form.Checklist, layout.checklistRow)
 
-	noteY := pdf.GetY() + 5
-	if noteY+pemeriksaanNoteHeight(pdf, tableWidth, snapshot.Form.Note) > limit {
+	// The note goes with the signatures when they follow it.
+	room := signatureRoom(snapshot.Signatories.Inline, pemeriksaanSignatureLayout(pdf, snapshot.Signatories).height())
+	noteY := pdf.GetY() + layout.beforeNote
+	if noteY+pemeriksaanNoteHeight(pdf, tableWidth, snapshot.Form.Note)+room > limit {
 		noteY = continuePage()
 	}
 	renderPemeriksaanNote(pdf, noteY, textLeft, tableWidth, snapshot.Form.Note)
@@ -150,14 +186,27 @@ func renderPemeriksaanForm(pdf *fpdf.Fpdf, snapshot PemeriksaanSnapshot, logos [
 // renderPemeriksaanSignaturePage menambahkan halaman tanda tangan satu form,
 // atau halaman pindaian tanda tangan basah yang menggantikannya.
 func renderPemeriksaanSignaturePage(pdf *fpdf.Fpdf, snapshot PemeriksaanSnapshot, logos []registeredLogo) {
-	if snapshot.Wet.Scanned {
+	inline := snapshot.Signatories.Inline
+	if snapshot.Wet.Scanned && !inline {
 		drawWetScanPage(pdf, "P")
 		return
 	}
-	signature := layoutActivitySignatures(pdf, snapshot.Signatories, pemeriksaanSignatureHeaders).withMarks(fourSignatories, snapshot.SignatureMarks)
-	pdf.AddPage()
-	pdf.SetXY(marginMM, renderRakordaLogoStrip(pdf, logos)+activitySignatureGap)
+	signature := pemeriksaanSignatureLayout(pdf, snapshot.Signatories).withMarks(fourSignatories, snapshot.SignatureMarks)
+	placeSignatures(pdf, logos, inline, signature.height())
+	if inline {
+		renderSignaturesAt(pdf, signature, pemeriksaanSectionLeftMM)
+		return
+	}
 	renderActivitySignatures(pdf, signature)
+}
+
+// pemeriksaanSignatureLayout: under the content, the signature table has the
+// width and left edge of table A and the note above it.
+func pemeriksaanSignatureLayout(pdf *fpdf.Fpdf, signatories closingSignatories) activitySignatureLayout {
+	if !signatories.Inline {
+		return layoutActivitySignatures(pdf, signatories, pemeriksaanSignatureHeaders)
+	}
+	return layoutSignatures(pdf, pemeriksaanContentWidthMM, pemeriksaanSignatureHeaders, closingSignatureNames(signatories), signatories.AgricultureOfficeNIP)
 }
 
 // renderPemeriksaanSectionTitle menulis "A.  Berdasarkan" dengan judul tebal
@@ -173,7 +222,7 @@ func renderPemeriksaanSectionTitle(pdf *fpdf.Fpdf, y float64, marker, title stri
 	pdf.SetLineWidth(0.2)
 }
 
-func renderPemeriksaanTable(pdf *fpdf.Fpdf, snapshot PemeriksaanSnapshot, left float64) {
+func renderPemeriksaanTable(pdf *fpdf.Fpdf, snapshot PemeriksaanSnapshot, left, bodyMin float64) {
 	lineHeight := pemeriksaanTablePt * 0.3528 * 1.2
 	y := pdf.GetY()
 	headerHeight := 2*lineHeight + 2
@@ -213,7 +262,7 @@ func renderPemeriksaanTable(pdf *fpdf.Fpdf, snapshot PemeriksaanSnapshot, left f
 		bodyLines += height
 	}
 	bodyTop := y + headerHeight
-	bodyHeight := maxFloat(pemeriksaanTableBodyMM, float64(bodyLines)*lineHeight+4)
+	bodyHeight := maxFloat(bodyMin, float64(bodyLines)*lineHeight+4)
 	x = left
 	for _, width := range pemeriksaanColumnWidths {
 		pdf.Rect(x, bodyTop, width, bodyHeight, "D")
@@ -242,7 +291,7 @@ func renderPemeriksaanTable(pdf *fpdf.Fpdf, snapshot PemeriksaanSnapshot, left f
 
 // renderPemeriksaanChecklist menulis tujuh butir bagian B dengan kotak
 // centang; pilihan pada checklist form dicetak tercentang.
-func renderPemeriksaanChecklist(pdf *fpdf.Fpdf, checklist PemeriksaanChecklist) {
+func renderPemeriksaanChecklist(pdf *fpdf.Fpdf, checklist PemeriksaanChecklist, rowHeight float64) {
 	type option struct{ value, label string }
 	columns := []float64{71, 112, 153}
 	rows := []struct {
@@ -262,7 +311,7 @@ func renderPemeriksaanChecklist(pdf *fpdf.Fpdf, checklist PemeriksaanChecklist) 
 	y := pdf.GetY()
 	number := 0
 	for _, row := range rows {
-		baseline := textBaseline(y, pemeriksaanChecklistRow, pemeriksaanChecklistPt)
+		baseline := textBaseline(y, rowHeight, pemeriksaanChecklistPt)
 		pdf.SetFont(activityFont, "", pemeriksaanChecklistPt)
 		if row.label != "" {
 			number++
@@ -270,11 +319,11 @@ func renderPemeriksaanChecklist(pdf *fpdf.Fpdf, checklist PemeriksaanChecklist) 
 			pdf.Text(pemeriksaanSectionLeftMM+6, baseline, row.label)
 		}
 		for i, opt := range row.options {
-			drawPemeriksaanCheckbox(pdf, columns[i], y+(pemeriksaanChecklistRow-3.4)/2, row.selected(opt.value))
+			drawPemeriksaanCheckbox(pdf, columns[i], y+(rowHeight-3.4)/2, row.selected(opt.value))
 			pdf.SetFont(activityFont, "", pemeriksaanChecklistPt)
 			pdf.Text(columns[i]+5, baseline, opt.label)
 		}
-		y += pemeriksaanChecklistRow
+		y += rowHeight
 	}
 	pdf.SetY(y)
 }
@@ -295,9 +344,6 @@ func drawPemeriksaanCheckbox(pdf *fpdf.Fpdf, x, y float64, checked bool) {
 	pdf.SetFont("ZapfDingbats", "", 9)
 	pdf.Text(x+0.45, y+size-0.5, "4")
 }
-
-// pemeriksaanChecklistHeight adalah tinggi daftar Hasil Pemeriksaan (8 baris).
-const pemeriksaanChecklistHeight = 8 * pemeriksaanChecklistRow
 
 const pemeriksaanNoteLineMM = 5.2
 

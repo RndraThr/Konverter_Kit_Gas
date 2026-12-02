@@ -62,6 +62,7 @@ func buildClosingKabupatenSnapshot(ctx DP3Context, settings ScheduleSettings, lo
 			InstallerName:         settings.InstallerName,
 			SupervisorName:        settings.SupervisorName,
 			PertaminaRepName:      settings.PertaminaRepName,
+			Inline:                settings.SignaturesInline,
 		},
 		Rows:       rows,
 		GrandTotal: total,

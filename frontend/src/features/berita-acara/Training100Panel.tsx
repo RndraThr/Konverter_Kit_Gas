@@ -6,6 +6,7 @@ const training100Config: TrainingConfig = {
   name: 'Training 100%',
   documentTitle: 'BA Training 100%',
   locationKey: 'training_100_location',
+  rowCountKey: 'training_100_row_count',
   folder: '9. TRAINING 100%',
   filenamePrefix: 'BA-TRAINING-100%',
   participantRule: 'Satu dokumen per tanggal: semua penerima hari itu, urut nomor bagi DP3. Tanda tangan peserta sementara dummy.',

@@ -69,6 +69,11 @@ func (s *ClosingTitikSerahService) locationRows(ctx context.Context, scheduleID 
 		selected = locations[0].ID
 	}
 	location, err := pickHandoverLocation(locations, selected)
+	if errors.Is(err, ErrHandoverLocationRequired) && selected == "" {
+		// No titik serah chosen yet (none has recipients): the blank form,
+		// as for the other BA before any distribution.
+		return HandoverLocation{}, []ClosingRow{}, nil
+	}
 	if err != nil {
 		return HandoverLocation{}, nil, err
 	}

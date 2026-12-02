@@ -107,8 +107,12 @@ func renderActivityAttendance(document activityDocument, snapshot RakordaSnapsho
 	registerSignatoryImages(pdf, logoBytes)
 	registerWetScan(pdf, logoBytes)
 
-	// Cetak halaman tanda tangan saja: isi dokumen dilewati.
-	if !snapshot.Wet.PageOnly {
+	inline := snapshot.Signatories.Inline
+	signature := layoutActivitySignatures(pdf, snapshot.Signatories, activitySignatureHeaders).withMarks(fourSignatories, snapshot.SignatureMarks)
+	room := signatureRoom(inline, signature.height())
+	// Cetak halaman tanda tangan saja: isi dokumen dilewati (kecuali tanda
+	// tangan menyambung dengan isi).
+	if !snapshot.Wet.PageOnly || inline {
 		pdf.AddPage()
 		renderActivityHeader(pdf, document, snapshot, logos)
 		renderActivityTableHeader(pdf)
@@ -116,13 +120,35 @@ func renderActivityAttendance(document activityDocument, snapshot RakordaSnapsho
 		if len(snapshot.Participants) > 0 {
 			rows = len(snapshot.Participants)
 		}
+		rowHeight := func(number int) float64 {
+			if len(snapshot.Participants) == 0 {
+				return activityRowMM
+			}
+			_, height := layoutParticipantRow(pdf, snapshot.Participants[number-1])
+			return height
+		}
+		// The last rows go with the signatures (a few, so the list does not
+		// end with a single row over them).
+		tailFrom, tail := rows+1, 0.0
+		if room > 0 {
+			tailFrom = maxInt(1, rows-inlineTailRows+1)
+			for number := tailFrom; number <= rows; number++ {
+				tail += rowHeight(number)
+			}
+		}
 		for number := 1; number <= rows; number++ {
 			height := activityRowMM
 			var lines [][]string
 			if len(snapshot.Participants) > 0 {
 				lines, height = layoutParticipantRow(pdf, snapshot.Participants[number-1])
 			}
-			if pdf.GetY()+height > pageHeightMM-bottomMarginMM {
+			needed := height
+			if number == tailFrom {
+				needed = tail + room
+			} else if number == rows {
+				needed += room
+			}
+			if pdf.GetY()+needed > pageHeightMM-bottomMarginMM {
 				pdf.AddPage()
 				pdf.SetXY(marginMM, renderRakordaLogoStrip(pdf, logos)+activityTopGapMM)
 			}
@@ -134,14 +160,13 @@ func renderActivityAttendance(document activityDocument, snapshot RakordaSnapsho
 		}
 	}
 
-	// Tanda tangan selalu di halaman terakhir tersendiri, terpisah dari tabel
-	// hadir; dengan tanda tangan basah, halaman pindaian menggantikannya.
-	if snapshot.Wet.Scanned {
+	// Tanda tangan di halaman terakhir tersendiri, terpisah dari tabel hadir,
+	// atau tepat di bawahnya bila jadwal memintanya; dengan tanda tangan
+	// basah, halaman pindaian menggantikan halaman tersendiri itu.
+	if snapshot.Wet.Scanned && !inline {
 		drawWetScanPage(pdf, "P")
 	} else {
-		signature := layoutActivitySignatures(pdf, snapshot.Signatories, activitySignatureHeaders).withMarks(fourSignatories, snapshot.SignatureMarks)
-		pdf.AddPage()
-		pdf.SetXY(marginMM, renderRakordaLogoStrip(pdf, logos)+activitySignatureGap)
+		placeSignatures(pdf, logos, inline, signature.height())
 		renderActivitySignatures(pdf, signature)
 	}
 
@@ -375,8 +400,11 @@ func (layout activitySignatureLayout) withMarks(roles []string, marks SignatureM
 // dibungkus per kata dan baris lanjutannya dimulai dari tepi kiri kolom. NIP
 // selalu satu baris: bila tetap tidak muat, hanya baris NIP yang diperkecil.
 func layoutActivitySignatures(pdf *fpdf.Fpdf, signatories closingSignatories, headers []string) activitySignatureLayout {
-	names := []string{textnorm.DisplayTitle(signatories.AgricultureOfficeName), textnorm.DisplayTitle(signatories.InstallerName), textnorm.DisplayTitle(signatories.SupervisorName), textnorm.DisplayTitle(signatories.PertaminaRepName)}
-	return layoutSignatures(pdf, activitySignatureTableMM, headers, names, signatories.AgricultureOfficeNIP)
+	return layoutSignatures(pdf, activitySignatureTableMM, headers, closingSignatureNames(signatories), signatories.AgricultureOfficeNIP)
+}
+
+func closingSignatureNames(signatories closingSignatories) []string {
+	return []string{textnorm.DisplayTitle(signatories.AgricultureOfficeName), textnorm.DisplayTitle(signatories.InstallerName), textnorm.DisplayTitle(signatories.SupervisorName), textnorm.DisplayTitle(signatories.PertaminaRepName)}
 }
 
 // layoutSignatures menyusun kolom tanda tangan sama lebar sepanjang

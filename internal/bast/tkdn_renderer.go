@@ -51,6 +51,26 @@ func groupTKDNItems(items []TKDNItem) []tkdnRowGroup {
 // dengan jumlah unit dari distribusi, dan pernyataan; tanda tangan empat
 // pihak di halaman tersendiri.
 func RenderTKDN(snapshot TKDNSnapshot, logoBytes map[string][]byte) (RenderedAggregate, error) {
+	// With the signatures under it, the compact spacing when it makes the
+	// statement fit one page.
+	if snapshot.Signatories.Inline {
+		if compact, err := renderTKDN(snapshot, logoBytes, tkdnCompact); err != nil || compact.PageCount == 1 {
+			return compact, err
+		}
+	}
+	return renderTKDN(snapshot, logoBytes, tkdnNormal)
+}
+
+// tkdnLayout holds the spacing of the statement; the compact one tightens
+// rows and gaps, never the type size or the signature space.
+type tkdnLayout struct{ row, meta, paragraph, numberGap, tableGap, afterTable float64 }
+
+var (
+	tkdnNormal  = tkdnLayout{row: tkdnRowMM, meta: tkdnMetaRowMM, paragraph: tkdnParagraphLine, numberGap: 8, tableGap: 4, afterTable: 7}
+	tkdnCompact = tkdnLayout{row: 6.0, meta: 5.8, paragraph: 5.4, numberGap: 5, tableGap: 3, afterTable: 5}
+)
+
+func renderTKDN(snapshot TKDNSnapshot, logoBytes map[string][]byte, layout tkdnLayout) (RenderedAggregate, error) {
 	if snapshot.DocumentType != AggregateDocumentTKDN || len(snapshot.Items) == 0 {
 		return RenderedAggregate{}, ErrInvalidInput
 	}
@@ -73,8 +93,12 @@ func RenderTKDN(snapshot TKDNSnapshot, logoBytes map[string][]byte) (RenderedAgg
 	textLeft := marginMM
 	textWidth := contentWidth
 
-	// Cetak halaman tanda tangan saja: isi dokumen dilewati.
-	if !snapshot.Wet.PageOnly {
+	inline := snapshot.Signatories.Inline
+	signature := layoutActivitySignatures(pdf, snapshot.Signatories, tkdnSignatureHeaders).withMarks(fourSignatories, snapshot.SignatureMarks)
+	room := signatureRoom(inline, signature.height())
+	// Cetak halaman tanda tangan saja: isi dokumen dilewati (kecuali tanda
+	// tangan menyambung dengan isi).
+	if !snapshot.Wet.PageOnly || inline {
 		pdf.AddPage()
 		pdf.SetXY(marginMM, renderRakordaLogoStrip(pdf, logos)+3)
 		pdf.SetFont(activityFont, "BU", activityTitlePt)
@@ -83,56 +107,60 @@ func RenderTKDN(snapshot TKDNSnapshot, logoBytes map[string][]byte) (RenderedAgg
 		y := pdf.GetY()
 		number := "No. " + snapshot.DocumentNumber
 		pdf.Text(marginMM+(contentWidth-pdf.GetStringWidth(number))/2, textBaseline(y, 6, activityTextPt), number)
-		y += 6 + 8
+		y += 6 + layout.numberGap
 
 		valueLeft := textLeft + tkdnMetaLabelMM + 3.5
 		writeMeta := func(label string) float64 {
-			baseline := textBaseline(y, tkdnMetaRowMM, activityTextPt)
+			baseline := textBaseline(y, layout.meta, activityTextPt)
 			pdf.SetFont(activityFont, "", activityTextPt)
 			pdf.Text(textLeft, baseline, label)
 			pdf.Text(textLeft+tkdnMetaLabelMM, baseline, ":")
 			return baseline
 		}
 		pdf.SetFont(activityFont, "", activityTextPt)
-		y = drawMetaRow(pdf, textLeft, tkdnMetaLabelMM, textLeft+textWidth, y, tkdnMetaRowMM, activityTextPt, "Nama Penyedia", textnorm.DisplayTitle(snapshot.ProviderName)) + 1
+		y = drawMetaRow(pdf, textLeft, tkdnMetaLabelMM, textLeft+textWidth, y, layout.meta, activityTextPt, "Nama Penyedia", textnorm.DisplayTitle(snapshot.ProviderName)) + 1
 		writeMeta("Nama Pengadaan")
 		pdf.SetXY(valueLeft, y+0.5)
-		renderJustifiedSegments(pdf, valueLeft, textLeft+textWidth-valueLeft, tkdnMetaRowMM, activityTextPt, []textSegment{
+		renderJustifiedSegments(pdf, valueLeft, textLeft+textWidth-valueLeft, layout.meta, activityTextPt, []textSegment{
 			{text: "Pengadaan Barang Penyediaan dan Pendistribusian Paket Perdana ", style: ""},
 			{text: "Liquefied Petroleum Gas", style: "I"},
 			{text: fmt.Sprintf(" (LPG) untuk Mesin Pompa Air Bagi Petani Sasaran Tahun Anggaran %d di PT Pertamina Patra Niaga", snapshot.FiscalYear), style: ""},
 		})
 		y = pdf.GetY() + 1
 		pdf.SetFont(activityFont, "", activityTextPt)
-		y = drawMetaRow(pdf, textLeft, tkdnMetaLabelMM, textLeft+textWidth, y, tkdnMetaRowMM, activityTextPt, "Kabupaten / Kota", textnorm.DisplayTitle(snapshot.RegencyName)) + 1
-		y = drawMetaRow(pdf, textLeft, tkdnMetaLabelMM, textLeft+textWidth, y, tkdnMetaRowMM, activityTextPt, "Provinsi", textnorm.DisplayTitle(snapshot.ProvinceName)) + 4
+		y = drawMetaRow(pdf, textLeft, tkdnMetaLabelMM, textLeft+textWidth, y, layout.meta, activityTextPt, "Kabupaten / Kota", textnorm.DisplayTitle(snapshot.RegencyName)) + 1
+		y = drawMetaRow(pdf, textLeft, tkdnMetaLabelMM, textLeft+textWidth, y, layout.meta, activityTextPt, "Provinsi", textnorm.DisplayTitle(snapshot.ProvinceName)) + layout.tableGap
 
 		pdf.SetY(y)
-		renderTKDNTable(pdf, snapshot, logos, textLeft)
+		renderTKDNTable(pdf, snapshot, logos, textLeft, layout.row)
 
-		pdf.SetY(pdf.GetY() + 7)
-		for _, paragraph := range []string{
+		pdf.SetY(pdf.GetY() + layout.afterTable)
+		paragraphs := []string{
 			"Bahwa informasi yang kami sampaikan adalah benar, sehingga apabila dikemudian hari ditemukan adanya ketidaksesuaian atas informasi komitmen TKDN, maka Perusahaan bersedia menerima sanksi sesuai ketentuan yang berlaku.",
 			"Demikian pernyataan ini kami sampaikan dengan penuh tanggung jawab serta mengikat sesuai dengan ketentuan hukum/peraturan yang berlaku.",
-		} {
+		}
+		for i, paragraph := range paragraphs {
 			lines := float64(len(wrapWords(pdf, paragraph, textWidth)))
-			if pdf.GetY()+lines*tkdnParagraphLine > pageHeightMM-bottomMarginMM {
+			needed := lines * layout.paragraph
+			if i == len(paragraphs)-1 {
+				// The closing paragraph goes with the signatures.
+				needed += room
+			}
+			if pdf.GetY()+needed > pageHeightMM-bottomMarginMM {
 				pdf.AddPage()
 				pdf.SetY(renderRakordaLogoStrip(pdf, logos) + activityTopGapMM)
 			}
 			pdf.SetX(textLeft)
-			renderJustifiedSegments(pdf, textLeft, textWidth, tkdnParagraphLine, activityTextPt, []textSegment{{text: paragraph}})
+			renderJustifiedSegments(pdf, textLeft, textWidth, layout.paragraph, activityTextPt, []textSegment{{text: paragraph}})
 			pdf.SetY(pdf.GetY() + 3)
 		}
 
 	}
-	signature := layoutActivitySignatures(pdf, snapshot.Signatories, tkdnSignatureHeaders).withMarks(fourSignatories, snapshot.SignatureMarks)
 	// Tanda tangan basah: halaman pindaian menggantikan halaman tanda tangan.
-	if snapshot.Wet.Scanned {
+	if snapshot.Wet.Scanned && !inline {
 		drawWetScanPage(pdf, "P")
 	} else {
-		pdf.AddPage()
-		pdf.SetXY(marginMM, renderRakordaLogoStrip(pdf, logos)+activitySignatureGap)
+		placeSignatures(pdf, logos, inline, signature.height())
 		renderActivitySignatures(pdf, signature)
 		drawWetFooter(pdf, snapshot.Wet, "TKDN", snapshot.DocumentDate)
 	}
@@ -144,21 +172,21 @@ func RenderTKDN(snapshot TKDNSnapshot, logoBytes map[string][]byte) (RenderedAgg
 	return RenderedAggregate{PDF: output.Bytes(), PageCount: pdf.PageNo()}, nil
 }
 
-func renderTKDNTable(pdf *fpdf.Fpdf, snapshot TKDNSnapshot, logos []registeredLogo, left float64) {
+func renderTKDNTable(pdf *fpdf.Fpdf, snapshot TKDNSnapshot, logos []registeredLogo, left, rowMM float64) {
 	renderTKDNTableHeader(pdf, left)
 	for index, group := range groupTKDNItems(snapshot.Items) {
 		titleHeight := 0.0
 		if group.title != "" {
-			titleHeight = tkdnRowHeight(pdf, []string{"", group.title})
+			titleHeight = tkdnRowHeight(pdf, rowMM, []string{"", group.title})
 		}
 		rowHeights := make([]float64, len(group.items))
 		height := titleHeight
 		for i, item := range group.items {
-			rowHeights[i] = tkdnRowHeight(pdf, tkdnItemCells(group, item, snapshot.TotalPackages))
+			rowHeights[i] = tkdnRowHeight(pdf, rowMM, tkdnItemCells(group, item, snapshot.TotalPackages))
 			height += rowHeights[i]
 		}
 		// Satu kelompok tidak dipecah antar halaman agar sel nomor tetap utuh.
-		if pdf.GetY()+height+tkdnRowMM > pageHeightMM-bottomMarginMM {
+		if pdf.GetY()+height+rowMM > pageHeightMM-bottomMarginMM {
 			pdf.AddPage()
 			pdf.SetY(renderRakordaLogoStrip(pdf, logos) + activityTopGapMM)
 			renderTKDNTableHeader(pdf, left)
@@ -186,9 +214,9 @@ func renderTKDNTable(pdf *fpdf.Fpdf, snapshot TKDNSnapshot, logos []registeredLo
 	}
 	y := pdf.GetY()
 	merged := tkdnColumnWidths[0] + tkdnColumnWidths[1] + tkdnColumnWidths[2] + tkdnColumnWidths[3]
-	drawTKDNCell(pdf, left, y, merged, tkdnRowMM, "JUMLAH", "B", "C", true)
-	drawTKDNCell(pdf, left+merged, y, tkdnColumnWidths[4], tkdnRowMM, formatTKDNTotal(snapshot.TotalTKDN), "B", "C", true)
-	pdf.SetY(y + tkdnRowMM)
+	drawTKDNCell(pdf, left, y, merged, rowMM, "JUMLAH", "B", "C", true)
+	drawTKDNCell(pdf, left+merged, y, tkdnColumnWidths[4], rowMM, formatTKDNTotal(snapshot.TotalTKDN), "B", "C", true)
+	pdf.SetY(y + rowMM)
 }
 
 // tkdnItemCells adalah isi kolom satu barang (kolom nomor dikosongkan karena
@@ -203,8 +231,8 @@ func tkdnItemCells(group tkdnRowGroup, item TKDNItem, totalPackages int) []strin
 
 // tkdnRowHeight adalah tinggi baris yang memuat seluruh isi selnya; minimal
 // tkdnRowMM seperti tata letak acuan.
-func tkdnRowHeight(pdf *fpdf.Fpdf, cells []string) float64 {
-	height := tkdnRowMM
+func tkdnRowHeight(pdf *fpdf.Fpdf, rowMM float64, cells []string) float64 {
+	height := rowMM
 	for col, text := range cells {
 		if text == "" {
 			continue

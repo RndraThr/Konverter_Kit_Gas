@@ -45,8 +45,12 @@ func RenderClosingTitikSerah(snapshot ClosingTitikSerahSnapshot, logoBytes map[s
 	}
 	registerSignatoryImages(pdf, logoBytes)
 	registerWetScan(pdf, logoBytes)
-	// Cetak halaman tanda tangan saja: isi dokumen dilewati.
-	if !snapshot.Wet.PageOnly {
+	inline := snapshot.Signatories.Inline
+	names := closingSignatoryNames(snapshot.Signatories)
+	room := signatureRoom(inline, formalSignatureLayout(pdf, closingSignatureHeaders, names, snapshot.Signatories.AgricultureOfficeNIP).height())
+	// Cetak halaman tanda tangan saja: isi dokumen dilewati (kecuali tanda
+	// tangan menyambung dengan isi).
+	if !snapshot.Wet.PageOnly || inline {
 		pdf.AddPage()
 		renderFormalHeader(pdf, logos, formalHeader{
 			title: closingTitle, subtitle: closingSubtitle, number: snapshot.DocumentNumber, fiscal: snapshot.FiscalYear,
@@ -57,13 +61,13 @@ func RenderClosingTitikSerah(snapshot ClosingTitikSerahSnapshot, logoBytes map[s
 			},
 			narrative: closingNarrative(snapshot.DocumentDate, snapshot.FiscalYear),
 		})
-		renderClosingTable(pdf, snapshot, logos)
+		renderClosingTable(pdf, snapshot, logos, room)
 	}
 	// Tanda tangan basah: halaman pindaian menggantikan halaman tanda tangan.
-	if snapshot.Wet.Scanned {
+	if snapshot.Wet.Scanned && !inline {
 		drawWetScanPage(pdf, "P")
 	} else {
-		renderFormalSignatures(pdf, logos, closingSignatureHeaders, closingSignatoryNames(snapshot.Signatories), snapshot.Signatories.AgricultureOfficeNIP, snapshot.SignatureMarks)
+		renderFormalSignatures(pdf, logos, closingSignatureHeaders, names, snapshot.Signatories.AgricultureOfficeNIP, snapshot.SignatureMarks, inline)
 		drawWetFooter(pdf, snapshot.Wet, "Closing Titik Serah", snapshot.DocumentDate)
 	}
 
@@ -99,24 +103,30 @@ func closingNarrative(documentDate string, fiscalYear int) []textSegment {
 
 var closingTableAligns = []string{"C", "C", "C", "C", "C", "L"}
 
-func renderClosingTable(pdf *fpdf.Fpdf, snapshot ClosingTitikSerahSnapshot, logos []registeredLogo) {
+func renderClosingTable(pdf *fpdf.Fpdf, snapshot ClosingTitikSerahSnapshot, logos []registeredLogo, room float64) {
 	headers := []string{"No.", "Hari & Tanggal\n(Closing Harian)", "Merek Mesin", "Tipe Mesin\n(Per-Varian)", "Jumlah Paket\n(set)", "Keterangan"}
 	renderFormalTableHeader(pdf, closingColumnWidths, headers)
 	// Varian pada tanggal yang sama digabung: kolom No. dan Hari & Tanggal
 	// dicetak satu kali sepanjang baris-baris tanggal itu.
-	for number, rows := range groupClosingRowsByDate(snapshot.Rows) {
+	groups := groupClosingRowsByDate(snapshot.Rows)
+	for number, rows := range groups {
 		cells := make([][]string, len(rows))
 		for i, row := range rows {
 			cells[i] = closingRowCells(number+1, row)
 		}
 		group := layoutFormalRowGroup(pdf, closingColumnWidths, cells)
-		if pdf.GetY()+group.height() > pageHeightMM-bottomMarginMM {
+		// The last group goes with the total row (and the signatures under it).
+		needed := group.height()
+		if number == len(groups)-1 {
+			needed += formalRowMinMM + room
+		}
+		if pdf.GetY()+needed > pageHeightMM-bottomMarginMM {
 			addFormalPage(pdf, logos, activityTopGapMM)
 			renderFormalTableHeader(pdf, closingColumnWidths, headers)
 		}
 		drawFormalRowGroup(pdf, closingColumnWidths, group, 2, closingTableAligns)
 	}
-	if pdf.GetY()+formalRowMinMM > pageHeightMM-bottomMarginMM {
+	if pdf.GetY()+formalRowMinMM+room > pageHeightMM-bottomMarginMM {
 		addFormalPage(pdf, logos, activityTopGapMM)
 		renderFormalTableHeader(pdf, closingColumnWidths, headers)
 	}
