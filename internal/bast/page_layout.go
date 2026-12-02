@@ -292,8 +292,12 @@ func signatureRoom(inline bool, height float64) float64 {
 // own, or right under the content when the schedule asks for it (and there
 // is room, which the content kept free with signatureRoom).
 func placeSignatures(pdf *fpdf.Fpdf, logos []registeredLogo, inline bool, height float64) {
+	placeSignaturesWithGap(pdf, logos, inline, height, inlineSignatureGapMM)
+}
+
+func placeSignaturesWithGap(pdf *fpdf.Fpdf, logos []registeredLogo, inline bool, height, gap float64) {
 	if inline {
-		if y := pdf.GetY() + inlineSignatureGapMM; y+height <= pageHeightMM-bottomMarginMM {
+		if y := pdf.GetY() + gap; y+height <= pageHeightMM-bottomMarginMM {
 			pdf.SetXY(marginMM, y)
 			return
 		}

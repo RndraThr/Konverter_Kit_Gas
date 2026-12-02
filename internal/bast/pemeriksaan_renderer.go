@@ -30,11 +30,13 @@ const (
 // type size or the signature space) so a form with its signatures fits one page.
 type pemeriksaanLayout struct {
 	metaTop, metaRow, narrativeGap, beforeA, afterATitle, tableBodyMin, beforeB, afterBTitle, checklistRow, beforeNote float64
+	// signatureGap: between the note and a signature table under it.
+	signatureGap float64
 }
 
 var (
-	pemeriksaanNormal  = pemeriksaanLayout{metaTop: 4, metaRow: pemeriksaanMetaRowMM, narrativeGap: 4, beforeA: 6, afterATitle: 8, tableBodyMin: pemeriksaanTableBodyMM, beforeB: 7, afterBTitle: 9, checklistRow: pemeriksaanChecklistRow, beforeNote: 5}
-	pemeriksaanCompact = pemeriksaanLayout{metaTop: 3, metaRow: 5.4, narrativeGap: 3, beforeA: 4, afterATitle: 7, tableBodyMin: 0, beforeB: 4, afterBTitle: 7.5, checklistRow: 4.8, beforeNote: 3}
+	pemeriksaanNormal  = pemeriksaanLayout{metaTop: 4, metaRow: pemeriksaanMetaRowMM, narrativeGap: 4, beforeA: 6, afterATitle: 8, tableBodyMin: pemeriksaanTableBodyMM, beforeB: 7, afterBTitle: 9, checklistRow: pemeriksaanChecklistRow, beforeNote: 5, signatureGap: inlineSignatureGapMM}
+	pemeriksaanCompact = pemeriksaanLayout{metaTop: 3, metaRow: 5.4, narrativeGap: 3, beforeA: 4, afterATitle: 6, tableBodyMin: 0, beforeB: 3, afterBTitle: 7, checklistRow: 4.8, beforeNote: 3, signatureGap: 5}
 )
 
 func (l pemeriksaanLayout) checklistHeight() float64 { return 8 * l.checklistRow }
@@ -88,7 +90,7 @@ func RenderPemeriksaan(snapshots []PemeriksaanSnapshot, logoBytes map[string][]b
 		}
 		// Halaman tanda tangan sama untuk semua form: dicetak sekali.
 		if snapshot.Wet.PageOnly && !snapshot.Signatories.Inline {
-			renderPemeriksaanSignaturePage(pdf, snapshot, logos)
+			renderPemeriksaanSignaturePage(pdf, snapshot, logos, inlineSignatureGapMM)
 			break
 		}
 		layout := pemeriksaanNormal
@@ -173,26 +175,29 @@ func renderPemeriksaanForm(pdf *fpdf.Fpdf, snapshot PemeriksaanSnapshot, logos [
 	renderPemeriksaanChecklist(pdf, snapshot.Form.Checklist, layout.checklistRow)
 
 	// The note goes with the signatures when they follow it.
-	room := signatureRoom(snapshot.Signatories.Inline, pemeriksaanSignatureLayout(pdf, snapshot.Signatories).height())
+	room := 0.0
+	if snapshot.Signatories.Inline {
+		room = layout.signatureGap + pemeriksaanSignatureLayout(pdf, snapshot.Signatories).height()
+	}
 	noteY := pdf.GetY() + layout.beforeNote
 	if noteY+pemeriksaanNoteHeight(pdf, tableWidth, snapshot.Form.Note)+room > limit {
 		noteY = continuePage()
 	}
 	renderPemeriksaanNote(pdf, noteY, textLeft, tableWidth, snapshot.Form.Note)
 
-	renderPemeriksaanSignaturePage(pdf, snapshot, logos)
+	renderPemeriksaanSignaturePage(pdf, snapshot, logos, layout.signatureGap)
 }
 
 // renderPemeriksaanSignaturePage menambahkan halaman tanda tangan satu form,
 // atau halaman pindaian tanda tangan basah yang menggantikannya.
-func renderPemeriksaanSignaturePage(pdf *fpdf.Fpdf, snapshot PemeriksaanSnapshot, logos []registeredLogo) {
+func renderPemeriksaanSignaturePage(pdf *fpdf.Fpdf, snapshot PemeriksaanSnapshot, logos []registeredLogo, gap float64) {
 	inline := snapshot.Signatories.Inline
 	if snapshot.Wet.Scanned && !inline {
 		drawWetScanPage(pdf, "P")
 		return
 	}
 	signature := pemeriksaanSignatureLayout(pdf, snapshot.Signatories).withMarks(fourSignatories, snapshot.SignatureMarks)
-	placeSignatures(pdf, logos, inline, signature.height())
+	placeSignaturesWithGap(pdf, logos, inline, signature.height(), gap)
 	if inline {
 		renderSignaturesAt(pdf, signature, pemeriksaanSectionLeftMM)
 		return

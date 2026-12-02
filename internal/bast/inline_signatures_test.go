@@ -224,3 +224,38 @@ func TestPageScanSupportedFollowsTheSetting(t *testing.T) {
 		t.Fatal("BA without a Pertamina signature keep the page scan")
 	}
 }
+
+// As in Banyumas (eight items) with signatory names on two lines, and even
+// two items more.
+func TestInlineTKDNWithMoreItemsFitsOnePage(t *testing.T) {
+	logos := map[string][]byte{"logo-1": testPNG(t)}
+	snapshot := sampleTKDNSnapshot()
+	snapshot.Signatories.SupervisorName = "FAUZI NUR RIJAL, S.KOM."
+	snapshot.Signatories.PertaminaRepName = "MUHAMMAD AINUL HABIBIY"
+	snapshot.Signatories.Inline = true
+	for extra := 0; extra <= 2; extra++ {
+		if inline := mustRender(t)(RenderTKDN(snapshot, logos)); inline.PageCount != 1 {
+			t.Fatalf("%d groups: inline %d pages", len(groupTKDNItems(snapshot.Items)), inline.PageCount)
+		}
+		snapshot.Items = append(snapshot.Items, TKDNItem{Name: fmt.Sprintf("Barang %d", extra), Brand: "N.A", QuantityPerPackage: 1})
+	}
+}
+
+// As in Banyumas: long signatory names (three lines with the NIP) and a
+// long PO number; every form still fits one page.
+func TestInlinePemeriksaanWithLongNamesFitsOnePage(t *testing.T) {
+	logos := map[string][]byte{"logo-1": testPNG(t)}
+	for _, form := range samplePemeriksaanSnapshots() {
+		form.Form.Note = ""
+		form.PONumber = "2026/KSM-PO/XI/26362"
+		form.Signatories.AgricultureOfficeName = "FADLI IRNANDA SAPUTRA, S.T."
+		form.Signatories.AgricultureOfficeNIP = "199612132025051002"
+		form.Signatories.InstallerName = "MUHAMAD WILDAN M"
+		form.Signatories.SupervisorName = "FAUZI NUR RIJAL, S.KOM."
+		form.Signatories.PertaminaRepName = "MUHAMMAD AINUL HABIBIY"
+		form.Signatories.Inline = true
+		if inline := mustRender(t)(RenderPemeriksaan([]PemeriksaanSnapshot{form}, logos)); inline.PageCount != 1 {
+			t.Fatalf("%s: inline %d pages", form.Form.Code, inline.PageCount)
+		}
+	}
+}

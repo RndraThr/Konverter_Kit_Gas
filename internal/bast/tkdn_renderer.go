@@ -63,11 +63,11 @@ func RenderTKDN(snapshot TKDNSnapshot, logoBytes map[string][]byte) (RenderedAgg
 
 // tkdnLayout holds the spacing of the statement; the compact one tightens
 // rows and gaps, never the type size or the signature space.
-type tkdnLayout struct{ row, meta, paragraph, numberGap, tableGap, afterTable float64 }
+type tkdnLayout struct{ row, pad, meta, paragraph, numberGap, tableGap, afterTable float64 }
 
 var (
-	tkdnNormal  = tkdnLayout{row: tkdnRowMM, meta: tkdnMetaRowMM, paragraph: tkdnParagraphLine, numberGap: 8, tableGap: 4, afterTable: 7}
-	tkdnCompact = tkdnLayout{row: 6.0, meta: 5.8, paragraph: 5.4, numberGap: 5, tableGap: 3, afterTable: 5}
+	tkdnNormal  = tkdnLayout{row: tkdnRowMM, pad: 2, meta: tkdnMetaRowMM, paragraph: tkdnParagraphLine, numberGap: 8, tableGap: 4, afterTable: 7}
+	tkdnCompact = tkdnLayout{row: 5.6, pad: 1.2, meta: 5.8, paragraph: 5.4, numberGap: 5, tableGap: 3, afterTable: 5}
 )
 
 func renderTKDN(snapshot TKDNSnapshot, logoBytes map[string][]byte, layout tkdnLayout) (RenderedAggregate, error) {
@@ -132,7 +132,7 @@ func renderTKDN(snapshot TKDNSnapshot, logoBytes map[string][]byte, layout tkdnL
 		y = drawMetaRow(pdf, textLeft, tkdnMetaLabelMM, textLeft+textWidth, y, layout.meta, activityTextPt, "Provinsi", textnorm.DisplayTitle(snapshot.ProvinceName)) + layout.tableGap
 
 		pdf.SetY(y)
-		renderTKDNTable(pdf, snapshot, logos, textLeft, layout.row)
+		renderTKDNTable(pdf, snapshot, logos, textLeft, layout)
 
 		pdf.SetY(pdf.GetY() + layout.afterTable)
 		paragraphs := []string{
@@ -152,7 +152,9 @@ func renderTKDN(snapshot TKDNSnapshot, logoBytes map[string][]byte, layout tkdnL
 			}
 			pdf.SetX(textLeft)
 			renderJustifiedSegments(pdf, textLeft, textWidth, layout.paragraph, activityTextPt, []textSegment{{text: paragraph}})
-			pdf.SetY(pdf.GetY() + 3)
+			if i < len(paragraphs)-1 {
+				pdf.SetY(pdf.GetY() + 3)
+			}
 		}
 
 	}
@@ -172,17 +174,18 @@ func renderTKDN(snapshot TKDNSnapshot, logoBytes map[string][]byte, layout tkdnL
 	return RenderedAggregate{PDF: output.Bytes(), PageCount: pdf.PageNo()}, nil
 }
 
-func renderTKDNTable(pdf *fpdf.Fpdf, snapshot TKDNSnapshot, logos []registeredLogo, left, rowMM float64) {
+func renderTKDNTable(pdf *fpdf.Fpdf, snapshot TKDNSnapshot, logos []registeredLogo, left float64, layout tkdnLayout) {
+	rowMM := layout.row
 	renderTKDNTableHeader(pdf, left)
 	for index, group := range groupTKDNItems(snapshot.Items) {
 		titleHeight := 0.0
 		if group.title != "" {
-			titleHeight = tkdnRowHeight(pdf, rowMM, []string{"", group.title})
+			titleHeight = tkdnRowHeight(pdf, layout, []string{"", group.title})
 		}
 		rowHeights := make([]float64, len(group.items))
 		height := titleHeight
 		for i, item := range group.items {
-			rowHeights[i] = tkdnRowHeight(pdf, rowMM, tkdnItemCells(group, item, snapshot.TotalPackages))
+			rowHeights[i] = tkdnRowHeight(pdf, layout, tkdnItemCells(group, item, snapshot.TotalPackages))
 			height += rowHeights[i]
 		}
 		// Satu kelompok tidak dipecah antar halaman agar sel nomor tetap utuh.
@@ -231,14 +234,14 @@ func tkdnItemCells(group tkdnRowGroup, item TKDNItem, totalPackages int) []strin
 
 // tkdnRowHeight adalah tinggi baris yang memuat seluruh isi selnya; minimal
 // tkdnRowMM seperti tata letak acuan.
-func tkdnRowHeight(pdf *fpdf.Fpdf, rowMM float64, cells []string) float64 {
-	height := rowMM
+func tkdnRowHeight(pdf *fpdf.Fpdf, layout tkdnLayout, cells []string) float64 {
+	height := layout.row
 	for col, text := range cells {
 		if text == "" {
 			continue
 		}
 		size, lines := tkdnCellLines(pdf, text, "", tkdnColumnWidths[col])
-		height = maxFloat(height, float64(len(lines))*tkdnLineHeight(size)+2)
+		height = maxFloat(height, float64(len(lines))*tkdnLineHeight(size)+layout.pad)
 	}
 	return height
 }
