@@ -224,3 +224,19 @@ func TestPageScanSupportedFollowsTheSetting(t *testing.T) {
 		t.Fatal("BA without a Pertamina signature keep the page scan")
 	}
 }
+
+// As in Banyumas (eight items) with signatory names on two lines, and even
+// two items more.
+func TestInlineTKDNWithMoreItemsFitsOnePage(t *testing.T) {
+	logos := map[string][]byte{"logo-1": testPNG(t)}
+	snapshot := sampleTKDNSnapshot()
+	snapshot.Signatories.SupervisorName = "FAUZI NUR RIJAL, S.KOM."
+	snapshot.Signatories.PertaminaRepName = "MUHAMMAD AINUL HABIBIY"
+	snapshot.Signatories.Inline = true
+	for extra := 0; extra <= 2; extra++ {
+		if inline := mustRender(t)(RenderTKDN(snapshot, logos)); inline.PageCount != 1 {
+			t.Fatalf("%d groups: inline %d pages", len(groupTKDNItems(snapshot.Items)), inline.PageCount)
+		}
+		snapshot.Items = append(snapshot.Items, TKDNItem{Name: fmt.Sprintf("Barang %d", extra), Brand: "N.A", QuantityPerPackage: 1})
+	}
+}
