@@ -75,3 +75,30 @@ func TestNotifySerialDuplicate(t *testing.T) {
 		t.Fatalf("unknown serial: %v", err)
 	}
 }
+
+// Every slot saved refreshes the list on each open page at once: one answer
+// is reused for a short while instead of running the scan for each of them.
+func TestSerialDuplicatesAreReusedBriefly(t *testing.T) {
+	pool := testPool(t)
+	f := seed(t, pool)
+	ctx := context.Background()
+	service := NewService(pool, distribution.NewRepository(pool), nil)
+	first, err := service.SerialDuplicates(ctx, f.programID, all)
+	must(t, err)
+	var second string
+	must(t, pool.QueryRow(ctx, `INSERT INTO distribution_slots(schedule_id,slot_number,status,machine_serial_number) VALUES($1,2,'open','SN-001') RETURNING id::text`, f.scheduleID).Scan(&second))
+	t.Cleanup(func() { _, _ = pool.Exec(context.Background(), `DELETE FROM distribution_slots WHERE id = $1`, second) })
+	again, err := service.SerialDuplicates(ctx, f.programID, all)
+	must(t, err)
+	if len(first) != 0 || len(again) != 0 {
+		t.Fatalf("cached = %+v then %+v", first, again)
+	}
+	// Telling the people behind it always reads the current list.
+	if _, err := service.NotifySerialDuplicate(ctx, auth.Principal{UserID: f.admin}, f.programID, "machine", "SN-001", all); err != nil {
+		t.Fatalf("notify on the fresh list: %v", err)
+	}
+	service.duplicates.entries = nil
+	if fresh, err := service.SerialDuplicates(ctx, f.programID, all); err != nil || len(fresh) != 1 {
+		t.Fatalf("fresh = %+v %v", fresh, err)
+	}
+}
