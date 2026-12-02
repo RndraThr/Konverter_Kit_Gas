@@ -3,7 +3,17 @@ import { ApiError, getCSRFToken } from './api';
 type UploadOptions = {
   signal?: AbortSignal;
   onProgress?: (percent: number) => void;
+  /** No progress for this long while sending: the request is dropped. */
+  stallMs?: number;
+  /** Everything sent but no answer for this long: the request is dropped. */
+  answerMs?: number;
 };
+
+/** Sending stopped without an error (common on phones after the screen was
+ * off or another app was used): the request is dropped so it can be retried. */
+export const UPLOAD_STALLED_MESSAGE = 'Unggahan berhenti tanpa kabar, dicoba lagi';
+const STALL_MS = 60_000;
+const ANSWER_MS = 120_000;
 
 type ErrorResponse = {
   error?: { code?: string; message?: string; fields?: Record<string, string> };
@@ -22,8 +32,16 @@ export function uploadRequest<T>(path: string, form: FormData, options: UploadOp
   return new Promise<T>((resolve, reject) => {
     const xhr = new XMLHttpRequest();
     let settled = false;
+    let stalled = false;
+    let watchdog: ReturnType<typeof setTimeout> | undefined;
+    // Restarted on every sign of life; when it fires the request is dropped.
+    const watch = (ms: number) => {
+      if (watchdog) clearTimeout(watchdog);
+      watchdog = setTimeout(() => { stalled = true; xhr.abort(); }, ms);
+    };
 
     const cleanup = () => {
+      if (watchdog) clearTimeout(watchdog);
       xhr.removeEventListener('load', handleLoad);
       xhr.removeEventListener('error', handleNetworkError);
       xhr.removeEventListener('abort', handleAbort);
@@ -43,6 +61,8 @@ export function uploadRequest<T>(path: string, form: FormData, options: UploadOp
       reject(error);
     };
     const handleProgress = (event: ProgressEvent) => {
+      if (event.lengthComputable && event.total > 0 && event.loaded >= event.total) watch(options.answerMs ?? ANSWER_MS);
+      else watch(options.stallMs ?? STALL_MS);
       if (!event.lengthComputable || event.total <= 0) return;
       const percent = Math.max(0, Math.min(100, Math.round((event.loaded / event.total) * 100)));
       options.onProgress?.(percent);
@@ -66,7 +86,8 @@ export function uploadRequest<T>(path: string, form: FormData, options: UploadOp
       succeed(payload as T);
     };
     const handleNetworkError = () => fail(new Error('Koneksi terputus saat mengunggah berkas'));
-    const handleAbort = () => fail(new DOMException('Unggahan dibatalkan', 'AbortError'));
+    // A stalled request is a network failure (retried), not a cancel by the user.
+    const handleAbort = () => fail(stalled ? new Error(UPLOAD_STALLED_MESSAGE) : new DOMException('Unggahan dibatalkan', 'AbortError'));
     const handleSignalAbort = () => xhr.abort();
 
     xhr.addEventListener('load', handleLoad);
@@ -85,5 +106,6 @@ export function uploadRequest<T>(path: string, form: FormData, options: UploadOp
       return;
     }
     xhr.send(form);
+    watch(options.stallMs ?? STALL_MS);
   });
 }

@@ -3,7 +3,7 @@ import { afterEach, beforeEach, expect, test, vi } from 'vitest';
 import { uploadRequest } from './upload';
 import type { UploadTarget } from './uploadQueue';
 
-vi.mock('./upload', () => ({ uploadRequest: vi.fn() }));
+vi.mock('./upload', () => ({ uploadRequest: vi.fn(), UPLOAD_STALLED_MESSAGE: 'Unggahan berhenti tanpa kabar, dicoba lagi' }));
 
 const slot: UploadTarget = { kind: 'distribution-slot', slotId: 'slot-1' };
 const activity: UploadTarget = { kind: 'activity', programId: 'program-1', regencyId: 'regency-1', activityType: 'rakor' };
@@ -129,6 +129,36 @@ test('a rejected upload waits for a manual retry while a dropped connection retr
   queue.retry(rejected.id);
   await vi.waitFor(() => expect(queue.getSnapshot()).toHaveLength(0));
   expect(uploadRequest).toHaveBeenCalledTimes(4);
+});
+
+test('the tab on screen takes the upload turn from a tab the phone put to sleep', async () => {
+  // Another tab holds the lock and never uploads; only a steal is granted.
+  const requests: { steal: boolean }[] = [];
+  vi.stubGlobal('navigator', Object.assign(Object.create(navigator), {
+    locks: {
+      request: (_name: string, options: { steal?: boolean }, callback: () => Promise<void>) => {
+        requests.push({ steal: Boolean(options.steal) });
+        return options.steal ? Promise.resolve().then(callback) : new Promise(() => undefined);
+      },
+    },
+  }));
+  vi.mocked(uploadRequest).mockResolvedValue({ data: {} });
+  const { uploadQueue, IDLE_TAKEOVER_MS } = await import('./uploadQueue');
+  uploadQueue.start();
+  await vi.waitFor(() => expect(requests).toEqual([{ steal: false }]));
+  uploadQueue.enqueue({ target: slot, label: 'Slot', fields: [], file: photo('kk.jpg') });
+  await new Promise((resolve) => setTimeout(resolve, 20));
+  expect(uploadRequest).not.toHaveBeenCalled();
+
+  // Nothing moved for a while and the page is on screen: take over and upload.
+  const now = Date.now();
+  vi.spyOn(Date, 'now').mockReturnValue(now + IDLE_TAKEOVER_MS + 1);
+  document.dispatchEvent(new Event('visibilitychange'));
+  await vi.waitFor(() => expect(uploadRequest).toHaveBeenCalledTimes(1));
+  expect(requests).toEqual([{ steal: false }, { steal: true }]);
+  await vi.waitFor(() => expect(uploadQueue.getSnapshot()).toHaveLength(0));
+  vi.restoreAllMocks();
+  vi.unstubAllGlobals();
 });
 
 test('an expired session keeps the file queued instead of failing it', async () => {

@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
 import { getBootstrap } from './api';
-import { uploadRequest } from './upload';
+import { UPLOAD_STALLED_MESSAGE, uploadRequest } from './upload';
 
 class FakeXMLHttpRequest extends EventTarget {
   static latest: FakeXMLHttpRequest;
@@ -97,6 +97,39 @@ describe('uploadRequest', () => {
     const promise = uploadRequest('/api/v1/upload', new FormData());
     FakeXMLHttpRequest.latest.dispatchEvent(new Event('error'));
     await expect(promise).rejects.toThrow('Koneksi terputus saat mengunggah berkas');
+  });
+
+  test('drops a request that stops moving so the queue can retry it', async () => {
+    vi.useFakeTimers();
+    try {
+      const promise = uploadRequest('/api/v1/upload', new FormData(), { stallMs: 1000, answerMs: 5000 });
+      const xhr = FakeXMLHttpRequest.latest;
+      const abortSpy = vi.spyOn(xhr, 'abort');
+      vi.advanceTimersByTime(900);
+      xhr.upload.dispatchEvent(new ProgressEvent('progress', { lengthComputable: true, loaded: 1, total: 3 }));
+      vi.advanceTimersByTime(900); // progress restarted the wait
+      expect(abortSpy).not.toHaveBeenCalled();
+      vi.advanceTimersByTime(200);
+      expect(abortSpy).toHaveBeenCalledOnce();
+      await expect(promise).rejects.toThrow(UPLOAD_STALLED_MESSAGE);
+      await expect(promise).rejects.not.toMatchObject({ name: 'AbortError' });
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  test('waits longer for the answer once everything is sent', async () => {
+    vi.useFakeTimers();
+    try {
+      const promise = uploadRequest('/api/v1/upload', new FormData(), { stallMs: 1000, answerMs: 5000 });
+      const xhr = FakeXMLHttpRequest.latest;
+      xhr.upload.dispatchEvent(new ProgressEvent('progress', { lengthComputable: true, loaded: 3, total: 3 }));
+      vi.advanceTimersByTime(4000);
+      xhr.respond(201, { data: { id: 'media-2' } });
+      await expect(promise).resolves.toEqual({ data: { id: 'media-2' } });
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   test('redirects to login on 401', async () => {
