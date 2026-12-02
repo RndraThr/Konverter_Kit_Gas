@@ -15,6 +15,8 @@ vi.mock('../../lib/api', async () => {
   return { ...actual, apiRequest: vi.fn() };
 });
 vi.mock('../../lib/upload', () => ({ uploadRequest: vi.fn() }));
+// The fixtures are tiny text files labelled as photos; byte checks have their own tests.
+vi.mock('../../lib/imageBytes', async (original) => ({ ...await original<typeof import('../../lib/imageBytes')>(), ensureSendableImage: vi.fn(async (file: File) => file) }));
 vi.mock('../camera/imageResize', () => ({ resizeImage: vi.fn(async (blob: Blob) => new File([blob], 'resized.jpg', { type: 'image/jpeg' })) }));
 const camera = vi.hoisted(() => ({ photo: null as null | { file: File; capturedAt: Date; latitude: number | null; longitude: number | null }, props: null as null | { title: string; programId?: string } }));
 vi.mock('../camera/WatermarkCamera', () => ({
