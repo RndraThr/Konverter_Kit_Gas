@@ -202,6 +202,10 @@ func (s *BundleService) blankDocument(ctx context.Context, request BundleRequest
 // again to know which pages belong to the recipient: the scan only matches
 // while the data, and so the layout, is the one printed.
 func (s *BundleService) recipientScanPages(ctx context.Context, request BundleRequest, dayDocuments []RecipientDocument, scope auth.RegencyScope) (BundlePreview, bool) {
+	// Pindaian berhalaman: hanya halaman penerima ini yang diambil.
+	if preview, paged, ok := s.recipientPagedScan(ctx, request, dayDocuments, scope); paged {
+		return preview, ok
+	}
 	scan := s.matchingFullScan(ctx, request, scope)
 	if scan == nil {
 		return BundlePreview{}, false
@@ -234,6 +238,86 @@ func (s *BundleService) recipientScanPages(ctx context.Context, request BundleRe
 		return BundlePreview{PDF: pdf, Filename: rendered.Filename, RecipientCount: 1, PageCount: pages.PageEnd - pages.PageStart + 1, Checksum: hex.EncodeToString(hash[:])}, true
 	}
 	return BundlePreview{}, false
+}
+
+// recipientPagedScan: paged true bila pindaian tanggal ini tersimpan per
+// halaman; ok bila halaman penerima ditemukan dan pindaian cocok dengan data.
+func (s *BundleService) recipientPagedScan(ctx context.Context, request BundleRequest, dayDocuments []RecipientDocument, scope auth.RegencyScope) (BundlePreview, bool, bool) {
+	pager, ok := s.repository.(interface {
+		PagedFullScan(context.Context, string, string, string) (pagedFullScan, bool, error)
+		scanPageRange(context.Context, pagedFullScan, int, int) ([]byte, error)
+	})
+	if !ok {
+		return BundlePreview{}, false, false
+	}
+	scheduleID, err := s.scheduleFor(ctx, request.ProgramID, request.RegencyID)
+	if err != nil || scheduleID == "" {
+		return BundlePreview{}, false, false
+	}
+	scan, paged, err := pager.PagedFullScan(ctx, scheduleID, peroranganDocumentKey, request.LocalDate)
+	if err != nil || !paged {
+		return BundlePreview{}, false, false
+	}
+	sources, err := s.loadFingerprintSources(ctx, request.ProgramID, request.RegencyID, scope)
+	if err != nil {
+		return BundlePreview{}, true, false
+	}
+	fingerprint, err := s.dateFingerprint(ctx, request, scope, sources)
+	if err != nil || scan.Code != shortFingerprint(fingerprint) {
+		return BundlePreview{}, true, false
+	}
+	slotNumber := 0
+	for _, document := range dayDocuments {
+		if document.DistributionSlotID == request.SlotID {
+			slotNumber = document.SlotNumber
+		}
+	}
+	if slotNumber == 0 {
+		return BundlePreview{}, true, false
+	}
+	rendered, _, err := s.render(ctx, request.ProgramID, request.RegencyID, request.LocalDate, dayDocuments)
+	if err != nil || rendered.PageCount != scan.PageCount {
+		return BundlePreview{}, true, false
+	}
+	for _, pages := range rendered.Recipients {
+		if pages.SlotNumber != slotNumber {
+			continue
+		}
+		pdf, err := pager.scanPageRange(ctx, scan, pages.PageStart, pages.PageEnd)
+		if err != nil {
+			return BundlePreview{}, true, false
+		}
+		hash := sha256.Sum256(pdf)
+		return BundlePreview{PDF: pdf, Filename: rendered.Filename, RecipientCount: 1, PageCount: pages.PageEnd - pages.PageStart + 1, Checksum: hex.EncodeToString(hash[:])}, true, true
+	}
+	return BundlePreview{}, true, false
+}
+
+// ScheduleDates: tanggal BA Perorangan jadwal yang punya penerima, urut,
+// untuk satu PDF pindaian berisi semua tanggal.
+func (s *BundleService) ScheduleDates(ctx context.Context, scheduleID string, scope auth.RegencyScope) ([]string, error) {
+	finder, ok := s.repository.(interface {
+		ScheduleProgramRegency(context.Context, string, auth.RegencyScope) (string, string, error)
+	})
+	if !ok {
+		return nil, ErrInvalidInput
+	}
+	programID, regencyID, err := finder.ScheduleProgramRegency(ctx, scheduleID, scope)
+	if err != nil {
+		return nil, err
+	}
+	summaries, err := s.core.ListDates(ctx, programID, regencyID, scope)
+	if err != nil {
+		return nil, err
+	}
+	dates := make([]string, 0, len(summaries))
+	for _, summary := range summaries {
+		if summary.RecipientCount > 0 {
+			dates = append(dates, summary.LocalDate)
+		}
+	}
+	slices.Sort(dates)
+	return dates, nil
 }
 
 // matchingFullScan: pindaian BA Perorangan tanggal ini yang cocok dengan

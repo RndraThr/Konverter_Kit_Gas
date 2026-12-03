@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"io"
 	"testing"
 
 	"konkit/internal/auth"
@@ -24,10 +25,13 @@ func pdfWithPages(t *testing.T, pages int) []byte {
 	return out.Bytes()
 }
 
+// fullScanRepositoryStub saves a job as if the worker processed it at once.
 type fullScanRepositoryStub struct {
-	saved []byte
-	code  string
-	pages int
+	saved  []byte
+	code   string
+	pages  int
+	stored []byte
+	jobs   []fullScanJob
 }
 
 func (s *fullScanRepositoryStub) GetFullScan(context.Context, string, string, string, auth.RegencyScope) (*FullScanMeta, error) {
@@ -36,16 +40,32 @@ func (s *fullScanRepositoryStub) GetFullScan(context.Context, string, string, st
 	}
 	return &FullScanMeta{ContentCode: s.code, PageCount: s.pages}, nil
 }
-func (s *fullScanRepositoryStub) OpenFullScan(context.Context, string, string, string, auth.RegencyScope) ([]byte, error) {
-	return s.saved, nil
+func (s *fullScanRepositoryStub) OpenFullScan(context.Context, string, string, string, auth.RegencyScope) (io.ReadCloser, error) {
+	return io.NopCloser(bytes.NewReader(s.saved)), nil
 }
-func (s *fullScanRepositoryStub) PutFullScan(_ context.Context, _ auth.Principal, _, _, _, code string, pages int, pdf []byte, _ auth.RegencyScope, _ auth.ClientMeta) error {
-	s.saved, s.code, s.pages = pdf, code, pages
-	return nil
+func (s *fullScanRepositoryStub) OpenFullScanPage(_ context.Context, _, _, _ string, page int, _ auth.RegencyScope) ([]byte, error) {
+	return pdfPages(s.saved, page, page)
 }
 func (s *fullScanRepositoryStub) DeleteFullScan(context.Context, auth.Principal, string, string, string, auth.RegencyScope, auth.ClientMeta) error {
 	s.saved = nil
 	return nil
+}
+func (s *fullScanRepositoryStub) StoreFullScanSource(_ context.Context, _, _ string, source io.Reader) (string, error) {
+	data, err := io.ReadAll(source)
+	s.stored = data
+	return "source-key", err
+}
+func (s *fullScanRepositoryStub) CreateFullScanJob(_ context.Context, _ auth.Principal, job fullScanJob, _ int64, _ auth.RegencyScope, _ auth.ClientMeta) (string, error) {
+	s.jobs = append(s.jobs, job)
+	s.saved, s.code, s.pages = s.stored, job.Codes[0], job.DatePages[0]
+	return "job-1", nil
+}
+func (s *fullScanRepositoryStub) FullScanProgress(context.Context, string, string, string) (*FullScanProgress, error) {
+	return nil, nil
+}
+
+func scanUpload(data []byte) FullScanUpload {
+	return FullScanUpload{Filename: "scan.pdf", Size: int64(len(data)), Source: bytes.NewReader(data)}
 }
 
 func TestFullScanUploadNeedsTheSamePageCount(t *testing.T) {
@@ -60,13 +80,13 @@ func TestFullScanUploadNeedsTheSamePageCount(t *testing.T) {
 	ctx, scope := context.Background(), auth.RegencyScope{Unrestricted: true}
 
 	var pages *FullScanPageError
-	if err := service.Upload(ctx, auth.Principal{}, "dp3", "schedule-1", "2026-11-05", pdfWithPages(t, 2), scope, auth.ClientMeta{}); !errors.As(err, &pages) || pages.Want != 3 || pages.Got != 2 {
+	if err := service.Upload(ctx, auth.Principal{}, "dp3", "schedule-1", "2026-11-05", scanUpload(pdfWithPages(t, 2)), scope, auth.ClientMeta{}); !errors.As(err, &pages) || pages.Want != 3 || pages.Got != 2 {
 		t.Fatalf("err=%v", err)
 	}
-	if err := service.Upload(ctx, auth.Principal{}, "dp3", "schedule-1", "2026-11-05", []byte("not a pdf"), scope, auth.ClientMeta{}); !errors.Is(err, ErrFullScanInvalid) {
+	if err := service.Upload(ctx, auth.Principal{}, "dp3", "schedule-1", "2026-11-05", scanUpload([]byte("not a pdf")), scope, auth.ClientMeta{}); !errors.Is(err, ErrFullScanInvalid) {
 		t.Fatalf("err=%v", err)
 	}
-	if err := service.Upload(ctx, auth.Principal{}, "dp3", "schedule-1", "2026-11-05", pdfWithPages(t, 3), scope, auth.ClientMeta{}); err != nil {
+	if err := service.Upload(ctx, auth.Principal{}, "dp3", "schedule-1", "2026-11-05", scanUpload(pdfWithPages(t, 3)), scope, auth.ClientMeta{}); err != nil {
 		t.Fatal(err)
 	}
 	status, err := service.Status(ctx, "dp3", "schedule-1", "2026-11-05", scope)
@@ -79,8 +99,46 @@ func TestFullScanUploadNeedsTheSamePageCount(t *testing.T) {
 		t.Fatalf("status after change=%+v", status.Scan)
 	}
 	// A BA without full scan support is refused.
-	if err := service.Upload(ctx, auth.Principal{}, "gas-elpiji", "schedule-1", "2026-11-05", pdfWithPages(t, 3), scope, auth.ClientMeta{}); !errors.Is(err, ErrInvalidInput) {
+	if err := service.Upload(ctx, auth.Principal{}, "gas-elpiji", "schedule-1", "2026-11-05", scanUpload(pdfWithPages(t, 3)), scope, auth.ClientMeta{}); !errors.Is(err, ErrInvalidInput) {
 		t.Fatalf("gas-elpiji err=%v", err)
+	}
+}
+
+func TestFullScanUploadForAllDatesSplitsPagesPerDate(t *testing.T) {
+	pagesPerDate := map[string]int{"2026-11-28": 2, "2026-11-29": 3}
+	repo := &fullScanRepositoryStub{}
+	service := NewFullScanService(repo, map[string]FullScanDocument{
+		"ba-perorangan": {
+			Preview: func(_ context.Context, _, date string, _ auth.RegencyScope) (AggregatePreview, error) {
+				return AggregatePreview{PageCount: pagesPerDate[date]}, nil
+			},
+			Code: func(_ context.Context, _, date string, _ auth.RegencyScope) (string, error) { return "C" + date, nil },
+			Dates: func(context.Context, string, auth.RegencyScope) ([]string, error) {
+				return []string{"2026-11-28", "2026-11-29"}, nil
+			},
+		},
+		"dp3": {
+			Preview: func(context.Context, string, string, auth.RegencyScope) (AggregatePreview, error) {
+				return AggregatePreview{PageCount: 5}, nil
+			},
+			Code: func(context.Context, string, string, auth.RegencyScope) (string, error) { return "C", nil },
+		},
+	})
+	ctx, scope := context.Background(), auth.RegencyScope{Unrestricted: true}
+	var pages *FullScanPageError
+	if err := service.Upload(ctx, auth.Principal{}, "ba-perorangan", "schedule-1", AllDates, scanUpload(pdfWithPages(t, 4)), scope, auth.ClientMeta{}); !errors.As(err, &pages) || pages.Want != 5 {
+		t.Fatalf("err=%v", err)
+	}
+	if err := service.Upload(ctx, auth.Principal{}, "ba-perorangan", "schedule-1", AllDates, scanUpload(pdfWithPages(t, 5)), scope, auth.ClientMeta{}); err != nil {
+		t.Fatal(err)
+	}
+	job := repo.jobs[len(repo.jobs)-1]
+	if len(job.Dates) != 2 || job.DatePages[0] != 2 || job.DatePages[1] != 3 || job.Codes[1] != "C2026-11-29" || job.TotalPages != 5 || job.SourceKey != "source-key" {
+		t.Fatalf("job=%+v", job)
+	}
+	// Only BA with dates take one PDF for every date.
+	if err := service.Upload(ctx, auth.Principal{}, "dp3", "schedule-1", AllDates, scanUpload(pdfWithPages(t, 5)), scope, auth.ClientMeta{}); !errors.Is(err, ErrInvalidInput) {
+		t.Fatalf("dp3 all dates err=%v", err)
 	}
 }
 

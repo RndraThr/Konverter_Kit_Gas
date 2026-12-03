@@ -8,8 +8,26 @@ export type FullScanStatus = {
   code?: string;
   /** Jumlah halaman BA yang dicetak; pindaian harus sama. */
   page_count?: number;
-  scan?: { uploaded_at: string; page_count: number; valid: boolean };
+  scan?: { uploaded_at: string; page_count: number; byte_size?: number; valid: boolean };
+  /** Unggahan yang sedang dipecah per tanggal dan per halaman di server (atau gagal dipecah). */
+  processing?: FullScanProgress;
+  /** BA ini bisa diunggah satu PDF untuk semua tanggal (BA Perorangan). */
+  multi_date?: boolean;
 };
+
+export type FullScanProgress = {
+  status: 'pending' | 'processing' | 'done' | 'failed';
+  pages_done: number;
+  total_pages: number;
+  dates: string[];
+  error?: string;
+};
+
+/** Masih dikerjakan server: status dimuat ulang berkala sampai selesai. */
+export const fullScanBusy = (status?: FullScanStatus) => status?.processing?.status === 'pending' || status?.processing?.status === 'processing';
+
+/** Tanggal pengganti semua tanggal: satu PDF berisi BA semua tanggal, urut seperti dicetak. */
+export const ALL_DATES = 'all';
 
 /** Kunci query memuat 'preview' agar ikut dimuat ulang setiap preview BA berubah. */
 export const fullScanKey = (scheduleID: string, document: string, date: string) => ['bast', 'full-scan', 'preview', scheduleID, document, date];

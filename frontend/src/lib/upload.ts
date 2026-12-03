@@ -1,6 +1,8 @@
 import { ApiError, getCSRFToken } from './api';
 
 type UploadOptions = {
+  /** POST by default; PUT replaces a stored file (e.g. a BA scan). */
+  method?: 'POST' | 'PUT';
   signal?: AbortSignal;
   onProgress?: (percent: number) => void;
   /** No progress for this long while sending: the request is dropped. */
@@ -96,7 +98,7 @@ export function uploadRequest<T>(path: string, form: FormData, options: UploadOp
     xhr.upload.addEventListener('progress', handleProgress);
     options.signal?.addEventListener('abort', handleSignalAbort, { once: true });
 
-    xhr.open('POST', path);
+    xhr.open(options.method ?? 'POST', path);
     xhr.withCredentials = true;
     const csrfToken = getCSRFToken();
     if (csrfToken) xhr.setRequestHeader('X-CSRF-Token', csrfToken);

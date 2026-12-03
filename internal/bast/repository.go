@@ -10,12 +10,17 @@ import (
 	"konkit/internal/audit"
 	"konkit/internal/auth"
 	"konkit/internal/distribution"
+	"konkit/internal/media"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
-type Repository struct{ pool *pgxpool.Pool }
+type Repository struct {
+	pool *pgxpool.Pool
+	// storage menyimpan berkas pindaian lengkap (lihat full_scan_storage.go).
+	storage media.Storage
+}
 
 func NewRepository(pool *pgxpool.Pool) *Repository { return &Repository{pool: pool} }
 
