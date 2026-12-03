@@ -75,7 +75,8 @@ func (s *Service) Overview(ctx context.Context, programID, date string, scope au
 	rows, err := s.pool.Query(ctx, `
 		WITH photos AS (`+photoCounts+`),
 		-- When a kabupaten reached its target: the completion of its n-th recipient (n = target).
-		finished AS (
+		-- MATERIALIZED: computed once; inlined, it ran again for every kabupaten.
+		finished AS MATERIALIZED (
 			SELECT x.schedule_id, x.completed_at
 			FROM (SELECT ds.schedule_id, ds.completed_at, row_number() OVER (PARTITION BY ds.schedule_id ORDER BY ds.completed_at, ds.id) AS n
 				FROM distribution_slots ds
