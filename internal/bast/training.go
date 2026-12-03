@@ -15,6 +15,9 @@ import (
 // ActivityParticipant adalah satu baris daftar hadir Training yang terisi dari
 // penerima distribusi (urutan nomor bagi DP3) pada satu tanggal BA perorangan.
 type ActivityParticipant struct {
+	// RowNumber adalah nomor urut berjalan lintas hari, sama dengan DP3 dan
+	// Rekap Harian. Kosong pada BA lama: nomor dihitung dari urutan baris.
+	RowNumber  int    `json:"row_number,omitempty"`
 	Name       string `json:"name"`
 	Occupation string `json:"occupation"`
 	Phone      string `json:"phone"`
@@ -61,20 +64,21 @@ type TrainingDate struct {
 }
 
 // ListTrainingParticipants mengembalikan penerima yang distribusinya selesai
-// dengan Tanggal distribusi tersebut, berurutan seperti DP3 (nomor bagi).
+// dengan Tanggal distribusi tersebut, berurutan dan bernomor seperti DP3
+// (nomor berjalan lintas hari, tidak mulai dari 1 tiap tanggal).
 func (r *Repository) ListTrainingParticipants(ctx context.Context, scheduleID, localDate string, scope auth.RegencyScope) ([]ActivityParticipant, error) {
-	rows, err := r.pool.Query(ctx, `
-		SELECT ds.id::text, p.full_name, COALESCE(p.phone_number,''), COALESCE(p.address,''), COALESCE(p.village,''), COALESCE(p.district,''), pr.program_type,
+	rows, err := r.pool.Query(ctx, completedSlotsNumbered+`
+		SELECT n.row_number, ds.id::text, p.full_name, COALESCE(p.phone_number,''), COALESCE(p.address,''), COALESCE(p.village,''), COALESCE(p.district,''), pr.program_type,
 		       COALESCE(hl.name,'')
-		FROM distribution_slots ds
+		FROM numbered n
+		JOIN distribution_slots ds ON ds.id = n.id
 		LEFT JOIN bast_handover_locations hl ON hl.id = ds.handover_location_id
 		JOIN program_schedules ps ON ps.id = ds.schedule_id
 		JOIN programs pr ON pr.id = ps.program_id
 		JOIN people p ON p.id = ds.recipient_person_id
-		WHERE ds.schedule_id=$1 AND ds.status='completed' AND ds.distributed_at IS NOT NULL
-		  AND COALESCE(ds.distribution_date, (ds.distributed_at AT TIME ZONE 'Asia/Jakarta')::date) = $2::date
+		WHERE n.local_date = $2::date
 		  AND ($3 OR ps.regency_id::text = ANY($4))
-		ORDER BY ds.slot_number, ds.id
+		ORDER BY n.row_number
 	`, scheduleID, localDate, scope.Unrestricted, scope.RegencyIDs)
 	if err != nil {
 		return nil, fmt.Errorf("list training participants: %w", err)
@@ -82,8 +86,9 @@ func (r *Repository) ListTrainingParticipants(ctx context.Context, scheduleID, l
 	defer rows.Close()
 	participants := []ActivityParticipant{}
 	for rows.Next() {
+		var rowNumber int
 		var slotID, name, phone, address, village, district, programType, location string
-		if err := rows.Scan(&slotID, &name, &phone, &address, &village, &district, &programType, &location); err != nil {
+		if err := rows.Scan(&rowNumber, &slotID, &name, &phone, &address, &village, &district, &programType, &location); err != nil {
 			return nil, err
 		}
 		occupation := "Petani"
@@ -97,39 +102,27 @@ func (r *Repository) ListTrainingParticipants(ctx context.Context, scheduleID, l
 		if d := strings.TrimSpace(district); d != "" {
 			parts = append(parts, "Kec. "+d)
 		}
-		participants = append(participants, ActivityParticipant{Name: strings.TrimSpace(name), Occupation: occupation, Phone: strings.TrimSpace(phone), Address: strings.Trim(strings.Join(parts, ", "), ", "), SignatureKey: slotID, HandoverLocation: location})
+		participants = append(participants, ActivityParticipant{RowNumber: rowNumber, Name: strings.TrimSpace(name), Occupation: occupation, Phone: strings.TrimSpace(phone), Address: strings.Trim(strings.Join(parts, ", "), ", "), SignatureKey: slotID, HandoverLocation: location})
 	}
 	return participants, rows.Err()
 }
 
 // renderActivityParticipantRow menulis satu peserta: nomor, nama, pekerjaan,
-// telepon, alamat, dan tanda tangan. Teks dibungkus utuh (tanpa dipotong) dan
-// tinggi baris mengikuti sel dengan baris terbanyak.
+// telepon, alamat, dan tanda tangan. Teks dibungkus utuh (tanpa dipotong),
+// tinggi baris mengikuti sel dengan baris terbanyak, dan isi tiap sel rata
+// tengah mendatar maupun tegak.
 func renderActivityParticipantRow(pdf *fpdf.Fpdf, number int, participant ActivityParticipant, lines [][]string, height float64) {
 	x, y := marginMM, pdf.GetY()
 	for _, width := range activityColumnWidths {
 		pdf.Rect(x, y, width, height, "")
 		x += width
 	}
-	pdf.SetFont(activityFont, "B", activityTableHeadPt)
-	numberLeft := marginMM + (activityColumnWidths[0]-pdf.GetStringWidth("No."))/2
-	pdf.SetFont(activityFont, "", activityTableBodyPt)
-	pdf.Text(numberLeft, textBaseline(y+0.4, 4.6, activityTableBodyPt), fmt.Sprintf("%d", number))
-
 	pdf.SetFont(activityFont, "", participantTextPt)
+	writeCentered(pdf, marginMM, y, activityColumnWidths[0], height, []string{fmt.Sprintf("%d", number)})
 	x = marginMM + activityColumnWidths[0]
-	// Teks mulai dari kiri atas sel, baris pertama sejajar nomor urut; kolom
-	// Pekerjaan dan No. Telepon rata tengah atas.
-	firstBaseline := textBaseline(y+0.4, 4.6, activityTableBodyPt)
 	for i, cell := range lines {
 		width := activityColumnWidths[i+1]
-		for j, line := range cell {
-			left := x + participantPadMM
-			if i == participantOccupationColumn || i == participantPhoneColumn {
-				left = x + (width-pdf.GetStringWidth(line))/2
-			}
-			pdf.Text(left, firstBaseline+float64(j)*participantLineMM, line)
-		}
+		writeCentered(pdf, x, y, width, height, cell)
 		x += width
 	}
 	signatureWidth := activityColumnWidths[len(activityColumnWidths)-1]
@@ -137,11 +130,15 @@ func renderActivityParticipantRow(pdf *fpdf.Fpdf, number int, participant Activi
 	pdf.SetXY(marginMM, y+height)
 }
 
-const (
-	// Indeks sel teks peserta yang rata tengah: Pekerjaan dan No. Telepon.
-	participantOccupationColumn = 1
-	participantPhoneColumn      = 2
+// writeCentered menulis baris-baris teks di tengah sel (mendatar dan tegak).
+func writeCentered(pdf *fpdf.Fpdf, x, y, width, height float64, lines []string) {
+	top := y + (height-float64(len(lines))*participantLineMM)/2
+	for j, line := range lines {
+		pdf.Text(x+(width-pdf.GetStringWidth(line))/2, textBaseline(top+float64(j)*participantLineMM, participantLineMM, participantTextPt), line)
+	}
+}
 
+const (
 	// Isi tabel sama dengan ukuran nomor urut (10 pt).
 	participantTextPt = activityTableBodyPt
 	participantLineMM = 4.2

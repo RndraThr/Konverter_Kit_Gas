@@ -9,10 +9,10 @@ import (
 	"konkit/internal/auth"
 )
 
-// DP3 dan Rekap Harian: nomor urut berlanjut lintas hari distribusi (hari
+// DP3, Rekap Harian, dan Training: nomor urut berlanjut lintas hari distribusi (hari
 // kedua mulai setelah nomor terakhir hari pertama), hari mengikuti Tanggal
 // distribusi yang diisi petugas (bukan saat Selesaikan diproses), dan
-// keduanya memakai nomor yang sama.
+// ketiganya memakai nomor yang sama.
 func TestDP3AndDailyRecapNumberRowsAcrossDistributionDays(t *testing.T) {
 	pool := bastIntegrationPool(t)
 	ctx := context.Background()
@@ -83,8 +83,12 @@ func TestDP3AndDailyRecapNumberRowsAcrossDistributionDays(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if len(recap) != len(want) || len(dp3) != len(want) {
-			t.Fatalf("%s: recap=%+v dp3=%+v", date, recap, dp3)
+		training, err := repository.ListTrainingParticipants(ctx, scheduleID, date, scope)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(recap) != len(want) || len(dp3) != len(want) || len(training) != len(want) {
+			t.Fatalf("%s: recap=%+v dp3=%+v training=%+v", date, recap, dp3, training)
 		}
 		for i, w := range want {
 			if recap[i].RowNumber != w.number || recap[i].SlotNumber != w.slot {
@@ -92,6 +96,9 @@ func TestDP3AndDailyRecapNumberRowsAcrossDistributionDays(t *testing.T) {
 			}
 			if dp3[i].RowNumber != w.number || dp3[i].DistributionNumber == nil || *dp3[i].DistributionNumber != w.slot || dp3[i].SlotID == "" {
 				t.Fatalf("%s dp3 row %d = %+v, want %+v", date, i, dp3[i], w)
+			}
+			if training[i].RowNumber != w.number || training[i].SignatureKey != dp3[i].SlotID {
+				t.Fatalf("%s training row %d = %+v, want %+v", date, i, training[i], w)
 			}
 			if dp3[i].MachinePower != "5.5 HP" || dp3[i].MachineFuelType != "Bensin" || dp3[i].MachineBrand != "SHARK" {
 				t.Fatalf("%s dp3 machine from package template = %+v", date, dp3[i])
