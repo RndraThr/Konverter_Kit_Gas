@@ -88,8 +88,10 @@ test('a scan is viewed one page at a time', async () => {
   vi.mocked(apiBlobRequest).mockResolvedValue(new Blob(['%PDF']))
   render(<ScanPagesDialog scheduleID="schedule-1" document="ba-perorangan" date="2026-10-12" label="BA Perorangan" pageCount={3} onClose={() => {}} />, { wrapper })
   expect(await screen.findByText('Pindaian BA Perorangan halaman 1')).toBeInTheDocument()
-  expect(apiBlobRequest).toHaveBeenLastCalledWith(expect.stringContaining('/full-scan/page?'))
-  expect(vi.mocked(apiBlobRequest).mock.lastCall?.[0]).toContain('&page=1')
+  expect(vi.mocked(apiBlobRequest).mock.calls[0][0]).toContain('/full-scan/page?')
+  expect(vi.mocked(apiBlobRequest).mock.calls[0][0]).toContain('&page=1')
+  // The next page is fetched ahead, so turning the page is instant.
+  await waitFor(() => expect(vi.mocked(apiBlobRequest).mock.calls.some(([path]) => String(path).includes('&page=2'))).toBe(true))
   await userEvent.click(screen.getByRole('button', { name: /Berikutnya/ }))
   expect(await screen.findByText('Pindaian BA Perorangan halaman 2')).toBeInTheDocument()
   expect(screen.getByText('Halaman 2 dari 3')).toBeVisible()

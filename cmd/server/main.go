@@ -135,6 +135,7 @@ func run(ctx context.Context, cfg config.Config) error {
 	finalReportRepository := finalreport.NewRepository(pool)
 	finalReportService := finalreport.NewService(finalReportRepository, programService, mediaStorage, finalreporttemplate.PPTX)
 	bastService := bast.NewBundleService(bastRepository, mediaStorage, applicationLocation)
+	fullScanWorker.SetIndexer(bastService.IndexScanPages)
 	bastBrandingService := bast.NewBrandingService(bastRepository, mediaStorage)
 	bastScheduleSettingsService := bast.NewScheduleSettingsService(bastRepository)
 	bastDP3Service := bast.NewDP3Service(bastRepository, mediaStorage, applicationLocation)

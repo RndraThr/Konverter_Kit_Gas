@@ -196,24 +196,35 @@ function ProgressRow({ label, value }: { label: string; value: number }) {
   </div>;
 }
 
-type PagesProps = { scheduleID: string; document: string; date: string; label: string; pageCount: number; onClose: () => void };
+type PagesProps = {
+  scheduleID: string; document: string; date: string; label: string; pageCount: number; onClose: () => void;
+  /** Halaman satu penerima saja (BA Perorangan): firstPage..lastPage. Bawaan semua halaman. */
+  firstPage?: number; lastPage?: number; startPage?: number;
+};
 
-/** Pindaian dilihat satu halaman sekali muat: PDF ratusan halaman tidak diunduh utuh. */
-export function ScanPagesDialog({ scheduleID, document, date, label, pageCount, onClose }: PagesProps) {
-  const [page, setPage] = useState(1);
-  const blob = useQuery({
-    queryKey: ['bast', 'full-scan', 'page', scheduleID, document, date, page],
-    queryFn: () => apiBlobRequest(`${fullScanPath(scheduleID, document, date, 'page')}&page=${page}`),
+/** Pindaian dilihat satu halaman sekali muat: PDF ratusan halaman tidak diunduh utuh. Halaman berikutnya dimuat lebih dulu di latar. */
+export function ScanPagesDialog({ scheduleID, document, date, label, pageCount, onClose, firstPage = 1, lastPage = pageCount, startPage }: PagesProps) {
+  const queryClient = useQueryClient();
+  const [page, setPage] = useState(startPage ?? firstPage);
+  const pageQuery = (n: number) => ({
+    queryKey: ['bast', 'full-scan', 'page', scheduleID, document, date, n],
+    queryFn: () => apiBlobRequest(`${fullScanPath(scheduleID, document, date, 'page')}&page=${n}`),
     staleTime: 5 * 60_000,
   });
-  const go = (next: number) => setPage(Math.min(pageCount, Math.max(1, next)));
+  const blob = useQuery(pageQuery(page));
+  useEffect(() => {
+    if (blob.data && page < lastPage) void queryClient.prefetchQuery(pageQuery(page + 1));
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- prefetch follows the page shown
+  }, [blob.data, page, lastPage]);
+  const go = (next: number) => setPage(Math.min(lastPage, Math.max(firstPage, next)));
+  const total = lastPage - firstPage + 1;
   return <Dialog open onOpenChange={(open) => { if (!open) onClose(); }}>
     <DialogContent className="sm:max-w-3xl" aria-label={`Pindaian ${label}`}>
       <DialogHeader><DialogTitle>Pindaian {label}</DialogTitle></DialogHeader>
       <div className="flex items-center justify-between gap-2">
-        <Button variant="outline" size="sm" disabled={page <= 1} onClick={() => go(page - 1)}><ChevronLeft aria-hidden="true" />Sebelumnya</Button>
-        <span className="text-sm tabular-nums" aria-live="polite">Halaman {page} dari {pageCount}</span>
-        <Button variant="outline" size="sm" disabled={page >= pageCount} onClick={() => go(page + 1)}>Berikutnya<ChevronRight aria-hidden="true" /></Button>
+        <Button variant="outline" size="sm" disabled={page <= firstPage} onClick={() => go(page - 1)}><ChevronLeft aria-hidden="true" />Sebelumnya</Button>
+        <span className="text-sm tabular-nums" aria-live="polite">Halaman {page - firstPage + 1} dari {total}{total !== pageCount ? ` · hal. ${page} pindaian` : ''}</span>
+        <Button variant="outline" size="sm" disabled={page >= lastPage} onClick={() => go(page + 1)}>Berikutnya<ChevronRight aria-hidden="true" /></Button>
       </div>
       {blob.isError
         ? <DataState kind="error" title="Halaman belum dapat dimuat" description={errorMessage(blob.error)} />

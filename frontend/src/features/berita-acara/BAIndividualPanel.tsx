@@ -11,6 +11,7 @@ import { ApiError, apiBlobRequest, apiRequest } from '@/lib/api';
 import { useCan } from '@/lib/permissions';
 import type { ProgramType } from '../programs/types';
 import { PdfPreview } from './PdfPreview';
+import { ScanGallery } from './ScanGallery';
 import { FullScanCard, useFullScanStatus } from './FullScanBar';
 import { SignatureSettingsPanel } from './SignatureSettingsPanel';
 import { WetSignatureHint } from './WetSignatureBar';
@@ -56,16 +57,20 @@ export function BAIndividualPanel({ programID, regencyID, regencyName, programTy
   // yang belum lengkap dicetak kosong) dan dimuat ulang setiap daftar tanggal
   // diperbarui, jadi menunjukkan isi yang akan ditulis saat disinkronkan.
   const canPreview = selected !== undefined && selected.validation_status !== 'configuration_required' && !emptied;
+  // Pindai lengkap: sinkron menunggu pindaian BA tanggal ini, lalu PDF di
+  // Drive diganti hasil pindaian (walau data tidak berubah).
+  const fullScanQuery = useFullScanStatus(scheduleID ?? '', 'ba-perorangan', selectedDate);
+  const fullScan = fullScanQuery.data?.data;
+  const fullScanReady = Boolean(fullScan?.scan?.valid);
+  // Dengan pindaian yang cocok, preview dipecah per penerima (ScanGallery):
+  // PDF tanggal utuh (bisa ratusan halaman) tidak dimuat sama sekali. Tunggu
+  // status pindaian dulu agar PDF besar tidak terlanjur diminta.
+  const scanKnown = !scheduleID || !fullScanQuery.isPending;
   const preview = useQuery({
     queryKey: ['bast', 'individual', 'preview', programID, regencyID, selectedDate, dates.dataUpdatedAt],
     queryFn: () => apiBlobRequest('/api/v1/bast/individual/bundles/preview', { method: 'POST', body: JSON.stringify(request(selectedDate)) }),
-    enabled: programType === 'farmer' && selectedDate !== '' && canPreview,
+    enabled: programType === 'farmer' && selectedDate !== '' && canPreview && scanKnown && !fullScanReady,
   });
-
-  // Pindai lengkap: sinkron menunggu pindaian BA tanggal ini, lalu PDF di
-  // Drive diganti hasil pindaian (walau data tidak berubah).
-  const fullScan = useFullScanStatus(scheduleID ?? '', 'ba-perorangan', selectedDate).data?.data;
-  const fullScanReady = Boolean(fullScan?.scan?.valid);
   const fullScanBlocked = Boolean(fullScan?.scan && !fullScan.scan.valid);
 
   // Sinkron ditulis per tanggal; "Sinkronkan semua" menjalankannya berurutan
@@ -156,7 +161,9 @@ export function BAIndividualPanel({ programID, regencyID, regencyName, programTy
           {ready && scheduleID && !emptied && <div className="flex flex-wrap gap-2">
             <Button variant="ghost" onClick={() => setShowSignatures((value) => !value)}><Signature />{showSignatures ? 'Tutup penandatangan' : 'Penandatangan'}</Button>
           </div>}
-          {canPreview && <PdfPreview blob={preview.data} isPending={preview.isPending} isError={preview.isError} label="BA Perorangan" />}
+          {canPreview && (fullScanReady && scheduleID && fullScan?.scan
+            ? <ScanGallery scheduleID={scheduleID} document="ba-perorangan" date={selectedDate} label="BA Perorangan" version={fullScan.scan.uploaded_at} />
+            : <PdfPreview blob={preview.data} isPending={preview.isPending} isError={preview.isError} label="BA Perorangan" />)}
           {ready && !emptied && <Button className="justify-start" onClick={() => setShowRecipients((value) => !value)} variant="ghost"><Users />{showRecipients ? 'Sembunyikan penerima' : `Lihat ${selected?.recipient_count ?? 0} penerima`}</Button>}
         </CardContent>
       </Card>
