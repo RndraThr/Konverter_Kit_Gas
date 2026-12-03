@@ -163,13 +163,12 @@ test('day numbers count each phase separately and dates move across months', () 
   expect(addDays('2026-11-30', 2)).toBe('2026-12-02');
 });
 
-test('a kabupaten whose schedule is over moves to the top of its zone in green, earliest finished first', async () => {
-  const today = todayWIB();
+test('a kabupaten that reached its target moves to the top of its zone in green, earliest finished first', async () => {
   const saved = overview.rows;
   overview.rows = [
-    row({ schedule_id: 's1', regency_name: 'KAB. BERJALAN', days: [{ day: addDays(today, 2), phase: 'distribusi' }] }),
-    row({ schedule_id: 's2', regency_name: 'KAB. SELESAI KEDUA', days: [{ day: addDays(today, -2), phase: 'penutupan' }] }),
-    row({ schedule_id: 's3', regency_name: 'KAB. SELESAI PERTAMA', days: [{ day: addDays(today, -5), phase: 'penutupan' }] }),
+    row({ schedule_id: 's1', regency_name: 'KAB. BERJALAN', finished_at: null }),
+    row({ schedule_id: 's2', regency_name: 'KAB. SELESAI KEDUA', finished_at: '2026-11-30T09:00:00Z' }),
+    row({ schedule_id: 's3', regency_name: 'KAB. SELESAI PERTAMA', finished_at: '2026-11-28T09:00:00Z' }),
   ];
   try {
     renderPage('/monitoring-distribusi?tab=jadwal');

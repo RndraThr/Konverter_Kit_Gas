@@ -14,6 +14,8 @@ export type ScheduleRow = {
   live: boolean;
   completed: number; completed_today: number; approved: number; pending: number; revision: number; pending_photos: number;
   last_activity_at: string | null;
+  /** When the kabupaten reached its target; null while below target. */
+  finished_at?: string | null;
   ba_pending?: number; ba_revision?: number;
 };
 

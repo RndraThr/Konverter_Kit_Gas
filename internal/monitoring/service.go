@@ -73,7 +73,16 @@ func (s *Service) Overview(ctx context.Context, programID, date string, scope au
 	out.ProgramID = programID
 
 	rows, err := s.pool.Query(ctx, `
-		WITH photos AS (`+photoCounts+`)
+		WITH photos AS (`+photoCounts+`),
+		-- When a kabupaten reached its target: the completion of its n-th recipient (n = target).
+		finished AS (
+			SELECT x.schedule_id, x.completed_at
+			FROM (SELECT ds.schedule_id, ds.completed_at, row_number() OVER (PARTITION BY ds.schedule_id ORDER BY ds.completed_at, ds.id) AS n
+				FROM distribution_slots ds
+				WHERE ds.status = 'completed' AND ds.completed_at IS NOT NULL
+					AND ds.schedule_id IN (SELECT id FROM program_schedules WHERE program_id = $1)) x
+			JOIN program_schedules q ON q.id = x.schedule_id
+			WHERE q.slot_quota > 0 AND x.n = q.slot_quota)
 		SELECT ps.id::text, ps.name, r.id::text, r.name, r.province_name, COALESCE(z.name, ''), COALESCE(z.sort_order, 0),
 			ps.start_date::text, ps.end_date::text, COALESCE(ps.slot_quota, 0), COALESCE(sr.sheet_no, 0),
 			count(ds.id) FILTER (WHERE ds.status = 'completed'),
@@ -82,7 +91,8 @@ func (s *Service) Overview(ctx context.Context, programID, date string, scope au
 			count(ds.id) FILTER (WHERE m.photos - m.approved - m.rejected > 0),
 			count(ds.id) FILTER (WHERE m.rejected > 0 AND m.photos - m.approved - m.rejected = 0),
 			COALESCE(sum(m.photos - m.approved - m.rejected), 0),
-			max(GREATEST(ds.updated_at, m.last_upload))
+			max(GREATEST(ds.updated_at, m.last_upload)),
+			(SELECT f.completed_at FROM finished f WHERE f.schedule_id = ps.id)
 		FROM program_schedules ps
 		JOIN regencies r ON r.id = ps.regency_id
 		LEFT JOIN program_regency_assignments pra ON pra.program_id = ps.program_id AND pra.regency_id = ps.regency_id
@@ -100,7 +110,7 @@ func (s *Service) Overview(ctx context.Context, programID, date string, scope au
 	for rows.Next() {
 		row := ScheduleRow{Days: []PhaseDay{}, Reviewers: []Person{}, Leaders: []Person{}}
 		if err := rows.Scan(&row.ScheduleID, &row.Name, &row.RegencyID, &row.RegencyName, &row.ProvinceName, &row.ZoneName, &row.ZoneSort,
-			&row.StartDate, &row.EndDate, &row.Quota, &row.SheetNo, &row.Completed, &row.CompletedToday, &row.Approved, &row.Pending, &row.Revision, &row.PendingPhotos, &row.LastActivityAt); err != nil {
+			&row.StartDate, &row.EndDate, &row.Quota, &row.SheetNo, &row.Completed, &row.CompletedToday, &row.Approved, &row.Pending, &row.Revision, &row.PendingPhotos, &row.LastActivityAt, &row.FinishedAt); err != nil {
 			rows.Close()
 			return out, fmt.Errorf("scan monitoring schedule: %w", err)
 		}
