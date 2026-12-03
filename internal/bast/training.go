@@ -15,6 +15,9 @@ import (
 // ActivityParticipant adalah satu baris daftar hadir Training yang terisi dari
 // penerima distribusi (urutan nomor bagi DP3) pada satu tanggal BA perorangan.
 type ActivityParticipant struct {
+	// RowNumber adalah nomor urut berjalan lintas hari, sama dengan DP3 dan
+	// Rekap Harian. Kosong pada BA lama: nomor dihitung dari urutan baris.
+	RowNumber  int    `json:"row_number,omitempty"`
 	Name       string `json:"name"`
 	Occupation string `json:"occupation"`
 	Phone      string `json:"phone"`
@@ -61,20 +64,21 @@ type TrainingDate struct {
 }
 
 // ListTrainingParticipants mengembalikan penerima yang distribusinya selesai
-// dengan Tanggal distribusi tersebut, berurutan seperti DP3 (nomor bagi).
+// dengan Tanggal distribusi tersebut, berurutan dan bernomor seperti DP3
+// (nomor berjalan lintas hari, tidak mulai dari 1 tiap tanggal).
 func (r *Repository) ListTrainingParticipants(ctx context.Context, scheduleID, localDate string, scope auth.RegencyScope) ([]ActivityParticipant, error) {
-	rows, err := r.pool.Query(ctx, `
-		SELECT ds.id::text, p.full_name, COALESCE(p.phone_number,''), COALESCE(p.address,''), COALESCE(p.village,''), COALESCE(p.district,''), pr.program_type,
+	rows, err := r.pool.Query(ctx, completedSlotsNumbered+`
+		SELECT n.row_number, ds.id::text, p.full_name, COALESCE(p.phone_number,''), COALESCE(p.address,''), COALESCE(p.village,''), COALESCE(p.district,''), pr.program_type,
 		       COALESCE(hl.name,'')
-		FROM distribution_slots ds
+		FROM numbered n
+		JOIN distribution_slots ds ON ds.id = n.id
 		LEFT JOIN bast_handover_locations hl ON hl.id = ds.handover_location_id
 		JOIN program_schedules ps ON ps.id = ds.schedule_id
 		JOIN programs pr ON pr.id = ps.program_id
 		JOIN people p ON p.id = ds.recipient_person_id
-		WHERE ds.schedule_id=$1 AND ds.status='completed' AND ds.distributed_at IS NOT NULL
-		  AND COALESCE(ds.distribution_date, (ds.distributed_at AT TIME ZONE 'Asia/Jakarta')::date) = $2::date
+		WHERE n.local_date = $2::date
 		  AND ($3 OR ps.regency_id::text = ANY($4))
-		ORDER BY ds.slot_number, ds.id
+		ORDER BY n.row_number
 	`, scheduleID, localDate, scope.Unrestricted, scope.RegencyIDs)
 	if err != nil {
 		return nil, fmt.Errorf("list training participants: %w", err)
@@ -82,8 +86,9 @@ func (r *Repository) ListTrainingParticipants(ctx context.Context, scheduleID, l
 	defer rows.Close()
 	participants := []ActivityParticipant{}
 	for rows.Next() {
+		var rowNumber int
 		var slotID, name, phone, address, village, district, programType, location string
-		if err := rows.Scan(&slotID, &name, &phone, &address, &village, &district, &programType, &location); err != nil {
+		if err := rows.Scan(&rowNumber, &slotID, &name, &phone, &address, &village, &district, &programType, &location); err != nil {
 			return nil, err
 		}
 		occupation := "Petani"
@@ -97,7 +102,7 @@ func (r *Repository) ListTrainingParticipants(ctx context.Context, scheduleID, l
 		if d := strings.TrimSpace(district); d != "" {
 			parts = append(parts, "Kec. "+d)
 		}
-		participants = append(participants, ActivityParticipant{Name: strings.TrimSpace(name), Occupation: occupation, Phone: strings.TrimSpace(phone), Address: strings.Trim(strings.Join(parts, ", "), ", "), SignatureKey: slotID, HandoverLocation: location})
+		participants = append(participants, ActivityParticipant{RowNumber: rowNumber, Name: strings.TrimSpace(name), Occupation: occupation, Phone: strings.TrimSpace(phone), Address: strings.Trim(strings.Join(parts, ", "), ", "), SignatureKey: slotID, HandoverLocation: location})
 	}
 	return participants, rows.Err()
 }

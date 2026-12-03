@@ -153,7 +153,7 @@ func renderActivityAttendance(document activityDocument, snapshot RakordaSnapsho
 				pdf.SetXY(marginMM, renderRakordaLogoStrip(pdf, logos)+activityTopGapMM)
 			}
 			if len(snapshot.Participants) > 0 {
-				renderActivityParticipantRow(pdf, number, snapshot.Participants[number-1], lines, height)
+				renderActivityParticipantRow(pdf, rowNumber(snapshot.Participants[number-1].RowNumber, number-1), snapshot.Participants[number-1], lines, height)
 			} else {
 				renderActivityBlankRow(pdf, number)
 			}
