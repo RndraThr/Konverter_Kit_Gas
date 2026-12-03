@@ -15,6 +15,7 @@ import { cn } from '@/lib/utils';
 import { monitoringKey, saveAssignments, saveCalendar, todayWIB } from './api';
 import { addDays, blockAt, clearRange, dayNumbers, daysBetween, moveBlock, moveRange, resizeBlock, shiftAll, type Block, type Days } from './calendarBlocks';
 import { phases, rakornasStyle, type Overview, type Phase, type PhaseDay, type ScheduleRow } from './types';
+import { byClosing } from './scheduleOrder';
 
 export { addDays, dayNumbers } from './calendarBlocks';
 
@@ -154,7 +155,7 @@ export function CalendarPanel({ overview, canManage }: { overview: Overview; can
     });
     groups.forEach((g) => {
       const done = g.rows.filter((r) => finishedOn[r.schedule_id]).sort((a, b) => finishedOn[a.schedule_id].localeCompare(finishedOn[b.schedule_id]));
-      g.rows = [...done, ...g.rows.filter((r) => !finishedOn[r.schedule_id])];
+      g.rows = [...done, ...g.rows.filter((r) => !finishedOn[r.schedule_id]).sort(byClosing)];
     });
     return groups;
   }, [overview.rows, finishedOn]);
