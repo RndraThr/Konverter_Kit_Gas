@@ -14,6 +14,7 @@ import type { ProgramType } from '../programs/types';
 import { PdfPreview } from './PdfPreview';
 import { SignatureSettingsPanel } from './SignatureSettingsPanel';
 import { WetSignatureHint } from './WetSignatureBar';
+import { ArchiveViewSwitch, UploadedPreview, useArchiveView } from './ArchivePreview';
 import { RakordaArchive } from './RakordaArchive';
 import type { ScheduleSettings, TrainingDate } from './types';
 
@@ -73,6 +74,8 @@ export function TrainingPanel({ config, scheduleID, regencyName, programType }: 
     queryFn: () => apiBlobRequest(`${apiBase}/preview`, { method: 'POST', body: JSON.stringify({ schedule_id: scheduleID, date: selectedDate, ...(manual ? { blank: true } : {}) }) }),
     enabled: enabled && ready,
   });
+  // Once the signed sheets are uploaded, they are the preview (blank sheet on request).
+  const archive = useArchiveView(config.apiPath, scheduleID, selectedDate);
   const saveLocation = useMutation({
     mutationFn: async () => {
       const current = settings.data?.data;
@@ -165,7 +168,10 @@ export function TrainingPanel({ config, scheduleID, regencyName, programType }: 
             </div>
             {!selected?.handover_location && !savedLocation.trim() && <p className="rounded-md bg-muted px-3 py-2 text-xs text-muted-foreground">Lokasi belum diisi: dicetak kosong.</p>}
             {selectedDate !== '' && <WetSignatureHint scheduleID={scheduleID} document={config.apiPath} date={selectedDate} open={showSignatures} onOpen={() => setShowSignatures(true)} />}
-            {ready && <PdfPreview blob={preview.data} isPending={preview.isPending} isError={preview.isError} label={config.documentTitle} />}
+            {ready && archive.latest && <ArchiveViewSwitch shown={archive.shown} count={archive.count} onChange={archive.setView} />}
+            {ready && (archive.shown === 'uploaded' && archive.latest
+              ? <UploadedPreview apiPath={config.apiPath} upload={archive.latest} label={config.documentTitle} />
+              : <PdfPreview blob={preview.data} isPending={preview.isPending} isError={preview.isError} label={config.documentTitle} />)}
           </CardContent>
         </Card>
 
