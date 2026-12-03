@@ -137,17 +137,13 @@ export function CalendarPanel({ overview, canManage }: { overview: Overview; can
   // Where the selection pop-up shows: next to the pointer that made the selection.
   const [menuAt, setMenuAt] = useState<{ x: number; y: number } | null>(null);
 
-  // A kabupaten whose last scheduled day (closing included) is past is done:
-  // it goes to the top of its zone, the earliest finished first, in green.
-  // Read from the saved schedule, so rows do not jump while it is edited.
+  // A kabupaten that reached its target is done: it goes to the top of its
+  // zone, the earliest finished first, in green.
   const finishedOn = useMemo(() => {
     const map: Record<string, string> = {};
-    overview.rows.forEach((row) => {
-      const last = row.days.reduce((max, d) => (d.day > max ? d.day : max), '');
-      if (last && last < today) map[row.schedule_id] = last;
-    });
+    overview.rows.forEach((row) => { if (row.finished_at) map[row.schedule_id] = row.finished_at; });
     return map;
-  }, [overview.rows, today]);
+  }, [overview.rows]);
   const zones = useMemo(() => {
     const groups: { zone: string; rows: ScheduleRow[] }[] = [];
     overview.rows.forEach((row) => {
@@ -430,7 +426,7 @@ export function CalendarPanel({ overview, canManage }: { overview: Overview; can
                   <td className={cn(cell, 'px-2 whitespace-nowrap')}>{row.province_name}</td>
                   <td className={cn(cell, 'sticky left-9 z-5 px-2 whitespace-nowrap font-medium', rowTone)}>
                     {row.regency_name}{changed ? <span className="ml-1 text-blue-600" title="Belum disimpan">●</span> : null}
-                    {done ? <span className="ml-1.5 rounded bg-emerald-700 px-1 py-px text-[10px] font-semibold text-white" title={`Selesai ${label(done, 'd MMMM yyyy')}`}>Selesai</span> : null}
+                    {done ? <span className="ml-1.5 rounded bg-emerald-700 px-1 py-px text-[10px] font-semibold text-white" title={`Target tercapai ${new Date(done).toLocaleString('id-ID', { dateStyle: 'long', timeStyle: 'short', timeZone: 'Asia/Jakarta' })}`}>Selesai</span> : null}
                   </td>
                   <td className={cn(cell, 'px-2 text-right tabular-nums')}>{row.quota.toLocaleString('id-ID')}</td>
                   {/* Field leaders by name, so who runs each kabupaten is seen at a glance. */}

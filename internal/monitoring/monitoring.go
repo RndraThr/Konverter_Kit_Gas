@@ -117,6 +117,9 @@ type ScheduleRow struct {
 	Revision       int        `json:"revision"`
 	PendingPhotos  int        `json:"pending_photos"`
 	LastActivityAt *time.Time `json:"last_activity_at"`
+	// FinishedAt: when the kabupaten reached its target (the completion of its
+	// n-th recipient, n = target); null while below target.
+	FinishedAt *time.Time `json:"finished_at"`
 	// BAPending and BARevision count the kabupaten's uploaded BA (BA
 	// Perorangan included) not checked yet and sent back.
 	BAPending  int `json:"ba_pending"`
