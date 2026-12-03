@@ -15,6 +15,7 @@ import { duplicatesBySchedule, supportingDocs } from './types';
 import { CalendarPanel } from './CalendarPanel';
 import { LivePanel } from './LivePanel';
 import { QueuePanel } from './QueuePanel';
+import { ReasonsButton } from './ReasonsDialog';
 
 type Tab = 'live' | 'antrean' | 'kegiatan' | 'ba' | 'dobel' | 'jadwal';
 
@@ -62,13 +63,16 @@ export function MonitoringPage() {
     <PageHeader
       title="Monitoring distribusi"
       description="Pantau kabupaten yang sedang distribusi secara langsung, cek dokumentasi tiap pelanggan dan foto kegiatan, dan atur jadwal tahapan."
-      actions={data && data.programs.length > 1 ? <SearchableSelect
-        aria-label="Program"
-        className="w-64"
-        options={data.programs.map((p) => ({ value: p.id, label: p.name }))}
-        value={data.program_id}
-        onValueChange={(program) => update({ program, schedule: null, slot: null })}
-      /> : undefined}
+      actions={<div className="flex flex-wrap items-center gap-2">
+        {canManage ? <ReasonsButton /> : null}
+        {data && data.programs.length > 1 ? <SearchableSelect
+          aria-label="Program"
+          className="w-64"
+          options={data.programs.map((p) => ({ value: p.id, label: p.name }))}
+          value={data.program_id}
+          onValueChange={(program) => update({ program, schedule: null, slot: null })}
+        /> : null}
+      </div>}
     />
     <div role="tablist" aria-label="Bagian monitoring" className="grid gap-2 sm:grid-cols-3 xl:grid-cols-6">
       {tabs.map((t) => {

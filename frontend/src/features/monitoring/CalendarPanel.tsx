@@ -28,7 +28,7 @@ type Drag =
   | { kind: 'select'; anchor: number; anchorDay: string; index: number; day: string }
   | { kind: 'shiftSel'; origin: string; delta: number };
 
-// View: a rolling month from a few days ago (default), the whole sheet range, or a number of weeks.
+// View: a rolling month from a few days ago, the whole sheet range (default), or a number of weeks.
 type View = 'bulan' | 'jadwal' | 21 | 35 | 49;
 // Rolling month: the last days still matter (yesterday's photos), the weeks ahead matter most.
 const daysBefore = 3;
@@ -60,6 +60,8 @@ const zoneTones = [
   { rows: 'bg-[#FFF2CC]', total: 'bg-[#FFC000]' },
   { rows: 'bg-[#E2EFDA]', total: 'bg-[#92D050]' },
 ];
+/** A kabupaten whose schedule is over: the whole row in green. */
+const doneTone = 'bg-emerald-200';
 
 /** A row's days with a single-row drag applied (the live preview, then the result). */
 function applyDrag(days: Days, d: Drag): Days {
@@ -109,7 +111,7 @@ export function CalendarPanel({ overview, canManage }: { overview: Overview; can
   const fit = useMemo(() => fitRange(overview, hidden), [overview, hidden]);
   const shownPhases = phases.filter((p) => !hidden.includes(p.phase));
   const today = todayWIB();
-  const [view, setView] = useState<View>('bulan');
+  const [view, setView] = useState<View>('jadwal');
   // Month view: from 3 days ago to 27 days ahead, so it moves with the date
   // (offset: days moved away from that). Other views keep a fixed start.
   const [offset, setOffset] = useState(0);
@@ -135,6 +137,17 @@ export function CalendarPanel({ overview, canManage }: { overview: Overview; can
   // Where the selection pop-up shows: next to the pointer that made the selection.
   const [menuAt, setMenuAt] = useState<{ x: number; y: number } | null>(null);
 
+  // A kabupaten whose last scheduled day (closing included) is past is done:
+  // it goes to the top of its zone, the earliest finished first, in green.
+  // Read from the saved schedule, so rows do not jump while it is edited.
+  const finishedOn = useMemo(() => {
+    const map: Record<string, string> = {};
+    overview.rows.forEach((row) => {
+      const last = row.days.reduce((max, d) => (d.day > max ? d.day : max), '');
+      if (last && last < today) map[row.schedule_id] = last;
+    });
+    return map;
+  }, [overview.rows, today]);
   const zones = useMemo(() => {
     const groups: { zone: string; rows: ScheduleRow[] }[] = [];
     overview.rows.forEach((row) => {
@@ -142,8 +155,12 @@ export function CalendarPanel({ overview, canManage }: { overview: Overview; can
       const group = groups.find((g) => g.zone === zone);
       if (group) group.rows.push(row); else groups.push({ zone, rows: [row] });
     });
+    groups.forEach((g) => {
+      const done = g.rows.filter((r) => finishedOn[r.schedule_id]).sort((a, b) => finishedOn[a.schedule_id].localeCompare(finishedOn[b.schedule_id]));
+      g.rows = [...done, ...g.rows.filter((r) => !finishedOn[r.schedule_id])];
+    });
     return groups;
-  }, [overview.rows]);
+  }, [overview.rows, finishedOn]);
   const order = useMemo(() => zones.flatMap((g) => g.rows), [zones]);
 
   const dates = useMemo(() => Array.from({ length: span }, (_, i) => addDays(from, i)), [from, span]);
@@ -406,10 +423,15 @@ export function CalendarPanel({ overview, canManage }: { overview: Overview; can
                 const days = daysOf(row);
                 const numbers = dayNumbers(days);
                 const changed = draft[row.schedule_id] !== undefined;
-                return <tr key={row.schedule_id} className={tone.rows}>
-                  <td className={cn(cell, 'sticky left-0 z-5 px-1 text-center tabular-nums', tone.rows)}>{row.sheet_no || i + 1}</td>
+                const done = finishedOn[row.schedule_id];
+                const rowTone = done ? doneTone : tone.rows;
+                return <tr key={row.schedule_id} className={rowTone} data-done={done ? 'true' : undefined}>
+                  <td className={cn(cell, 'sticky left-0 z-5 px-1 text-center tabular-nums', rowTone)}>{row.sheet_no || i + 1}</td>
                   <td className={cn(cell, 'px-2 whitespace-nowrap')}>{row.province_name}</td>
-                  <td className={cn(cell, 'sticky left-9 z-5 px-2 whitespace-nowrap font-medium', tone.rows)}>{row.regency_name}{changed ? <span className="ml-1 text-blue-600" title="Belum disimpan">●</span> : null}</td>
+                  <td className={cn(cell, 'sticky left-9 z-5 px-2 whitespace-nowrap font-medium', rowTone)}>
+                    {row.regency_name}{changed ? <span className="ml-1 text-blue-600" title="Belum disimpan">●</span> : null}
+                    {done ? <span className="ml-1.5 rounded bg-emerald-700 px-1 py-px text-[10px] font-semibold text-white" title={`Selesai ${label(done, 'd MMMM yyyy')}`}>Selesai</span> : null}
+                  </td>
                   <td className={cn(cell, 'px-2 text-right tabular-nums')}>{row.quota.toLocaleString('id-ID')}</td>
                   {/* Field leaders by name, so who runs each kabupaten is seen at a glance. */}
                   <td className={cn(cell, 'px-1 whitespace-nowrap')}>
@@ -426,7 +448,7 @@ export function CalendarPanel({ overview, canManage }: { overview: Overview; can
                     return <td key={day}
                       onPointerDown={(e) => startDrag(row, day, e)}
                       onPointerEnter={() => overDay(row, day)}
-                      className={cn(cell, 'relative h-6 w-7 min-w-7 bg-white text-center font-semibold tabular-nums', style?.cell, cursor,
+                      className={cn(cell, 'relative h-6 w-7 min-w-7 text-center font-semibold tabular-nums', done ? doneTone : 'bg-white', style?.cell, cursor,
                         phase && tool === 'geser' && canManage && 'cursor-grab active:cursor-grabbing',
                         isSelected && 'shadow-[inset_0_0_0_2px_#2563eb]', isSelected && !phase && 'bg-blue-100')}
                       title={style ? `${style.label}${numbered.includes(style.phase) ? ` hari ${numbers[day]}` : ''}` : undefined}>

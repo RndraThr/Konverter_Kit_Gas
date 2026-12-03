@@ -8,9 +8,13 @@ type QuickReasons struct {
 	BySlot map[string][]string `json:"by_slot"`
 	Photo  []string            `json:"photo"`
 	Data   []string            `json:"data"`
+	// SlotLabels names each photo kind of BySlot for the reason editor.
+	SlotLabels map[string]string `json:"slot_labels,omitempty"`
 }
 
-// RevisionReasons is the single list of quick reasons; adding one needs no app release.
+// RevisionReasons is the built-in list of quick reasons. The central team
+// can replace any group from the website (monitoring_reason_lists); a group
+// never changed keeps these. Changes need no app release.
 var RevisionReasons = QuickReasons{
 	BySlot: map[string][]string{
 		"farmer_card_or_certificate":  {"Bukan SK pengganti Kartu Tani"},

@@ -38,6 +38,8 @@ type MonitoringService interface {
 	ApproveBA(ctx context.Context, actor auth.Principal, input monitoring.BAApproveInput, scope auth.RegencyScope, meta auth.ClientMeta) error
 	RequestBARevision(ctx context.Context, actor auth.Principal, input monitoring.BARevisionInput, scope auth.RegencyScope, meta auth.ClientMeta) error
 	Rotate(ctx context.Context, actor auth.Principal, input monitoring.RotateInput, scope auth.RegencyScope, meta auth.ClientMeta) (monitoring.RotateResult, error)
+	Reasons(ctx context.Context) (monitoring.QuickReasons, error)
+	SaveReasons(ctx context.Context, actor auth.Principal, input monitoring.QuickReasons, meta auth.ClientMeta) (monitoring.QuickReasons, error)
 }
 
 // handleMonitoring serves /api/v1/monitoring/...:
@@ -64,6 +66,7 @@ type MonitoringService interface {
 //	POST ba/approve                        approve BA (monitoring.review)
 //	POST ba/revision                       send BA back with reasons (monitoring.review)
 //	GET  reasons                           quick revision reasons (monitoring.view)
+//	PUT  reasons                           change the quick revision reasons (monitoring.manage)
 //	POST rotate                            turn a photo or BA file and save it (monitoring.review)
 func (h *Handler) handleMonitoring(w http.ResponseWriter, r *http.Request, rc requestContext, path string) {
 	service := h.deps.Monitoring
@@ -85,7 +88,7 @@ func (h *Handler) handleMonitoring(w http.ResponseWriter, r *http.Request, rc re
 		return
 	}
 	switch {
-	case path == "calendar" || path == "assignments":
+	case path == "calendar" || path == "assignments" || (path == "reasons" && r.Method == http.MethodPut):
 		permission = "monitoring.manage"
 	case r.Method == http.MethodPost:
 		permission = "monitoring.review"
@@ -101,7 +104,15 @@ func (h *Handler) handleMonitoring(w http.ResponseWriter, r *http.Request, rc re
 	scheduleID := strings.TrimSpace(query.Get("schedule_id"))
 	switch {
 	case path == "reasons" && r.Method == http.MethodGet:
-		writeData(w, http.StatusOK, monitoring.RevisionReasons)
+		result, err := service.Reasons(r.Context())
+		writeMonitoringResult(w, result, err)
+	case path == "reasons" && r.Method == http.MethodPut:
+		var input monitoring.QuickReasons
+		if !decodeJSON(w, r, &input) {
+			return
+		}
+		result, err := service.SaveReasons(r.Context(), rc.principal, input, clientMeta(r))
+		writeMonitoringResult(w, result, err)
 	case path == "overview" && r.Method == http.MethodGet:
 		result, err := service.Overview(r.Context(), query.Get("program_id"), query.Get("date"), scope)
 		writeMonitoringResult(w, result, err)
@@ -270,6 +281,8 @@ func writeMonitoringResult(w http.ResponseWriter, result any, err error) {
 		writeError(w, http.StatusForbidden, "forbidden", "Jadwal Rakornas hanya dapat diubah akun tanpa batasan kabupaten")
 	case errors.Is(err, monitoring.ErrInvalidPhase):
 		writeError(w, http.StatusUnprocessableEntity, "monitoring_phase_invalid", "Tanggal atau tahap jadwal tidak valid")
+	case errors.Is(err, monitoring.ErrReasonInvalid):
+		writeError(w, http.StatusUnprocessableEntity, "monitoring_reason_invalid", "Alasan terlalu panjang (maks. 120 huruf) atau terlalu banyak (maks. 30 per kelompok)")
 	case errors.Is(err, monitoring.ErrInvalidUser):
 		writeError(w, http.StatusUnprocessableEntity, "monitoring_user_invalid", "Pengguna yang dipilih tidak aktif atau tidak ditemukan")
 	case errors.Is(err, monitoring.ErrNothingToApprove):
