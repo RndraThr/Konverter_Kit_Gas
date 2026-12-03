@@ -112,12 +112,16 @@ func TestFullScanUploadForAllDatesSplitsPagesPerDate(t *testing.T) {
 			Preview: func(_ context.Context, _, date string, _ auth.RegencyScope) (AggregatePreview, error) {
 				return AggregatePreview{PageCount: pagesPerDate[date]}, nil
 			},
-			Code:  func(_ context.Context, _, date string, _ auth.RegencyScope) (string, error) { return "C" + date, nil },
-			Dates: func(context.Context, string, auth.RegencyScope) ([]string, error) { return []string{"2026-11-28", "2026-11-29"}, nil },
+			Code: func(_ context.Context, _, date string, _ auth.RegencyScope) (string, error) { return "C" + date, nil },
+			Dates: func(context.Context, string, auth.RegencyScope) ([]string, error) {
+				return []string{"2026-11-28", "2026-11-29"}, nil
+			},
 		},
 		"dp3": {
-			Preview: func(context.Context, string, string, auth.RegencyScope) (AggregatePreview, error) { return AggregatePreview{PageCount: 5}, nil },
-			Code:    func(context.Context, string, string, auth.RegencyScope) (string, error) { return "C", nil },
+			Preview: func(context.Context, string, string, auth.RegencyScope) (AggregatePreview, error) {
+				return AggregatePreview{PageCount: 5}, nil
+			},
+			Code: func(context.Context, string, string, auth.RegencyScope) (string, error) { return "C", nil },
 		},
 	})
 	ctx, scope := context.Background(), auth.RegencyScope{Unrestricted: true}
