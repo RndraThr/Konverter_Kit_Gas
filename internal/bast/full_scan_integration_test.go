@@ -57,3 +57,78 @@ func TestIntegrationFullScanStorageAndOverview(t *testing.T) {
 		t.Fatal("scan still there after delete")
 	}
 }
+
+func TestIntegrationFullScanPreviewIsReadWithoutRendering(t *testing.T) {
+	pool := bastIntegrationPool(t)
+	ctx := context.Background()
+	repository := NewRepository(pool)
+	var scheduleID string
+	if err := pool.QueryRow(ctx, `SELECT id::text FROM program_schedules ORDER BY created_at LIMIT 1`).Scan(&scheduleID); err != nil {
+		t.Fatal(err)
+	}
+	const date = "2026-10-08"
+	t.Cleanup(func() {
+		_, _ = pool.Exec(context.Background(), `DELETE FROM bast_full_scans WHERE schedule_id=$1`, scheduleID)
+	})
+	if _, err := pool.Exec(ctx, `INSERT INTO bast_full_scans(schedule_id, document_key, document_date, content_code, page_count, storage_key, byte_size) VALUES ($1, $2, $3, 'C', 4, 'k', 1)`, scheduleID, peroranganDocumentKey, date); err != nil {
+		t.Fatal(err)
+	}
+	for page := 1; page <= 4; page++ {
+		var thumb []byte
+		if page%2 == 1 {
+			thumb = []byte{0xFF, 0xD8, byte(page)}
+		}
+		if _, err := pool.Exec(ctx, `INSERT INTO bast_full_scan_pages(schedule_id, document_key, document_date, page_no, storage_key, byte_size, thumbnail, thumb_tried) VALUES ($1, $2, $3, $4, 'k', 1, $5, true)`, scheduleID, peroranganDocumentKey, date, page, thumb); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	// Before the pages are mapped: thumbnails only, no recipients.
+	preview, err := repository.scanPreview(ctx, scheduleID, peroranganDocumentKey, date, 4)
+	if err != nil || len(preview.Recipients) != 0 || len(preview.Thumbs) != 2 || preview.Thumbs[0] != 1 || preview.Thumbs[1] != 3 {
+		t.Fatalf("preview=%+v err=%v", preview, err)
+	}
+	todo, err := repository.scanIndexTodo(ctx, 100)
+	if err != nil {
+		t.Fatal(err)
+	}
+	found := false
+	for _, d := range todo {
+		found = found || (d.ScheduleID == scheduleID && d.Date == date)
+	}
+	if !found {
+		t.Fatalf("date not waiting to be mapped: %+v", todo)
+	}
+
+	if err := repository.setScanPageSlots(ctx, scheduleID, peroranganDocumentKey, date, []RenderedRecipientPages{{SlotNumber: 5, PageStart: 1, PageEnd: 3}, {SlotNumber: 6, PageStart: 4, PageEnd: 4}}); err != nil {
+		t.Fatal(err)
+	}
+	repository.markScanIndexed(ctx, scheduleID, peroranganDocumentKey, date)
+	preview, err = repository.scanPreview(ctx, scheduleID, peroranganDocumentKey, date, 4)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []ScanRecipient{{SlotNumber: 5, PageStart: 1, PageEnd: 3}, {SlotNumber: 6, PageStart: 4, PageEnd: 4}}
+	if len(preview.Recipients) != 2 {
+		t.Fatalf("recipients=%+v", preview.Recipients)
+	}
+	for i, r := range preview.Recipients {
+		if r.SlotNumber != want[i].SlotNumber || r.PageStart != want[i].PageStart || r.PageEnd != want[i].PageEnd {
+			t.Fatalf("recipient %d = %+v, want %+v", i, r, want[i])
+		}
+	}
+	if todo, _ := repository.scanIndexTodo(ctx, 100); len(todo) > 0 {
+		for _, d := range todo {
+			if d.ScheduleID == scheduleID && d.Date == date {
+				t.Fatal("mapped date still waiting")
+			}
+		}
+	}
+
+	if thumb, err := repository.scanThumb(ctx, scheduleID, peroranganDocumentKey, date, 3); err != nil || thumb[2] != 3 {
+		t.Fatalf("thumb=%v err=%v", thumb, err)
+	}
+	if _, err := repository.scanThumb(ctx, scheduleID, peroranganDocumentKey, date, 2); err != ErrNotFound {
+		t.Fatalf("page without thumbnail: err=%v", err)
+	}
+}

@@ -58,6 +58,8 @@ type scanPage struct {
 	Number     int
 	StorageKey string
 	ByteSize   int
+	// Thumbnail: JPG kecil halaman, nil bila tidak bisa dibuat.
+	Thumbnail []byte
 }
 
 // SetScanStorage memberi repository tempat menyimpan berkas pindaian.
@@ -212,7 +214,7 @@ func (r *Repository) saveFullScanDate(ctx context.Context, job *fullScanJob, dat
 	if _, err := tx.Exec(ctx, `
 		INSERT INTO bast_full_scans(schedule_id, document_key, document_date, content_code, page_count, pdf, storage_key, byte_size, uploaded_by)
 		VALUES ($1::uuid, $2, $3::date, $4, $5, NULL, $6, $7, NULLIF($8,'')::uuid)
-		ON CONFLICT (schedule_id, document_key, document_date) DO UPDATE SET content_code=EXCLUDED.content_code, page_count=EXCLUDED.page_count, pdf=NULL, storage_key=EXCLUDED.storage_key, byte_size=EXCLUDED.byte_size, uploaded_by=EXCLUDED.uploaded_by, uploaded_at=now(), content_version=bast_full_scans.content_version+1
+		ON CONFLICT (schedule_id, document_key, document_date) DO UPDATE SET content_code=EXCLUDED.content_code, page_count=EXCLUDED.page_count, pdf=NULL, storage_key=EXCLUDED.storage_key, byte_size=EXCLUDED.byte_size, uploaded_by=EXCLUDED.uploaded_by, uploaded_at=now(), content_version=bast_full_scans.content_version+1, pages_indexed=false
 	`, job.ScheduleID, job.DocumentKey, date, code, pageCount, storageKey, clampInt(byteSize), job.UploadedBy); err != nil {
 		return fmt.Errorf("save full scan: %w", err)
 	}
@@ -220,7 +222,7 @@ func (r *Repository) saveFullScanDate(ctx context.Context, job *fullScanJob, dat
 		return fmt.Errorf("clear full scan pages: %w", err)
 	}
 	for _, page := range pages {
-		if _, err := tx.Exec(ctx, `INSERT INTO bast_full_scan_pages(schedule_id, document_key, document_date, page_no, storage_key, byte_size) VALUES ($1::uuid, $2, $3::date, $4, $5, $6)`, job.ScheduleID, job.DocumentKey, date, page.Number, page.StorageKey, page.ByteSize); err != nil {
+		if _, err := tx.Exec(ctx, `INSERT INTO bast_full_scan_pages(schedule_id, document_key, document_date, page_no, storage_key, byte_size, thumbnail, thumb_tried) VALUES ($1::uuid, $2, $3::date, $4, $5, $6, $7, true)`, job.ScheduleID, job.DocumentKey, date, page.Number, page.StorageKey, page.ByteSize, page.Thumbnail); err != nil {
 			return fmt.Errorf("save full scan page: %w", err)
 		}
 	}
@@ -376,6 +378,14 @@ type FullScanWorker struct {
 	repository *Repository
 	wake       chan struct{}
 	interval   time.Duration
+	// indexer memetakan halaman satu tanggal ke penerimanya (BA Perorangan),
+	// dijalankan sekali setelah tanggal itu tersimpan.
+	indexer func(ctx context.Context, scheduleID, documentKey, date string) error
+}
+
+// SetIndexer: pemetaan halaman ke penerima setelah pindaian tersimpan.
+func (w *FullScanWorker) SetIndexer(indexer func(ctx context.Context, scheduleID, documentKey, date string) error) {
+	w.indexer = indexer
 }
 
 func NewFullScanWorker(repository *Repository) *FullScanWorker {
@@ -398,6 +408,7 @@ func (w *FullScanWorker) Run(ctx context.Context) {
 	defer ticker.Stop()
 	for {
 		w.drain(ctx)
+		w.backfill(ctx)
 		select {
 		case <-ctx.Done():
 			return
@@ -477,13 +488,17 @@ func (w *FullScanWorker) process(ctx context.Context, job *fullScanJob) error {
 		pages := make([]scanPage, 0, count)
 		for page := 1; page <= count; page++ {
 			path := filepath.Join(pagesDir, fmt.Sprintf("sumber_%d.pdf", offset+page))
+			var thumb []byte
+			if data, readErr := os.ReadFile(path); readErr == nil {
+				thumb = scanThumbnail(data)
+			}
 			key, size, err := putFile(ctx, storage, path, fmt.Sprintf("Pindaian %s %s hal %d.pdf", label, date, page), folder)
 			if err != nil {
 				w.repository.deleteStored(context.WithoutCancel(ctx), uploaded)
 				return err
 			}
 			uploaded = append(uploaded, key)
-			pages = append(pages, scanPage{Number: page, StorageKey: key, ByteSize: clampInt(size)})
+			pages = append(pages, scanPage{Number: page, StorageKey: key, ByteSize: clampInt(size), Thumbnail: thumb})
 			done++
 			if done%10 == 0 {
 				w.repository.progressFullScanJob(ctx, job.ID, done)
@@ -495,12 +510,65 @@ func (w *FullScanWorker) process(ctx context.Context, job *fullScanJob) error {
 		}
 		offset += count
 		w.repository.progressFullScanJob(ctx, job.ID, done)
+		w.index(ctx, job.ScheduleID, job.DocumentKey, date)
 	}
 	// Unggahan beberapa tanggal sudah tersimpan per tanggal.
 	if len(job.Dates) > 1 {
 		w.repository.deleteStored(ctx, []string{job.SourceKey})
 	}
 	return nil
+}
+
+// index memetakan halaman satu tanggal ke penerima, sekali saja: gagal atau
+// tidak cocok pun ditandai sudah dicoba (preview kembali per halaman).
+func (w *FullScanWorker) index(ctx context.Context, scheduleID, documentKey, date string) {
+	if w.indexer != nil && documentKey == peroranganDocumentKey {
+		if err := w.indexer(ctx, scheduleID, documentKey, date); err != nil {
+			log.Printf("full_scan_index schedule=%s date=%s err=%v", scheduleID, date, err)
+		}
+	}
+	w.repository.markScanIndexed(ctx, scheduleID, documentKey, date)
+}
+
+// backfillBatch: halaman yang dibuatkan thumbnail sekali jalan, agar
+// pindaian lama terisi bertahap tanpa memonopoli server.
+const backfillBatch = 40
+
+// backfill melengkapi pindaian yang tersimpan sebelum preview cepat ada
+// (atau yang belum dipetakan): thumbnail halaman dan pemetaan penerima.
+func (w *FullScanWorker) backfill(ctx context.Context) {
+	for ctx.Err() == nil {
+		todo, err := w.repository.scanThumbTodo(ctx, backfillBatch)
+		if err != nil {
+			log.Printf("full_scan_thumb_todo err=%v", err)
+			break
+		}
+		if len(todo) == 0 {
+			break
+		}
+		for _, page := range todo {
+			var thumb []byte
+			if data, err := w.repository.readStored(ctx, page.StorageKey); err == nil {
+				thumb = scanThumbnail(data)
+			}
+			w.repository.saveScanThumb(ctx, page, thumb)
+		}
+		// Unggahan baru didahulukan.
+		select {
+		case <-w.wake:
+			w.Wake()
+			return
+		default:
+		}
+	}
+	dates, err := w.repository.scanIndexTodo(ctx, 10)
+	if err != nil {
+		log.Printf("full_scan_index_todo err=%v", err)
+		return
+	}
+	for _, d := range dates {
+		w.index(ctx, d.ScheduleID, d.DocumentKey, d.Date)
+	}
 }
 
 func (w *FullScanWorker) download(ctx context.Context, storage media.Storage, key, path string) error {
@@ -531,4 +599,173 @@ func putFile(ctx context.Context, storage media.Storage, path, filename string, 
 		return "", 0, fmt.Errorf("store %s: %w", filename, err)
 	}
 	return key, size, nil
+}
+
+// ── Preview cepat ───────────────────────────────────────────────────────
+
+// scanPageRef: satu halaman pindaian tersimpan.
+type scanPageRef struct {
+	ScheduleID  string
+	DocumentKey string
+	Date        string
+	Page        int
+	StorageKey  string
+}
+
+func (r *Repository) scanThumbTodo(ctx context.Context, limit int) ([]scanPageRef, error) {
+	rows, err := r.pool.Query(ctx, `
+		SELECT schedule_id::text, document_key, document_date::text, page_no, storage_key
+		FROM bast_full_scan_pages WHERE NOT thumb_tried
+		ORDER BY schedule_id, document_key, document_date, page_no LIMIT $1`, limit)
+	if err != nil {
+		return nil, fmt.Errorf("full scan thumb todo: %w", err)
+	}
+	defer rows.Close()
+	var out []scanPageRef
+	for rows.Next() {
+		var ref scanPageRef
+		if err := rows.Scan(&ref.ScheduleID, &ref.DocumentKey, &ref.Date, &ref.Page, &ref.StorageKey); err != nil {
+			return nil, err
+		}
+		out = append(out, ref)
+	}
+	return out, rows.Err()
+}
+
+func (r *Repository) saveScanThumb(ctx context.Context, page scanPageRef, thumb []byte) {
+	if _, err := r.pool.Exec(ctx, `
+		UPDATE bast_full_scan_pages SET thumbnail=$5, thumb_tried=true
+		WHERE schedule_id::text=$1 AND document_key=$2 AND document_date=$3::date AND page_no=$4`,
+		page.ScheduleID, page.DocumentKey, page.Date, page.Page, thumb); err != nil {
+		log.Printf("full_scan_thumb_save err=%v", err)
+	}
+}
+
+// scanDateRef: satu tanggal pindaian tersimpan.
+type scanDateRef struct {
+	ScheduleID  string
+	DocumentKey string
+	Date        string
+}
+
+func (r *Repository) scanIndexTodo(ctx context.Context, limit int) ([]scanDateRef, error) {
+	rows, err := r.pool.Query(ctx, `
+		SELECT schedule_id::text, document_key, document_date::text FROM bast_full_scans
+		WHERE NOT pages_indexed AND storage_key IS NOT NULL AND document_key=$1
+		ORDER BY uploaded_at LIMIT $2`, peroranganDocumentKey, limit)
+	if err != nil {
+		return nil, fmt.Errorf("full scan index todo: %w", err)
+	}
+	defer rows.Close()
+	var out []scanDateRef
+	for rows.Next() {
+		var ref scanDateRef
+		if err := rows.Scan(&ref.ScheduleID, &ref.DocumentKey, &ref.Date); err != nil {
+			return nil, err
+		}
+		out = append(out, ref)
+	}
+	return out, rows.Err()
+}
+
+func (r *Repository) markScanIndexed(ctx context.Context, scheduleID, documentKey, date string) {
+	if _, err := r.pool.Exec(ctx, `UPDATE bast_full_scans SET pages_indexed=true WHERE schedule_id::text=$1 AND document_key=$2 AND document_date=$3::date`, scheduleID, documentKey, date); err != nil {
+		log.Printf("full_scan_mark_indexed err=%v", err)
+	}
+}
+
+// setScanPageSlots mencatat nomor bagi pemilik setiap halaman.
+func (r *Repository) setScanPageSlots(ctx context.Context, scheduleID, documentKey, date string, ranges []RenderedRecipientPages) error {
+	tx, err := r.pool.Begin(ctx)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+	if _, err := tx.Exec(ctx, `UPDATE bast_full_scan_pages SET slot_number=NULL WHERE schedule_id::text=$1 AND document_key=$2 AND document_date=$3::date`, scheduleID, documentKey, date); err != nil {
+		return err
+	}
+	for _, pages := range ranges {
+		if _, err := tx.Exec(ctx, `
+			UPDATE bast_full_scan_pages SET slot_number=$4
+			WHERE schedule_id::text=$1 AND document_key=$2 AND document_date=$3::date AND page_no BETWEEN $5 AND $6`,
+			scheduleID, documentKey, date, pages.SlotNumber, pages.PageStart, pages.PageEnd); err != nil {
+			return fmt.Errorf("set full scan page slots: %w", err)
+		}
+	}
+	return tx.Commit(ctx)
+}
+
+// ScanRecipient: halaman satu penerima di pindaian satu tanggal.
+type ScanRecipient struct {
+	SlotNumber int    `json:"slot_number"`
+	FullName   string `json:"full_name"`
+	PageStart  int    `json:"page_start"`
+	PageEnd    int    `json:"page_end"`
+}
+
+// ScanPreview: isi pindaian satu tanggal untuk preview cepat. Recipients
+// kosong bila halamannya belum (atau tidak bisa) dipetakan ke penerima.
+type ScanPreview struct {
+	PageCount  int             `json:"page_count"`
+	Thumbs     []int           `json:"thumbs"`
+	Recipients []ScanRecipient `json:"recipients"`
+}
+
+// scanPreview membaca pemetaan dan thumbnail yang sudah disiapkan pekerja:
+// satu query, tanpa merender apa pun.
+func (r *Repository) scanPreview(ctx context.Context, scheduleID, documentKey, date string, pageCount int) (ScanPreview, error) {
+	preview := ScanPreview{PageCount: pageCount, Thumbs: []int{}, Recipients: []ScanRecipient{}}
+	rows, err := r.pool.Query(ctx, `
+		SELECT p.page_no, p.slot_number, p.thumbnail IS NOT NULL, COALESCE(pe.full_name, '')
+		FROM bast_full_scan_pages p
+		LEFT JOIN distribution_slots ds ON ds.schedule_id=p.schedule_id AND ds.slot_number=p.slot_number
+		LEFT JOIN people pe ON pe.id=ds.recipient_person_id
+		WHERE p.schedule_id::text=$1 AND p.document_key=$2 AND p.document_date=$3::date
+		ORDER BY p.page_no`, scheduleID, documentKey, date)
+	if err != nil {
+		return preview, fmt.Errorf("full scan preview: %w", err)
+	}
+	defer rows.Close()
+	mapped := true
+	for rows.Next() {
+		var page int
+		var slot *int
+		var thumb bool
+		var name string
+		if err := rows.Scan(&page, &slot, &thumb, &name); err != nil {
+			return preview, err
+		}
+		if thumb {
+			preview.Thumbs = append(preview.Thumbs, page)
+		}
+		if slot == nil {
+			mapped = false
+			continue
+		}
+		last := len(preview.Recipients) - 1
+		if last >= 0 && preview.Recipients[last].SlotNumber == *slot && preview.Recipients[last].PageEnd == page-1 {
+			preview.Recipients[last].PageEnd = page
+			continue
+		}
+		preview.Recipients = append(preview.Recipients, ScanRecipient{SlotNumber: *slot, FullName: name, PageStart: page, PageEnd: page})
+	}
+	if err := rows.Err(); err != nil {
+		return preview, err
+	}
+	if !mapped {
+		preview.Recipients = []ScanRecipient{}
+	}
+	return preview, nil
+}
+
+func (r *Repository) scanThumb(ctx context.Context, scheduleID, documentKey, date string, page int) ([]byte, error) {
+	var thumb []byte
+	err := r.pool.QueryRow(ctx, `SELECT thumbnail FROM bast_full_scan_pages WHERE schedule_id::text=$1 AND document_key=$2 AND document_date=$3::date AND page_no=$4`, scheduleID, documentKey, date, page).Scan(&thumb)
+	if errors.Is(err, pgx.ErrNoRows) || (err == nil && thumb == nil) {
+		return nil, ErrNotFound
+	}
+	if err != nil {
+		return nil, fmt.Errorf("full scan thumb: %w", err)
+	}
+	return thumb, nil
 }

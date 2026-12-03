@@ -21,6 +21,8 @@ type BASTFullScanService interface {
 	Delete(context.Context, auth.Principal, string, string, string, auth.RegencyScope, auth.ClientMeta) error
 	Open(context.Context, string, string, string, auth.RegencyScope) (io.ReadCloser, error)
 	Page(context.Context, string, string, string, int, auth.RegencyScope) ([]byte, error)
+	Preview(context.Context, string, string, string, auth.RegencyScope) (bast.ScanPreview, error)
+	Thumb(context.Context, string, string, string, int, auth.RegencyScope) ([]byte, error)
 }
 
 // handleBASTFullScan melayani /api/v1/bast/full-scan
@@ -30,6 +32,8 @@ type BASTFullScanService interface {
 //	GET  print   PDF BA lengkap untuk dicetak (bast.view)
 //	GET  scan    PDF pindaian (bast.view)
 //	GET  page    satu halaman pindaian, &page=N (bast.view)
+//	GET  preview penerima dan halamannya + halaman ber-thumbnail (bast.view)
+//	GET  thumb   JPG kecil satu halaman, &page=N (bast.view)
 //	PUT  scan    unggah multipart: "file" (PDF) atau beberapa "page" (JPG/PNG,
 //	             dijilid jadi satu PDF) (bast.manage); date=all untuk satu PDF
 //	             berisi semua tanggal (BA Perorangan). Dipecah di latar belakang.
@@ -97,6 +101,44 @@ func (h *Handler) handleBASTFullScan(w http.ResponseWriter, r *http.Request, rc 
 			return
 		}
 		writePDF(w, "inline", fmt.Sprintf("pindaian-%s-%s-hal-%d.pdf", document, date, page), bytes.NewReader(pdf))
+	case "preview":
+		if r.Method != http.MethodGet {
+			methodNotAllowed(w, http.MethodGet)
+			return
+		}
+		if !h.authorize(w, r, rc.principal, "bast.view") {
+			return
+		}
+		preview, err := service.Preview(r.Context(), document, scheduleID, date, scope)
+		if err != nil {
+			writeServiceError(w, err)
+			return
+		}
+		writeData(w, http.StatusOK, preview)
+	case "thumb":
+		if r.Method != http.MethodGet {
+			methodNotAllowed(w, http.MethodGet)
+			return
+		}
+		if !h.authorize(w, r, rc.principal, "bast.view") {
+			return
+		}
+		page, err := strconv.Atoi(query.Get("page"))
+		if err != nil || page < 1 {
+			writeFieldError(w, http.StatusBadRequest, "validation_failed", "Nomor halaman tidak valid", map[string]string{"page": "harus angka 1 atau lebih"})
+			return
+		}
+		thumb, err := service.Thumb(r.Context(), document, scheduleID, date, page, scope)
+		if err != nil {
+			writeServiceError(w, err)
+			return
+		}
+		// The URL carries the scan version (v=): a new scan is a new URL, so
+		// the browser keeps each thumbnail for good.
+		w.Header().Set("Content-Type", "image/jpeg")
+		w.Header().Set("Cache-Control", "private, max-age=31536000, immutable")
+		w.Header().Set("Content-Length", strconv.Itoa(len(thumb)))
+		_, _ = w.Write(thumb)
 	default:
 		writeError(w, http.StatusNotFound, "not_found", "Endpoint tidak ditemukan")
 	}

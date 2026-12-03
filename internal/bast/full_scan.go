@@ -525,6 +525,63 @@ func (s *FullScanService) Page(ctx context.Context, documentKey, scheduleID, dat
 	return s.repository.OpenFullScanPage(ctx, strings.TrimSpace(scheduleID), key, strings.TrimSpace(date), page, scope)
 }
 
+// scanPreviewReader: repository yang menyimpan preview cepat (pekerja).
+type scanPreviewReader interface {
+	scanPreview(context.Context, string, string, string, int) (ScanPreview, error)
+	scanThumb(context.Context, string, string, string, int) ([]byte, error)
+}
+
+// Preview: penerima dan halamannya beserta halaman yang punya thumbnail,
+// dibaca dari yang disiapkan pekerja (tanpa render). ErrNotFound bila
+// tanggal ini belum punya pindaian.
+func (s *FullScanService) Preview(ctx context.Context, documentKey, scheduleID, date string, scope auth.RegencyScope) (ScanPreview, error) {
+	meta, key, err := s.storedMeta(ctx, documentKey, scheduleID, date, scope)
+	if err != nil {
+		return ScanPreview{}, err
+	}
+	reader, ok := s.repository.(scanPreviewReader)
+	if !ok {
+		return ScanPreview{PageCount: meta.PageCount, Thumbs: []int{}, Recipients: []ScanRecipient{}}, nil
+	}
+	return reader.scanPreview(ctx, strings.TrimSpace(scheduleID), key, strings.TrimSpace(date), meta.PageCount)
+}
+
+// Thumb: JPG kecil satu halaman pindaian. ErrNotFound bila halaman itu tidak
+// punya thumbnail (browser menggambar halamannya).
+func (s *FullScanService) Thumb(ctx context.Context, documentKey, scheduleID, date string, page int, scope auth.RegencyScope) ([]byte, error) {
+	if page < 1 {
+		return nil, ErrInvalidInput
+	}
+	_, key, err := s.storedMeta(ctx, documentKey, scheduleID, date, scope)
+	if err != nil {
+		return nil, err
+	}
+	reader, ok := s.repository.(scanPreviewReader)
+	if !ok {
+		return nil, ErrNotFound
+	}
+	return reader.scanThumb(ctx, strings.TrimSpace(scheduleID), key, strings.TrimSpace(date), page)
+}
+
+// storedMeta: pindaian tersimpan tanggal ini (juga memeriksa akses kabupaten).
+func (s *FullScanService) storedMeta(ctx context.Context, documentKey, scheduleID, date string, scope auth.RegencyScope) (*FullScanMeta, string, error) {
+	if _, ok := s.document(documentKey); !ok || !validWetInput(scheduleID, date) {
+		return nil, "", ErrInvalidInput
+	}
+	key, err := s.scanKey(ctx, documentKey, scheduleID, scope)
+	if err != nil {
+		return nil, "", err
+	}
+	meta, err := s.repository.GetFullScan(ctx, strings.TrimSpace(scheduleID), key, strings.TrimSpace(date), scope)
+	if err != nil {
+		return nil, "", err
+	}
+	if meta == nil {
+		return nil, "", ErrNotFound
+	}
+	return meta, key, nil
+}
+
 // scanKey: BA Serah Terima menyimpan satu pindaian per titik serah, sama
 // seperti tanda tangan basah.
 func (s *FullScanService) scanKey(ctx context.Context, documentKey, scheduleID string, scope auth.RegencyScope) (string, error) {

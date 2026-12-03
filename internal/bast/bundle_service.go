@@ -293,6 +293,57 @@ func (s *BundleService) recipientPagedScan(ctx context.Context, request BundleRe
 	return BundlePreview{}, true, false
 }
 
+// IndexScanPages mencatat nomor bagi pemilik setiap halaman pindaian BA
+// Perorangan satu tanggal, dari tata letak BA yang dicetak. Dijalankan
+// pekerja sekali setelah pindaian tersimpan, sehingga preview tidak perlu
+// merender apa pun. Pindaian yang tidak cocok lagi dengan data dilewati.
+func (s *BundleService) IndexScanPages(ctx context.Context, scheduleID, documentKey, date string) error {
+	if documentKey != peroranganDocumentKey {
+		return nil
+	}
+	repository, ok := s.repository.(interface {
+		ScheduleProgramRegency(context.Context, string, auth.RegencyScope) (string, string, error)
+		PagedFullScan(context.Context, string, string, string) (pagedFullScan, bool, error)
+		setScanPageSlots(context.Context, string, string, string, []RenderedRecipientPages) error
+	})
+	if !ok {
+		return nil
+	}
+	scope := auth.RegencyScope{Unrestricted: true}
+	programID, regencyID, err := repository.ScheduleProgramRegency(ctx, scheduleID, scope)
+	if err != nil {
+		return err
+	}
+	scan, paged, err := repository.PagedFullScan(ctx, scheduleID, documentKey, date)
+	if err != nil || !paged {
+		return err
+	}
+	request := normalizedBundleRequest(BundleRequest{ProgramID: programID, RegencyID: regencyID, LocalDate: date})
+	sources, err := s.loadFingerprintSources(ctx, programID, regencyID, scope)
+	if err != nil {
+		return err
+	}
+	fingerprint, err := s.dateFingerprint(ctx, request, scope, sources)
+	if err != nil {
+		return err
+	}
+	if scan.Code != shortFingerprint(fingerprint) {
+		return nil
+	}
+	documents, _, _, err := s.prepareDocuments(ctx, auth.Principal{}, request, scope, auth.ClientMeta{}, false)
+	if err != nil {
+		return err
+	}
+	rendered, _, err := s.render(ctx, programID, regencyID, date, documents)
+	if err != nil {
+		return err
+	}
+	if rendered.PageCount != scan.PageCount {
+		return nil
+	}
+	return repository.setScanPageSlots(ctx, scheduleID, documentKey, date, rendered.Recipients)
+}
+
 // ScheduleDates: tanggal BA Perorangan jadwal yang punya penerima, urut,
 // untuk satu PDF pindaian berisi semua tanggal.
 func (s *BundleService) ScheduleDates(ctx context.Context, scheduleID string, scope auth.RegencyScope) ([]string, error) {

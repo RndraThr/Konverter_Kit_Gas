@@ -42,3 +42,16 @@ export function fullScanPath(scheduleID: string, document: string, date: string,
 
 /** BA yang mendukung pindai lengkap (sama dengan server). */
 export const fullScanDocuments = new Set(['dp3', 'rekap-harian', 'closing-titik-serah', 'closing-kabupaten', 'servis-berkala', 'tkdn', 'ba-perorangan', 'gas-elpiji', 'ba-pemeriksaan']);
+
+/** Isi pindaian satu tanggal yang disiapkan server saat dipecah (tanpa render saat dibuka). */
+export type ScanPreview = {
+  page_count: number;
+  /** Halaman yang punya thumbnail JPG; halaman lain digambar browser. */
+  thumbs: number[];
+  /** Kosong bila halaman belum (atau tidak bisa) dipetakan ke penerima. */
+  recipients: { slot_number: number; full_name: string; page_start: number; page_end: number }[];
+};
+
+/** Thumbnail satu halaman. version (waktu unggah) membuat pindaian baru beralamat baru, jadi browser boleh menyimpannya selamanya. */
+export const scanThumbPath = (scheduleID: string, document: string, date: string, page: number, version: string) =>
+  `${fullScanPath(scheduleID, document, date, 'thumb')}&page=${page}&v=${encodeURIComponent(version)}`;
