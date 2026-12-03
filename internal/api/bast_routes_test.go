@@ -236,3 +236,15 @@ func TestBASTBrandingReadableByFieldRoles(t *testing.T) {
 		t.Fatalf("patch: status=%d", rec.Code)
 	}
 }
+
+func TestBASTIndividualPreviewCanAskForTheDigitalVersion(t *testing.T) {
+	secret := []byte("01234567890123456789012345678901")
+	manager := &fakeAuthService{principal: auth.Principal{UserID: "admin"}, allowedPermissions: map[string]bool{"bast.view": true}}
+	service := &fakeBASTService{preview: bast.BundlePreview{PDF: []byte("%PDF-digital"), Filename: "BA.pdf"}}
+	req := authenticatedRequest(http.MethodPost, "/api/v1/bast/individual/bundles/preview", `{"program_id":"p","regency_id":"r","local_date":"2024-12-10","digital":true}`, secret)
+	rec := httptest.NewRecorder()
+	NewHandler(Dependencies{Auth: manager, BAST: service, SessionSecret: secret}).ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK || !service.request.Digital {
+		t.Fatalf("status=%d request=%+v body=%s", rec.Code, service.request, rec.Body.String())
+	}
+}

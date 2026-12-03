@@ -55,6 +55,9 @@ type BundleRequest struct {
 	// (which carries the slot number for display) as is, and unknown fields
 	// are rejected.
 	SlotNumber int `json:"slot_number,omitempty"`
+	// Digital: preview the BA made by the system (digital signatures) even
+	// when a matching full scan exists, which is otherwise shown instead.
+	Digital bool `json:"digital,omitempty"`
 }
 
 type BundlePreview struct {

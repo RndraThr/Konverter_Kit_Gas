@@ -1,5 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { CalendarDays, CloudUpload, Download, FileCheck2, FolderOpen, Signature, TriangleAlert, Users } from 'lucide-react';
+import { CalendarDays, CloudUpload, Download, FileCheck2, FileText, FolderOpen, ScanLine, Signature, TriangleAlert, Users } from 'lucide-react';
 import { useState } from 'react';
 import { toast } from 'sonner';
 import { DataState } from '@/components/DataState';
@@ -11,7 +11,7 @@ import { ApiError, apiBlobRequest, apiRequest } from '@/lib/api';
 import { useCan } from '@/lib/permissions';
 import type { ProgramType } from '../programs/types';
 import { PdfPreview } from './PdfPreview';
-import { ScanGallery } from './ScanGallery';
+import { ScanPdfViewer } from './ScanPdfViewer';
 import { FullScanCard, useFullScanStatus } from './FullScanBar';
 import { SignatureSettingsPanel } from './SignatureSettingsPanel';
 import { WetSignatureHint } from './WetSignatureBar';
@@ -34,6 +34,8 @@ export function BAIndividualPanel({ programID, regencyID, regencyName, programTy
   const [showRecipients, setShowRecipients] = useState(false);
   const [showSignatures, setShowSignatures] = useState(false);
   const [syncError, setSyncError] = useState('');
+  // Pindaian or the BA made by the system; null = the default for the date.
+  const [view, setView] = useState<'scan' | 'digital' | null>(null);
 
   const datesKey = ['bast', 'individual', 'dates', programID, regencyID];
   const dates = useQuery({
@@ -66,10 +68,15 @@ export function BAIndividualPanel({ programID, regencyID, regencyName, programTy
   // PDF tanggal utuh (bisa ratusan halaman) tidak dimuat sama sekali. Tunggu
   // status pindaian dulu agar PDF besar tidak terlanjur diminta.
   const scanKnown = !scheduleID || !fullScanQuery.isPending;
+  // A date with a scan shows the scan by default (the signed document); the
+  // digital BA is made only when asked. A scan of older content shows the
+  // digital BA first, the old scan on request.
+  const hasScan = Boolean(scheduleID && fullScan?.scan && fullScan.scan.page_count > 0);
+  const shown = hasScan ? view ?? (fullScanReady ? 'scan' : 'digital') : 'digital';
   const preview = useQuery({
-    queryKey: ['bast', 'individual', 'preview', programID, regencyID, selectedDate, dates.dataUpdatedAt],
-    queryFn: () => apiBlobRequest('/api/v1/bast/individual/bundles/preview', { method: 'POST', body: JSON.stringify(request(selectedDate)) }),
-    enabled: programType === 'farmer' && selectedDate !== '' && canPreview && scanKnown && !fullScanReady,
+    queryKey: ['bast', 'individual', 'preview', programID, regencyID, selectedDate, dates.dataUpdatedAt, hasScan],
+    queryFn: () => apiBlobRequest('/api/v1/bast/individual/bundles/preview', { method: 'POST', body: JSON.stringify({ ...request(selectedDate), ...(hasScan ? { digital: true } : {}) }) }),
+    enabled: programType === 'farmer' && selectedDate !== '' && canPreview && scanKnown && shown === 'digital',
   });
   const fullScanBlocked = Boolean(fullScan?.scan && !fullScan.scan.valid);
 
@@ -122,7 +129,7 @@ export function BAIndividualPanel({ programID, regencyID, regencyName, programTy
           aria-pressed={item.local_date === selectedDate}
           className="flex min-h-16 w-full items-center justify-between gap-3 rounded-lg border px-3 py-2 text-left transition-colors hover:bg-muted aria-pressed:border-primary aria-pressed:bg-primary/5"
           key={item.local_date}
-          onClick={() => { setChosenDate(item.local_date); setShowRecipients(false); }}
+          onClick={() => { setChosenDate(item.local_date); setShowRecipients(false); setView(null); }}
           type="button"
         >
           <span><strong className="block text-sm">{formatLocalDate(item.local_date)}</strong><span className="text-xs text-muted-foreground">{item.recipient_count} penerima</span>{item.revision_slots?.length ? <span className="block text-xs font-medium text-destructive">{item.revision_slots.length} masih revisi pusat</span> : null}</span>
@@ -161,9 +168,16 @@ export function BAIndividualPanel({ programID, regencyID, regencyName, programTy
           {ready && scheduleID && !emptied && <div className="flex flex-wrap gap-2">
             <Button variant="ghost" onClick={() => setShowSignatures((value) => !value)}><Signature />{showSignatures ? 'Tutup penandatangan' : 'Penandatangan'}</Button>
           </div>}
-          {canPreview && (fullScanReady && scheduleID && fullScan?.scan
-            ? <ScanGallery scheduleID={scheduleID} document="ba-perorangan" date={selectedDate} label="BA Perorangan" version={fullScan.scan.uploaded_at} />
-            : <PdfPreview blob={preview.data} isPending={preview.isPending} isError={preview.isError} label="BA Perorangan" />)}
+          {canPreview && hasScan && <div className="flex flex-wrap items-center gap-2" role="group" aria-label="Versi preview">
+            <Button size="sm" variant={shown === 'scan' ? 'default' : 'outline'} aria-pressed={shown === 'scan'} onClick={() => setView('scan')}><ScanLine aria-hidden="true" />{fullScanReady ? 'Pindaian' : 'Pindaian (lama)'}</Button>
+            <Button size="sm" variant={shown === 'digital' ? 'default' : 'outline'} aria-pressed={shown === 'digital'} onClick={() => setView('digital')}><FileText aria-hidden="true" />Digital</Button>
+            <span className="text-xs text-muted-foreground">{shown === 'scan'
+              ? (fullScanReady ? 'Dokumen bertanda tangan basah yang diunggah.' : 'Pindaian lama: data sudah berubah sejak dipindai.')
+              : 'BA dibuat sistem dari data terbaru (tanda tangan digital); bisa beberapa saat untuk banyak penerima.'}</span>
+          </div>}
+          {canPreview && (shown === 'scan' && scheduleID && fullScan?.scan
+            ? <ScanPdfViewer scheduleID={scheduleID} document="ba-perorangan" date={selectedDate} label="BA Perorangan" version={fullScan.scan.uploaded_at} pageCount={fullScan.scan.page_count} />
+            : <PdfPreview blob={preview.data} isPending={preview.isPending || !scanKnown} isError={preview.isError} label="BA Perorangan" />)}
           {ready && !emptied && <Button className="justify-start" onClick={() => setShowRecipients((value) => !value)} variant="ghost"><Users />{showRecipients ? 'Sembunyikan penerima' : `Lihat ${selected?.recipient_count ?? 0} penerima`}</Button>}
         </CardContent>
       </Card>

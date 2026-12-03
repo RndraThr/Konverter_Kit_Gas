@@ -114,3 +114,25 @@ test('keeps the fisherman variant explicitly unavailable', () => {
   expect(screen.getByText('BA Perorangan Nelayan belum tersedia')).toBeVisible();
   expect(apiRequest).not.toHaveBeenCalled();
 });
+
+test('a date with a matching scan shows the scan; the digital BA is made only when asked', async () => {
+  const base = vi.mocked(apiRequest).getMockImplementation()!;
+  vi.mocked(apiRequest).mockImplementation(async (path, init) => {
+    if (path.startsWith('/api/v1/bast/full-scan/preview')) return { data: { page_count: 2, thumbs: [], recipients: [] } };
+    if (path.startsWith('/api/v1/bast/full-scan')) return { data: { supported: true, code: 'C', page_count: 2, multi_date: true, scan: { uploaded_at: '2024-12-11T01:00:00Z', page_count: 2, valid: true } } };
+    return base(path, init);
+  });
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  render(<QueryClientProvider client={client}><PermissionsProvider permissions={['bast.view']}>
+    <BAIndividualPanel programID="program-1" regencyID="regency-1" regencyName="Wajo" programType="farmer" scheduleID="schedule-1" />
+  </PermissionsProvider></QueryClientProvider>);
+
+  expect(await screen.findByRole('button', { name: 'Pindaian', pressed: true })).toBeVisible();
+  expect(await screen.findByText('1 / 2')).toBeVisible();
+  const previews = () => vi.mocked(apiBlobRequest).mock.calls.filter(([path]) => String(path).includes('/bundles/preview'));
+  expect(previews()).toHaveLength(0);
+
+  await userEvent.click(screen.getByRole('button', { name: 'Digital' }));
+  await waitFor(() => expect(previews()).toHaveLength(1));
+  expect(JSON.parse(previews()[0][1]!.body as string)).toMatchObject({ local_date: '2024-12-10', digital: true });
+});
