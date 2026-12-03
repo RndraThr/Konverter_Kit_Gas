@@ -129,6 +129,9 @@ func run(ctx context.Context, cfg config.Config) error {
 		return fmt.Errorf("load application timezone: %w", err)
 	}
 	bastRepository := bast.NewRepository(pool)
+	bastRepository.SetScanStorage(mediaStorage)
+	fullScanWorker := bast.NewFullScanWorker(bastRepository)
+	go fullScanWorker.Run(ctx)
 	finalReportRepository := finalreport.NewRepository(pool)
 	finalReportService := finalreport.NewService(finalReportRepository, programService, mediaStorage, finalreporttemplate.PPTX)
 	bastService := bast.NewBundleService(bastRepository, mediaStorage, applicationLocation)
@@ -225,14 +228,14 @@ func run(ctx context.Context, cfg config.Config) error {
 		}),
 		BASTOverview: bastRepository,
 		BASTHandover: bast.NewHandoverService(bastRepository),
-		BASTFullScan: bast.NewFullScanService(bastRepository, map[string]bast.FullScanDocument{
+		BASTFullScan: bastFullScanService(fullScanWorker, bastRepository, map[string]bast.FullScanDocument{
 			"dp3":                 {Preview: bastDP3Service.Preview, Code: bast.WetPageCode(bastDP3Service)},
 			"rekap-harian":        {Preview: bastDailyRecapService.Preview, Code: bast.WetPageCode(bastDailyRecapService)},
 			"closing-titik-serah": {Preview: bastClosingService.Preview, Code: bast.WetPageCode(bastClosingService)},
 			"closing-kabupaten":   {Preview: bastClosingKabupatenService.Preview, Code: bast.WetPageCode(bastClosingKabupatenService)},
 			"servis-berkala":      {Preview: bastServisBerkalaService.Preview, Code: bast.WetPageCode(bastServisBerkalaService)},
 			"tkdn":                {Preview: bastTKDNService.Preview, Code: bast.WetPageCode(bastTKDNService)},
-			"ba-perorangan":       {Preview: bastService.SchedulePreview, Code: bastService.ScheduleFingerprint},
+			"ba-perorangan":       {Preview: bastService.SchedulePreview, Code: bastService.ScheduleFingerprint, Dates: bastService.ScheduleDates},
 			"gas-elpiji":          {Preview: bastGasElpijiService.SignaturePreview, Code: bast.WetPageCode(bast.PreviewFunc(bastGasElpijiService.SignaturePreview))},
 			"ba-pemeriksaan":      {Preview: bastPemeriksaanService.SignaturePreview, Code: bast.WetPageCode(bast.PreviewFunc(bastPemeriksaanService.SignaturePreview))},
 		}),
@@ -304,6 +307,13 @@ func run(ctx context.Context, cfg config.Config) error {
 		}
 		return nil
 	}
+}
+
+// bastFullScanService: unggahan pindaian membangunkan pekerja pemecahnya.
+func bastFullScanService(worker *bast.FullScanWorker, repository *bast.Repository, documents map[string]bast.FullScanDocument) *bast.FullScanService {
+	service := bast.NewFullScanService(repository, documents)
+	service.SetWorker(worker.Wake)
+	return service
 }
 
 func startMediaMoveWorker(ctx context.Context, repository distribution.MediaMoveRepository, storage media.Storage) bool {

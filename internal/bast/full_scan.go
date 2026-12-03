@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"strings"
 	"time"
 
@@ -36,15 +37,17 @@ var fullScanDocuments = map[string]bool{
 	"ba-perorangan": true, "gas-elpiji": true, "ba-pemeriksaan": true,
 }
 
-// MaxFullScanBytes membatasi PDF pindaian satu BA.
-const MaxFullScanBytes = 30 << 20
+// MaxFullScanBytes membatasi PDF pindaian satu unggahan. PDF disimpan di
+// penyimpanan berkas dan dipecah per halaman di latar belakang, jadi pindaian
+// asli ratusan halaman tidak perlu dikecilkan.
+const MaxFullScanBytes = 500 << 20
 
 var (
 	// ErrFullScanRequired: pindaian lengkap BA ini dibuat untuk isi lama;
 	// perlu dipindai ulang atau dihapus sebelum finalisasi.
 	ErrFullScanRequired = errors.New("full document scan does not match the document")
 	// ErrFullScanInvalid: berkas bukan PDF yang dapat dibaca atau terlalu besar.
-	ErrFullScanInvalid = errors.New("full document scan must be a readable PDF up to 30 MB")
+	ErrFullScanInvalid = errors.New("full document scan must be a readable PDF up to 500 MB")
 )
 
 // FullScanPageError: jumlah halaman pindaian tidak sama dengan BA yang dicetak.
@@ -159,12 +162,18 @@ type FullScanMeta struct {
 func (r *Repository) ResolveFullScan(ctx context.Context, scheduleID, documentKey, date string) (bool, []byte, string, error) {
 	var pdf []byte
 	var code string
-	err := r.pool.QueryRow(ctx, `SELECT pdf, content_code FROM bast_full_scans WHERE schedule_id::text=$1 AND document_key=$2 AND document_date=$3::date`, scheduleID, documentKey, date).Scan(&pdf, &code)
+	var storageKey *string
+	err := r.pool.QueryRow(ctx, `SELECT pdf, content_code, storage_key FROM bast_full_scans WHERE schedule_id::text=$1 AND document_key=$2 AND document_date=$3::date`, scheduleID, documentKey, date).Scan(&pdf, &code, &storageKey)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return false, nil, "", nil
 	}
 	if err != nil {
 		return false, nil, "", fmt.Errorf("resolve full scan: %w", err)
+	}
+	if pdf == nil && storageKey != nil {
+		if pdf, err = r.readStored(ctx, *storageKey); err != nil {
+			return false, nil, "", err
+		}
 	}
 	return true, pdf, code, nil
 }
@@ -185,20 +194,58 @@ func (r *Repository) GetFullScan(ctx context.Context, scheduleID, documentKey, d
 	return &meta, nil
 }
 
-func (r *Repository) OpenFullScan(ctx context.Context, scheduleID, documentKey, date string, scope auth.RegencyScope) ([]byte, error) {
+func (r *Repository) OpenFullScan(ctx context.Context, scheduleID, documentKey, date string, scope auth.RegencyScope) (io.ReadCloser, error) {
 	var pdf []byte
+	var storageKey *string
 	err := r.pool.QueryRow(ctx, `
-		SELECT s.pdf FROM bast_full_scans s
+		SELECT s.pdf, s.storage_key FROM bast_full_scans s
 		JOIN program_schedules ps ON ps.id = s.schedule_id
 		WHERE s.schedule_id::text=$1 AND s.document_key=$2 AND s.document_date=$3::date AND ($4 OR ps.regency_id::text = ANY($5))
-	`, scheduleID, documentKey, date, scope.Unrestricted, scope.RegencyIDs).Scan(&pdf)
+	`, scheduleID, documentKey, date, scope.Unrestricted, scope.RegencyIDs).Scan(&pdf, &storageKey)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, ErrNotFound
 	}
 	if err != nil {
 		return nil, fmt.Errorf("open full scan: %w", err)
 	}
-	return pdf, nil
+	if pdf == nil && storageKey != nil {
+		storage, err := r.scanStorage()
+		if err != nil {
+			return nil, err
+		}
+		return storage.Open(ctx, *storageKey)
+	}
+	return io.NopCloser(bytes.NewReader(pdf)), nil
+}
+
+// OpenFullScanPage: satu halaman pindaian (dari berkas halaman, atau dipotong
+// dari pindaian lama di database).
+func (r *Repository) OpenFullScanPage(ctx context.Context, scheduleID, documentKey, date string, page int, scope auth.RegencyScope) ([]byte, error) {
+	var pdf []byte
+	var pageKey *string
+	err := r.pool.QueryRow(ctx, `
+		SELECT s.pdf, p.storage_key FROM bast_full_scans s
+		JOIN program_schedules ps ON ps.id = s.schedule_id
+		LEFT JOIN bast_full_scan_pages p ON p.schedule_id=s.schedule_id AND p.document_key=s.document_key AND p.document_date=s.document_date AND p.page_no=$6
+		WHERE s.schedule_id::text=$1 AND s.document_key=$2 AND s.document_date=$3::date AND ($4 OR ps.regency_id::text = ANY($5))
+	`, scheduleID, documentKey, date, scope.Unrestricted, scope.RegencyIDs, page).Scan(&pdf, &pageKey)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil, ErrNotFound
+	}
+	if err != nil {
+		return nil, fmt.Errorf("open full scan page: %w", err)
+	}
+	if pageKey != nil {
+		return r.readStored(ctx, *pageKey)
+	}
+	if pdf == nil {
+		return nil, ErrNotFound
+	}
+	count, err := pdfPageCount(pdf)
+	if err != nil || page < 1 || page > count {
+		return nil, ErrNotFound
+	}
+	return pdfPages(pdf, page, page)
 }
 
 func (r *Repository) PutFullScan(ctx context.Context, actor auth.Principal, scheduleID, documentKey, date, code string, pageCount int, pdf []byte, scope auth.RegencyScope, meta auth.ClientMeta) error {
@@ -232,30 +279,47 @@ func (r *Repository) DeleteFullScan(ctx context.Context, actor auth.Principal, s
 	if err := lockSchedule(ctx, tx, scheduleID, scope); err != nil {
 		return err
 	}
+	stored, err := storedScanKeys(ctx, tx, scheduleID, documentKey, date)
+	if err != nil {
+		return err
+	}
 	if _, err := tx.Exec(ctx, `DELETE FROM bast_full_scans WHERE schedule_id::text=$1 AND document_key=$2 AND document_date=$3::date`, scheduleID, documentKey, date); err != nil {
 		return fmt.Errorf("delete full scan: %w", err)
 	}
 	if err := audit.Record(ctx, tx, audit.Event{ActorUserID: actor.UserID, Action: "bast.full_scan_deleted", ResourceType: "bast_full_scan", ResourceID: scheduleID, Metadata: map[string]any{"document_key": documentKey, "document_date": date}, IPAddress: meta.IPAddress, UserAgent: meta.UserAgent}); err != nil {
 		return err
 	}
-	return tx.Commit(ctx)
+	if err := tx.Commit(ctx); err != nil {
+		return err
+	}
+	r.deleteStored(ctx, stored)
+	return nil
 }
 
 // ── Service ─────────────────────────────────────────────────────────────
 
 type fullScanRepository interface {
 	GetFullScan(context.Context, string, string, string, auth.RegencyScope) (*FullScanMeta, error)
-	OpenFullScan(context.Context, string, string, string, auth.RegencyScope) ([]byte, error)
-	PutFullScan(context.Context, auth.Principal, string, string, string, string, int, []byte, auth.RegencyScope, auth.ClientMeta) error
+	OpenFullScan(context.Context, string, string, string, auth.RegencyScope) (io.ReadCloser, error)
+	OpenFullScanPage(context.Context, string, string, string, int, auth.RegencyScope) ([]byte, error)
 	DeleteFullScan(context.Context, auth.Principal, string, string, string, auth.RegencyScope, auth.ClientMeta) error
+	StoreFullScanSource(context.Context, string, string, io.Reader) (string, error)
+	CreateFullScanJob(context.Context, auth.Principal, fullScanJob, int64, auth.RegencyScope, auth.ClientMeta) (string, error)
+	FullScanProgress(context.Context, string, string, string) (*FullScanProgress, error)
 }
 
 // FullScanDocument adalah satu BA yang mendukung pindai lengkap: Preview
-// merender BA lengkap (yang dicetak), Code mengembalikan kode isinya.
+// merender BA lengkap (yang dicetak), Code mengembalikan kode isinya. Dates
+// (opsional) adalah tanggal BA berurutan, untuk satu PDF berisi semua
+// tanggal (BA Perorangan).
 type FullScanDocument struct {
 	Preview func(ctx context.Context, scheduleID, date string, scope auth.RegencyScope) (AggregatePreview, error)
 	Code    func(ctx context.Context, scheduleID, date string, scope auth.RegencyScope) (string, error)
+	Dates   func(ctx context.Context, scheduleID string, scope auth.RegencyScope) ([]string, error)
 }
+
+// AllDates: unggahan satu PDF untuk semua tanggal BA, urut seperti dicetak.
+const AllDates = "all"
 
 // WetPageCode adalah Code untuk BA yang mendukung tanda tangan basah: kode
 // isi dari halaman tanda tangannya.
@@ -277,23 +341,39 @@ type FullScanStatus struct {
 	// PageCount: jumlah halaman BA yang dicetak (pindaian harus sama).
 	PageCount int           `json:"page_count,omitempty"`
 	Scan      *FullScanView `json:"scan,omitempty"`
+	// Processing: unggahan yang sedang dipecah (atau gagal dipecah).
+	Processing *FullScanProgress `json:"processing,omitempty"`
+	// MultiDate: BA ini bisa diunggah satu PDF untuk semua tanggal.
+	MultiDate bool `json:"multi_date,omitempty"`
 }
 
 // FullScanView: Valid false berarti isi BA berubah setelah dipindai.
 type FullScanView struct {
 	UploadedAt time.Time `json:"uploaded_at"`
 	PageCount  int       `json:"page_count"`
+	ByteSize   int       `json:"byte_size"`
 	Valid      bool      `json:"valid"`
+}
+
+// FullScanUpload adalah satu PDF pindaian yang diunggah.
+type FullScanUpload struct {
+	Filename string
+	Size     int64
+	Source   io.ReadSeeker
 }
 
 type FullScanService struct {
 	repository fullScanRepository
 	documents  map[string]FullScanDocument
+	wake       func()
 }
 
 func NewFullScanService(repository fullScanRepository, documents map[string]FullScanDocument) *FullScanService {
 	return &FullScanService{repository: repository, documents: documents}
 }
+
+// SetWorker: unggahan baru membangunkan pekerja pemecah pindaian.
+func (s *FullScanService) SetWorker(wake func()) { s.wake = wake }
 
 func (s *FullScanService) document(documentKey string) (FullScanDocument, bool) {
 	document, ok := s.documents[documentKey]
@@ -319,7 +399,7 @@ func (s *FullScanService) Status(ctx context.Context, documentKey, scheduleID, d
 		return FullScanStatus{}, ErrInvalidInput
 	}
 	scheduleID, date = strings.TrimSpace(scheduleID), strings.TrimSpace(date)
-	status := FullScanStatus{Supported: true}
+	status := FullScanStatus{Supported: true, MultiDate: document.Dates != nil}
 	if code, err := document.Code(ctx, scheduleID, date, scope); err == nil {
 		status.Code = code
 	}
@@ -335,42 +415,80 @@ func (s *FullScanService) Status(ctx context.Context, documentKey, scheduleID, d
 		return FullScanStatus{}, err
 	}
 	if meta != nil {
-		status.Scan = &FullScanView{UploadedAt: meta.UploadedAt, PageCount: meta.PageCount, Valid: status.Code != "" && meta.ContentCode == status.Code}
+		status.Scan = &FullScanView{UploadedAt: meta.UploadedAt, PageCount: meta.PageCount, ByteSize: meta.ByteSize, Valid: status.Code != "" && meta.ContentCode == status.Code}
+	}
+	if status.Processing, err = s.repository.FullScanProgress(ctx, scheduleID, key, date); err != nil {
+		return FullScanStatus{}, err
 	}
 	return status, nil
 }
 
 // Upload menyimpan PDF pindaian bila jumlah halamannya sama dengan BA yang
-// dicetak, dengan kode isi BA saat ini.
-func (s *FullScanService) Upload(ctx context.Context, actor auth.Principal, documentKey, scheduleID, date string, pdf []byte, scope auth.RegencyScope, meta auth.ClientMeta) error {
+// dicetak (date "all": jumlah semua tanggal), lalu pekerja latar belakang
+// memecahnya per tanggal dan per halaman.
+func (s *FullScanService) Upload(ctx context.Context, actor auth.Principal, documentKey, scheduleID, date string, upload FullScanUpload, scope auth.RegencyScope, meta auth.ClientMeta) error {
 	document, ok := s.document(documentKey)
-	if !ok || !validWetInput(scheduleID, date) {
+	date = strings.TrimSpace(date)
+	allDates := date == AllDates
+	if !ok || (allDates && document.Dates == nil) || (!allDates && !validWetInput(scheduleID, date)) || strings.TrimSpace(scheduleID) == "" {
 		return ErrInvalidInput
 	}
-	if len(pdf) == 0 || len(pdf) > MaxFullScanBytes {
+	if upload.Source == nil || upload.Size <= 0 || upload.Size > MaxFullScanBytes {
 		return ErrFullScanInvalid
 	}
-	got, err := pdfPageCount(pdf)
-	if err != nil {
+	got, err := pdfapi.PageCount(upload.Source, nil)
+	if err != nil || got < 1 {
+		return ErrFullScanInvalid
+	}
+	scheduleID = strings.TrimSpace(scheduleID)
+	dates := []string{date}
+	if allDates {
+		if dates, err = document.Dates(ctx, scheduleID, scope); err != nil {
+			return err
+		}
+		if len(dates) == 0 {
+			return ErrNoRecipients
+		}
+	}
+	job := fullScanJob{ScheduleID: scheduleID, Dates: dates, TotalPages: got}
+	want := 0
+	for _, day := range dates {
+		preview, err := document.Preview(withSystemRender(ctx), scheduleID, day, scope)
+		if err != nil {
+			return err
+		}
+		code, err := document.Code(ctx, scheduleID, day, scope)
+		if err != nil {
+			return err
+		}
+		pages := preview.PageCount
+		if pages < 1 {
+			pages = got
+		}
+		want += pages
+		job.DatePages = append(job.DatePages, pages)
+		job.Codes = append(job.Codes, code)
+	}
+	if got != want {
+		return &FullScanPageError{Want: want, Got: got}
+	}
+	if job.DocumentKey, err = s.scanKey(ctx, documentKey, scheduleID, scope); err != nil {
 		return err
 	}
-	scheduleID, date = strings.TrimSpace(scheduleID), strings.TrimSpace(date)
-	preview, err := document.Preview(withSystemRender(ctx), scheduleID, date, scope)
-	if err != nil {
+	if _, err := upload.Source.Seek(0, io.SeekStart); err != nil {
 		return err
 	}
-	if preview.PageCount > 0 && got != preview.PageCount {
-		return &FullScanPageError{Want: preview.PageCount, Got: got}
-	}
-	code, err := document.Code(ctx, scheduleID, date, scope)
-	if err != nil {
+	filename := "Pindaian " + strings.ReplaceAll(documentKey, "-", " ") + " " + date + ".pdf"
+	if job.SourceKey, err = s.repository.StoreFullScanSource(ctx, scheduleID, filename, upload.Source); err != nil {
 		return err
 	}
-	key, err := s.scanKey(ctx, documentKey, scheduleID, scope)
-	if err != nil {
+	if _, err := s.repository.CreateFullScanJob(ctx, actor, job, upload.Size, scope, meta); err != nil {
 		return err
 	}
-	return s.repository.PutFullScan(ctx, actor, scheduleID, key, date, code, got, pdf, scope, meta)
+	if s.wake != nil {
+		s.wake()
+	}
+	return nil
 }
 
 func (s *FullScanService) Delete(ctx context.Context, actor auth.Principal, documentKey, scheduleID, date string, scope auth.RegencyScope, meta auth.ClientMeta) error {
@@ -384,7 +502,7 @@ func (s *FullScanService) Delete(ctx context.Context, actor auth.Principal, docu
 	return s.repository.DeleteFullScan(ctx, actor, strings.TrimSpace(scheduleID), key, strings.TrimSpace(date), scope, meta)
 }
 
-func (s *FullScanService) Open(ctx context.Context, documentKey, scheduleID, date string, scope auth.RegencyScope) ([]byte, error) {
+func (s *FullScanService) Open(ctx context.Context, documentKey, scheduleID, date string, scope auth.RegencyScope) (io.ReadCloser, error) {
 	if _, ok := s.document(documentKey); !ok || !validWetInput(scheduleID, date) {
 		return nil, ErrInvalidInput
 	}
@@ -393,6 +511,18 @@ func (s *FullScanService) Open(ctx context.Context, documentKey, scheduleID, dat
 		return nil, err
 	}
 	return s.repository.OpenFullScan(ctx, strings.TrimSpace(scheduleID), key, strings.TrimSpace(date), scope)
+}
+
+// Page: satu halaman pindaian, untuk preview halaman demi halaman.
+func (s *FullScanService) Page(ctx context.Context, documentKey, scheduleID, date string, page int, scope auth.RegencyScope) ([]byte, error) {
+	if _, ok := s.document(documentKey); !ok || !validWetInput(scheduleID, date) || page < 1 {
+		return nil, ErrInvalidInput
+	}
+	key, err := s.scanKey(ctx, documentKey, scheduleID, scope)
+	if err != nil {
+		return nil, err
+	}
+	return s.repository.OpenFullScanPage(ctx, strings.TrimSpace(scheduleID), key, strings.TrimSpace(date), page, scope)
 }
 
 // scanKey: BA Serah Terima menyimpan satu pindaian per titik serah, sama
