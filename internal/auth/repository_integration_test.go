@@ -194,6 +194,67 @@ func TestIntegrationRepositoryPersistsExpiresAndDeletesSession(t *testing.T) {
 	}
 }
 
+func TestIntegrationRepositoryRenewsRememberedSessionInUse(t *testing.T) {
+	pool := integrationPool(t)
+	repository := NewRepository(pool)
+	ctx := context.Background()
+
+	const email = "repository-renew@konkit.test"
+	_, _ = pool.Exec(ctx, "DELETE FROM users WHERE lower(email) = lower($1)", email)
+	t.Cleanup(func() {
+		_, _ = pool.Exec(context.Background(), "DELETE FROM users WHERE lower(email) = lower($1)", email)
+	})
+	if err := repository.CreateSuperAdmin(ctx, "renew.admin", email, "encoded-password-hash"); err != nil {
+		t.Fatal(err)
+	}
+	user, err := repository.FindUserByIdentity(ctx, email)
+	if err != nil {
+		t.Fatal(err)
+	}
+	const day = 24 * time.Hour
+	ttl, short := 30*day, 12*time.Hour
+	expiresAt := func(hash []byte) time.Time {
+		var at time.Time
+		if err := pool.QueryRow(ctx, "SELECT expires_at FROM sessions WHERE token_hash = $1", hash).Scan(&at); err != nil {
+			t.Fatal(err)
+		}
+		return at
+	}
+	created := time.Now().UTC().Truncate(time.Second)
+
+	// A remembered session 29 days old, one day left: renewed for 30 days.
+	remembered := []byte("remembered-session-hash-32-bytes")
+	if err := repository.CreateSession(ctx, user.ID, remembered, created.Add(ttl), ClientMeta{}); err != nil {
+		t.Fatal(err)
+	}
+	now := created.Add(29 * day)
+	if err := repository.RenewSession(ctx, remembered, now, ttl, short); err != nil {
+		t.Fatal(err)
+	}
+	if got := expiresAt(remembered); !got.Equal(now.Add(ttl)) {
+		t.Fatalf("remembered expires_at = %v, want %v", got, now.Add(ttl))
+	}
+	// Used again the same day: not written again.
+	if err := repository.RenewSession(ctx, remembered, now.Add(time.Hour), ttl, short); err != nil {
+		t.Fatal(err)
+	}
+	if got := expiresAt(remembered); !got.Equal(now.Add(ttl)) {
+		t.Fatalf("renewed twice: %v", got)
+	}
+
+	// A short browser session keeps its end.
+	shortHash := []byte("short-browser-session-hash-32byt")
+	if err := repository.CreateSession(ctx, user.ID, shortHash, created.Add(short), ClientMeta{}); err != nil {
+		t.Fatal(err)
+	}
+	if err := repository.RenewSession(ctx, shortHash, created.Add(time.Hour), ttl, short); err != nil {
+		t.Fatal(err)
+	}
+	if got := expiresAt(shortHash); !got.Equal(created.Add(short)) {
+		t.Fatalf("short session expires_at = %v", got)
+	}
+}
+
 func TestIntegrationAdministrationMigrationCreatesFoundation(t *testing.T) {
 	pool := integrationPool(t)
 	ctx := context.Background()

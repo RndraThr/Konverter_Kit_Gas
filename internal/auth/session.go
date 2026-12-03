@@ -80,12 +80,30 @@ func (s *Service) Login(ctx context.Context, identity, password string, remember
 	return token.raw, nil
 }
 
+// sessionRenewer renews a "remember me" session that is still in use.
+type sessionRenewer interface {
+	RenewSession(ctx context.Context, tokenHash []byte, now time.Time, ttl, shortTTL time.Duration) error
+}
+
 func (s *Service) Authenticate(ctx context.Context, rawToken string) (Principal, error) {
 	hash, err := hashSessionToken(rawToken)
 	if err != nil {
 		return Principal{}, ErrSessionNotFound
 	}
-	return s.store.PrincipalForSession(ctx, hash, s.now())
+	now := s.now()
+	principal, err := s.store.PrincipalForSession(ctx, hash, now)
+	if err != nil {
+		return Principal{}, err
+	}
+	// A remembered session (the field app) does not run out while it is used:
+	// a phone offline for days must not land on the login page, which needs
+	// internet. Renewal is at most once a day per session.
+	if renewer, ok := s.store.(sessionRenewer); ok && s.rememberTTL > s.sessionTTL {
+		if err := renewer.RenewSession(ctx, hash, now, s.rememberTTL, s.sessionTTL); err != nil {
+			return Principal{}, err
+		}
+	}
+	return principal, nil
 }
 
 func (s *Service) Logout(ctx context.Context, rawToken string) error {

@@ -269,6 +269,20 @@ func (r *Repository) PrincipalForSession(ctx context.Context, tokenHash []byte, 
 	return r.PrincipalForUser(ctx, userID)
 }
 
+// RenewSession moves the end of a remembered session (one that lived longer
+// than shortTTL) to now+ttl once less than ttl minus a day is left.
+func (r *Repository) RenewSession(ctx context.Context, tokenHash []byte, now time.Time, ttl, shortTTL time.Duration) error {
+	if _, err := r.pool.Exec(ctx, `
+		UPDATE sessions SET expires_at = $2::timestamptz + $3::interval
+		WHERE token_hash = $1
+		  AND expires_at - created_at > $4::interval
+		  AND expires_at < $2::timestamptz + $3::interval - interval '1 day'
+	`, tokenHash, now, fmt.Sprintf("%d seconds", int64(ttl.Seconds())), fmt.Sprintf("%d seconds", int64(shortTTL.Seconds()))); err != nil {
+		return fmt.Errorf("renew session: %w", err)
+	}
+	return nil
+}
+
 func (r *Repository) DeleteSession(ctx context.Context, tokenHash []byte) error {
 	if _, err := r.pool.Exec(ctx, "DELETE FROM sessions WHERE token_hash = $1", tokenHash); err != nil {
 		return fmt.Errorf("delete session: %w", err)
