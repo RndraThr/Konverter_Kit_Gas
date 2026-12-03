@@ -56,11 +56,12 @@ const shownDays = (days: PhaseDay[], hidden: Layer[]) => days.filter((d) => !hid
 const label = (day: string, pattern: string) => format(parseISO(day), pattern, { locale: localeId });
 // The sheet is always drawn in its own light colors, also in dark mode, so it reads like the Excel file.
 const cell = 'border border-neutral-300';
+// Zona 1 in yellow and Zona 2 in green, so the two tables are told apart at a glance.
 const zoneTones = [
-  { rows: 'bg-[#FFF2CC]', total: 'bg-[#FFC000]' },
-  { rows: 'bg-[#E2EFDA]', total: 'bg-[#92D050]' },
+  { head: 'bg-[#FFD966]', sub: 'bg-[#FFE699]', days: 'bg-[#FFF2CC]', rows: 'bg-[#FFF2CC]', total: 'bg-[#FFC000]' },
+  { head: 'bg-[#A9D08E]', sub: 'bg-[#C6E0B4]', days: 'bg-[#E2EFDA]', rows: 'bg-[#E2EFDA]', total: 'bg-[#92D050]' },
 ];
-/** A kabupaten whose schedule is over: the whole row in green. */
+/** A kabupaten whose field work is done: its date cells in green. */
 const doneTone = 'bg-emerald-200';
 
 /** A row's days with a single-row drag applied (the live preview, then the result). */
@@ -396,16 +397,16 @@ export function CalendarPanel({ overview, canManage }: { overview: Overview; can
           const tone = zoneTones[zoneIndex % zoneTones.length];
           return <Fragment key={group.zone}>
             <thead>
-              <tr><th colSpan={fixed + dates.length} className={cn(cell, 'bg-[#A9D08E] py-2 text-center text-base font-bold tracking-wide')}>{group.zone.toUpperCase()}</th></tr>
-              <tr className="bg-[#C6E0B4]">
-                <th rowSpan={2} className={cn(cell, 'sticky left-0 z-20 w-9 bg-[#C6E0B4] px-1 text-sm')}>No.</th>
+              <tr><th colSpan={fixed + dates.length} className={cn(cell, tone.head, 'py-2 text-center text-base font-bold tracking-wide')}>{group.zone.toUpperCase()}</th></tr>
+              <tr className={tone.sub}>
+                <th rowSpan={2} className={cn(cell, 'sticky left-0 z-20 w-9 px-1 text-sm', tone.sub)}>No.</th>
                 <th rowSpan={2} className={cn(cell, 'px-2 text-left text-sm')}>Provinsi</th>
-                <th rowSpan={2} className={cn(cell, 'sticky left-9 z-20 min-w-40 bg-[#C6E0B4] px-2 text-left text-sm')}>Kab/Kota</th>
+                <th rowSpan={2} className={cn(cell, 'sticky left-9 z-20 min-w-40 px-2 text-left text-sm', tone.sub)}>Kab/Kota</th>
                 <th rowSpan={2} className={cn(cell, 'px-2 text-right text-sm')}>Target</th>
                 <th rowSpan={2} className={cn(cell, 'px-2 text-left text-sm')}>Lead</th>
                 {months.map((m) => <th key={m.label} colSpan={m.count} className={cn(cell, 'px-2 py-0.5 text-center text-sm font-bold capitalize')}>{m.label}</th>)}
               </tr>
-              <tr className="bg-[#E2EFDA]">
+              <tr className={tone.days}>
                 {dates.map((day) => <th key={day} onClick={() => toggleRakornas(day)}
                   className={cn(cell, 'h-6 w-7 min-w-7 text-center font-semibold tabular-nums', weekend(day) && 'text-red-600', rakornasDays.includes(day) && rakornasStyle.cell,
                     day === today && 'shadow-[inset_0_-3px_0_#2563eb]', tool === 'rakornas' && canManage && 'cursor-pointer hover:bg-[#7030A0]/30')}
@@ -420,9 +421,10 @@ export function CalendarPanel({ overview, canManage }: { overview: Overview; can
                 const numbers = dayNumbers(days);
                 const changed = draft[row.schedule_id] !== undefined;
                 const done = finishedOn[row.schedule_id];
-                const rowTone = done ? doneTone : tone.rows;
+                const rowTone = tone.rows;
+                // Numbered top to bottom as shown, finished ones first.
                 return <tr key={row.schedule_id} className={rowTone} data-done={done ? 'true' : undefined}>
-                  <td className={cn(cell, 'sticky left-0 z-5 px-1 text-center tabular-nums', rowTone)}>{row.sheet_no || i + 1}</td>
+                  <td className={cn(cell, 'sticky left-0 z-5 px-1 text-center tabular-nums', rowTone)}>{i + 1}</td>
                   <td className={cn(cell, 'px-2 whitespace-nowrap')}>{row.province_name}</td>
                   <td className={cn(cell, 'sticky left-9 z-5 px-2 whitespace-nowrap font-medium', rowTone)}>
                     {row.regency_name}{changed ? <span className="ml-1 text-blue-600" title="Belum disimpan">●</span> : null}

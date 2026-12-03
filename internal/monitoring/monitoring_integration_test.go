@@ -163,12 +163,14 @@ func TestCalendarSetsPhasesAndToday(t *testing.T) {
 	if row.Quota != 10 || row.Completed != 1 || row.Pending != 1 || row.Approved != 0 {
 		t.Fatalf("numbers = %+v", row)
 	}
-	// Below target: not finished. With a target of 1 the one completion finishes it.
+	// Below target: not finished. With a target of 1 the one recipient with
+	// every required photo finishes it.
 	if row.FinishedAt != nil {
 		t.Fatalf("finished below target at %v", row.FinishedAt)
 	}
 	_, err = pool.Exec(ctx, `UPDATE program_schedules SET slot_quota = 1 WHERE id = $1`, f.scheduleID)
 	must(t, err)
+	service.finished = finishedCache{} // the answer is reused for a minute
 	reached, err := service.Overview(ctx, f.programID, "2026-11-21", all)
 	must(t, err)
 	if reached.Rows[0].FinishedAt == nil {
