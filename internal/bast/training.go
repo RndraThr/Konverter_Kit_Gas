@@ -108,33 +108,21 @@ func (r *Repository) ListTrainingParticipants(ctx context.Context, scheduleID, l
 }
 
 // renderActivityParticipantRow menulis satu peserta: nomor, nama, pekerjaan,
-// telepon, alamat, dan tanda tangan. Teks dibungkus utuh (tanpa dipotong) dan
-// tinggi baris mengikuti sel dengan baris terbanyak.
+// telepon, alamat, dan tanda tangan. Teks dibungkus utuh (tanpa dipotong),
+// tinggi baris mengikuti sel dengan baris terbanyak, dan isi tiap sel rata
+// tengah mendatar maupun tegak.
 func renderActivityParticipantRow(pdf *fpdf.Fpdf, number int, participant ActivityParticipant, lines [][]string, height float64) {
 	x, y := marginMM, pdf.GetY()
 	for _, width := range activityColumnWidths {
 		pdf.Rect(x, y, width, height, "")
 		x += width
 	}
-	pdf.SetFont(activityFont, "B", activityTableHeadPt)
-	numberLeft := marginMM + (activityColumnWidths[0]-pdf.GetStringWidth("No."))/2
-	pdf.SetFont(activityFont, "", activityTableBodyPt)
-	pdf.Text(numberLeft, textBaseline(y+0.4, 4.6, activityTableBodyPt), fmt.Sprintf("%d", number))
-
 	pdf.SetFont(activityFont, "", participantTextPt)
+	writeCentered(pdf, marginMM, y, activityColumnWidths[0], height, []string{fmt.Sprintf("%d", number)})
 	x = marginMM + activityColumnWidths[0]
-	// Teks mulai dari kiri atas sel, baris pertama sejajar nomor urut; kolom
-	// Pekerjaan dan No. Telepon rata tengah atas.
-	firstBaseline := textBaseline(y+0.4, 4.6, activityTableBodyPt)
 	for i, cell := range lines {
 		width := activityColumnWidths[i+1]
-		for j, line := range cell {
-			left := x + participantPadMM
-			if i == participantOccupationColumn || i == participantPhoneColumn {
-				left = x + (width-pdf.GetStringWidth(line))/2
-			}
-			pdf.Text(left, firstBaseline+float64(j)*participantLineMM, line)
-		}
+		writeCentered(pdf, x, y, width, height, cell)
 		x += width
 	}
 	signatureWidth := activityColumnWidths[len(activityColumnWidths)-1]
@@ -142,11 +130,15 @@ func renderActivityParticipantRow(pdf *fpdf.Fpdf, number int, participant Activi
 	pdf.SetXY(marginMM, y+height)
 }
 
-const (
-	// Indeks sel teks peserta yang rata tengah: Pekerjaan dan No. Telepon.
-	participantOccupationColumn = 1
-	participantPhoneColumn      = 2
+// writeCentered menulis baris-baris teks di tengah sel (mendatar dan tegak).
+func writeCentered(pdf *fpdf.Fpdf, x, y, width, height float64, lines []string) {
+	top := y + (height-float64(len(lines))*participantLineMM)/2
+	for j, line := range lines {
+		pdf.Text(x+(width-pdf.GetStringWidth(line))/2, textBaseline(top+float64(j)*participantLineMM, participantLineMM, participantTextPt), line)
+	}
+}
 
+const (
 	// Isi tabel sama dengan ukuran nomor urut (10 pt).
 	participantTextPt = activityTableBodyPt
 	participantLineMM = 4.2
