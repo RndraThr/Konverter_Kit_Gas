@@ -237,3 +237,32 @@ func TestGasElpijiSupportsFullScan(t *testing.T) {
 		t.Fatal("gas elpiji should support pindai lengkap")
 	}
 }
+
+func TestFullScanStatusDoesNotRenderTheBAWhenTheScanMatches(t *testing.T) {
+	code, renders := "AAAA1111", 0
+	repo := &fullScanRepositoryStub{}
+	service := NewFullScanService(repo, map[string]FullScanDocument{"dp3": {
+		Preview: func(context.Context, string, string, auth.RegencyScope) (AggregatePreview, error) {
+			renders++
+			return AggregatePreview{PageCount: 3}, nil
+		},
+		Code: func(context.Context, string, string, auth.RegencyScope) (string, error) { return code, nil },
+	}})
+	ctx, scope := context.Background(), auth.RegencyScope{Unrestricted: true}
+	if err := service.Upload(ctx, auth.Principal{}, "dp3", "schedule-1", "2026-11-05", scanUpload(pdfWithPages(t, 3)), scope, auth.ClientMeta{}); err != nil {
+		t.Fatal(err)
+	}
+	renders = 0
+	status, err := service.Status(ctx, "dp3", "schedule-1", "2026-11-05", scope)
+	if err != nil || status.PageCount != 3 || status.Scan == nil || !status.Scan.Valid {
+		t.Fatalf("status=%+v err=%v", status, err)
+	}
+	if renders != 0 {
+		t.Fatalf("BA rendered %d times for a matching scan", renders)
+	}
+	// Changed after the scan: the page count to print again comes from the BA.
+	code = "BBBB2222"
+	if status, _ := service.Status(ctx, "dp3", "schedule-1", "2026-11-05", scope); status.PageCount != 3 || renders != 1 {
+		t.Fatalf("status=%+v renders=%d", status, renders)
+	}
+}
