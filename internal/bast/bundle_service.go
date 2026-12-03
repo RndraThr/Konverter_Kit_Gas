@@ -116,6 +116,9 @@ func (s *BundleService) ListRecipients(ctx context.Context, programID, regencyID
 
 func (s *BundleService) PreviewBundle(ctx context.Context, request BundleRequest, scope auth.RegencyScope) (BundlePreview, error) {
 	request = normalizedBundleRequest(request)
+	if request.Digital {
+		ctx = withSystemRender(ctx)
+	}
 	if request.SlotID != "" {
 		// A slot's BA belongs to the day its distribution was completed, which
 		// can differ from the distribution date set in POS Dokumen.
