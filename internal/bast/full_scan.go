@@ -403,9 +403,6 @@ func (s *FullScanService) Status(ctx context.Context, documentKey, scheduleID, d
 	if code, err := document.Code(ctx, scheduleID, date, scope); err == nil {
 		status.Code = code
 	}
-	if preview, err := document.Preview(withSystemRender(ctx), scheduleID, date, scope); err == nil {
-		status.PageCount = preview.PageCount
-	}
 	key, err := s.scanKey(ctx, documentKey, scheduleID, scope)
 	if err != nil {
 		return FullScanStatus{}, err
@@ -416,6 +413,14 @@ func (s *FullScanService) Status(ctx context.Context, documentKey, scheduleID, d
 	}
 	if meta != nil {
 		status.Scan = &FullScanView{UploadedAt: meta.UploadedAt, PageCount: meta.PageCount, ByteSize: meta.ByteSize, Valid: status.Code != "" && meta.ContentCode == status.Code}
+	}
+	// A matching scan has the printed BA's page count already: rendering the
+	// BA again (hundreds of recipients for BA Perorangan) only to count its
+	// pages made opening the preview wait seconds.
+	if status.Scan != nil && status.Scan.Valid {
+		status.PageCount = meta.PageCount
+	} else if preview, err := document.Preview(withSystemRender(ctx), scheduleID, date, scope); err == nil {
+		status.PageCount = preview.PageCount
 	}
 	if status.Processing, err = s.repository.FullScanProgress(ctx, scheduleID, key, date); err != nil {
 		return FullScanStatus{}, err
