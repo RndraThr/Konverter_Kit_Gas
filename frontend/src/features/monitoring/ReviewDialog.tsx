@@ -1,5 +1,5 @@
 import { useMutation, useQueryClient } from '@tanstack/react-query';
-import { Check, CheckCheck, ChevronLeft, ChevronRight, CircleCheck, Copy, Flag, ImageOff, MapPin, Pencil, RotateCcw, SkipForward, Trash2 } from 'lucide-react';
+import { Check, CheckCheck, ChevronLeft, ChevronRight, CircleCheck, Copy, Flag, ImageOff, MapPin, Pencil, SkipForward, Trash2 } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState, type DragEvent, type ReactNode } from 'react';
 import { toast } from 'sonner';
 import { Button } from '@/components/ui/button';
@@ -174,7 +174,6 @@ export function ReviewDialog({ scheduleId, slot, onClose, onNext, onStep }: {
   const zoom = useRef<ZoomHandle>(null);
   const [flags, setFlags] = useState<Record<string, string>>({});
   const [note, setNote] = useState('');
-  const [confirming, setConfirming] = useState(false);
   const rotation = useRotateFile(scheduleId);
   const reasons = useQuickReasons().data;
   const [picker, setPicker] = usePicker();
@@ -185,7 +184,7 @@ export function ReviewDialog({ scheduleId, slot, onClose, onNext, onStep }: {
   const [dragId, setDragId] = useState<string | null>(null);
   const [overId, setOverId] = useState<string | null>(null);
 
-  useEffect(() => { setIndex(0); setFlags({}); setNote(''); setConfirming(false); setPicker(null); setConfirmAll(false); setRemoving(false); setDragId(null); setOverId(null); }, [slot, scheduleId, setPicker]);
+  useEffect(() => { setIndex(0); setFlags({}); setNote(''); setPicker(null); setConfirmAll(false); setRemoving(false); setDragId(null); setOverId(null); }, [slot, scheduleId, setPicker]);
 
   const data = detail.data;
   const photos = useMemo(() => (data ? photosOf(data) : []), [data]);
@@ -249,7 +248,7 @@ export function ReviewDialog({ scheduleId, slot, onClose, onNext, onStep }: {
     },
     onSuccess: (result) => {
       const count = flagged.length;
-      setFlags({}); setNote(''); setConfirming(false);
+      setFlags({}); setNote('');
       queryClient.setQueryData(slotKey(scheduleId, slot!), result);
       void queryClient.invalidateQueries({ queryKey: monitoringKey });
       toast.success(`${count} item dikirim untuk revisi`);
@@ -383,7 +382,7 @@ export function ReviewDialog({ scheduleId, slot, onClose, onNext, onStep }: {
       else if (key === 'r') hold.down(event.repeat);
       else if (key === '?') setHelp(true);
       else if (key === 'Delete' && canRemove) setRemoving(true);
-      else if (key === 'Enter' && event.shiftKey && canReview && flagged.length > 0 && !busy) { if (confirming) revise.mutate(); else setConfirming(true); }
+      else if (key === 'Enter' && event.shiftKey && canReview && flagged.length > 0 && !busy) revise.mutate();
       else if (key === 'a' && event.shiftKey) { if (!event.repeat && canReview && fresh.length > 0 && !busy) approve.mutate(fresh.map((p) => p.id)); }
       else if (key === 'a' && canApproveCurrent && !busy) approve.mutate([current.id]);
       else return;
@@ -570,20 +569,17 @@ export function ReviewDialog({ scheduleId, slot, onClose, onNext, onStep }: {
             {canReview ? <div className="space-y-2 border-t p-3">
               {flagged.length > 0 ? <Input value={note} onChange={(e) => setNote(e.target.value)} maxLength={300} placeholder="Catatan revisi (opsional)" aria-label="Catatan revisi" /> : null}
               {confirmAll ? <ApproveAllConfirm count={fresh.length} what="foto baru" busy={busy} onCancel={() => setConfirmAll(false)} onConfirm={() => approve.mutate(fresh.map((p) => p.id))} />
-              : confirming ? <div className="space-y-2 rounded-lg bg-destructive/5 p-2.5 text-xs">
-                <p>{s.status === 'completed' && flagged.some((id) => id !== 'ba')
+              : <>
+              {flagged.length > 0 ? <p className="text-xs text-muted-foreground">{s.status === 'completed' && flagged.some((id) => id !== 'ba')
                   ? <>Nomor bagi tetap selesai, jadi BA tetap bisa dicetak. Foto yang ditandai diganti dan data dibetulkan langsung, tanpa diselesaikan ulang. </>
-                  : null}Petugas dan leader kabupaten mendapat notifikasi untuk memperbaiki {flagged.length} item.</p>
-                <div className="flex gap-2">
-                  <Button variant="outline" size="sm" className="flex-1" onClick={() => setConfirming(false)} disabled={busy}>Batal</Button>
-                  <Button variant="destructive" size="sm" className="flex-1" onClick={() => revise.mutate()} disabled={busy}><RotateCcw />Kirim revisi <kbd className="ml-1 text-[10px] opacity-60">Shift+Enter</kbd></Button>
-                </div>
-              </div> : <div className="flex gap-2">
-                <Button variant="outline" className="flex-1" disabled={busy || flagged.length === 0} onClick={() => setConfirming(true)}><Flag />Kirim revisi{flagged.length ? ` (${flagged.length})` : ''}</Button>
+                  : null}Petugas dan leader kabupaten mendapat notifikasi untuk memperbaiki {flagged.length} item.</p> : null}
+              <div className="flex gap-2">
+                <Button variant="outline" className="flex-1" disabled={busy || flagged.length === 0} onClick={() => revise.mutate()}><Flag />Kirim revisi{flagged.length ? ` (${flagged.length})` : ''} <kbd className="ml-1 text-[10px] opacity-60">Shift+Enter</kbd></Button>
                 <Button className="flex-1" disabled={busy || fresh.length === 0} onClick={() => setConfirmAll(true)} title="Pintasan: Shift + A">
                   <CheckCheck />{fresh.length ? `Setujui ${fresh.length} foto baru` : 'Semua sudah dicek'}
                 </Button>
-              </div>}
+              </div>
+              </>}
               {fresh.length === 0 && flagged.length === 0 ? <Button variant="ghost" size="sm" className="w-full" onClick={() => slot !== null && onNext(slot)}><SkipForward />Pelanggan berikutnya yang ada foto baru</Button> : null}
               <p className="text-center text-[11px] text-muted-foreground">← → foto · Shift+← → pelanggan · Q/E putar · R revisi · tahan R data · A setujui · ? bantuan</p>
             </div> : <div className="border-t p-3">

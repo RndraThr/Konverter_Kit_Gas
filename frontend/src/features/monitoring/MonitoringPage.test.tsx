@@ -163,13 +163,33 @@ test('day numbers count each phase separately and dates move across months', () 
   expect(addDays('2026-11-30', 2)).toBe('2026-12-02');
 });
 
-test('opens on a rolling month: 3 days back and 27 days ahead', async () => {
+test('a kabupaten whose schedule is over moves to the top of its zone in green, earliest finished first', async () => {
+  const today = todayWIB();
+  const saved = overview.rows;
+  overview.rows = [
+    row({ schedule_id: 's1', regency_name: 'KAB. BERJALAN', days: [{ day: addDays(today, 2), phase: 'distribusi' }] }),
+    row({ schedule_id: 's2', regency_name: 'KAB. SELESAI KEDUA', days: [{ day: addDays(today, -2), phase: 'penutupan' }] }),
+    row({ schedule_id: 's3', regency_name: 'KAB. SELESAI PERTAMA', days: [{ day: addDays(today, -5), phase: 'penutupan' }] }),
+  ];
+  try {
+    renderPage('/monitoring-distribusi?tab=jadwal');
+    const table = (await screen.findAllByRole('table'))[0];
+    const names = Array.from(table.querySelectorAll('tbody tr td:nth-child(3)')).map((td) => td.textContent ?? '').filter((t) => t.startsWith('KAB.'));
+    expect(names).toEqual(['KAB. SELESAI PERTAMASelesai', 'KAB. SELESAI KEDUASelesai', 'KAB. BERJALAN']);
+    expect(table.querySelectorAll('tr[data-done="true"]')).toHaveLength(2);
+  } finally {
+    overview.rows = saved;
+  }
+});
+
+test('opens on the whole schedule range; the month view rolls 3 days back and 27 days ahead', async () => {
   renderPage('/monitoring-distribusi?tab=jadwal');
   await screen.findAllByRole('table');
+  expect(screen.getByRole('radio', { name: 'Jadwal' })).toHaveAttribute('aria-checked', 'true');
+  await userEvent.click(screen.getByRole('radio', { name: 'Bulan' }));
   const today = todayWIB();
   const show = (day: string) => format(parseISO(day), 'd MMM', { locale: id });
   expect(screen.getByRole('button', { name: 'Pilih tanggal mulai' })).toHaveTextContent(`${show(addDays(today, -3))} – ${show(addDays(today, 27))}`);
-  expect(screen.getByRole('radio', { name: 'Bulan' })).toHaveAttribute('aria-checked', 'true');
   // Each month header plus 31 day columns.
   const dayHeaders = screen.getAllByRole('table')[0].querySelectorAll('thead tr:nth-child(3) th');
   expect(dayHeaders).toHaveLength(31);
@@ -185,6 +205,25 @@ test('blocks move, stretch and shift like bars on the sheet', () => {
   expect(moveRange(days, '2026-11-21', '2026-11-23', 1)).toEqual({ '2026-11-20': 'material', '2026-11-22': 'material', '2026-11-24': 'distribusi' });
   expect(clearRange(days, '2026-11-21', '2026-11-23')).toEqual({ '2026-11-20': 'material', '2026-11-24': 'distribusi' });
   expect(shiftAll(days, -1)).toEqual({ '2026-11-19': 'material', '2026-11-20': 'material', '2026-11-22': 'distribusi', '2026-11-23': 'distribusi' });
+});
+
+test('the central team edits the quick reasons for everyone', async () => {
+  const calls = renderPage('/monitoring-distribusi');
+  await userEvent.click(await screen.findByRole('button', { name: 'Alasan cepat' }));
+  const dialog = await screen.findByRole('dialog');
+  expect(await within(dialog).findByDisplayValue('Foto buram / gelap')).toBeVisible();
+  await userEvent.type(within(dialog).getByRole('textbox', { name: 'Tambah alasan Semua foto' }), 'Foto miring{Enter}');
+  await userEvent.click(within(dialog).getByRole('button', { name: 'Hapus Salah ketik' }));
+  await userEvent.click(within(dialog).getByRole('button', { name: 'Simpan' }));
+  await waitFor(() => expect(calls.some((c) => c.path === '/api/v1/monitoring/reasons' && c.init?.method === 'PUT')).toBe(true));
+  const body = JSON.parse(calls.find((c) => c.init?.method === 'PUT')!.init!.body as string);
+  expect(body).toMatchObject({ photo: ['Foto buram / gelap', 'Foto miring'], data: [], by_slot: { ktp: ['Bukan orang yang bersangkutan'] } });
+});
+
+test('only the central team managers see the quick reason editor', async () => {
+  renderPage('/monitoring-distribusi', ['monitoring.view', 'monitoring.review']);
+  expect(await screen.findByText('KAB. MALANG')).toBeVisible();
+  expect(screen.queryByRole('button', { name: 'Alasan cepat' })).toBeNull();
 });
 
 test('zoom keeps the point under the cursor in place', () => {
@@ -245,10 +284,9 @@ test('checks photos one by one, sends a marked photo back, then approves every n
   expect(within(dialog).getByRole('button', { name: 'Foto buram / gelap' })).toHaveAttribute('aria-pressed', 'true');
   await userEvent.type(within(dialog).getByRole('textbox', { name: 'Alasan revisi foto' }), '; KTP terpotong');
   expect(within(dialog).getByRole('button', { name: 'Semua sudah dicek' })).toBeDisabled();
-  await userEvent.click(within(dialog).getByRole('button', { name: /Kirim revisi \(1\)/ }));
-  // A completed recipient stays completed: the marks are fixed in place.
+  // A completed recipient stays completed: the marks are fixed in place. One click sends it, no second confirmation.
   expect(within(dialog).getByText(/Nomor bagi tetap selesai/)).toBeVisible();
-  await userEvent.click(within(dialog).getByRole('button', { name: /^Kirim revisi Shift\+Enter$/ }));
+  await userEvent.click(within(dialog).getByRole('button', { name: /Kirim revisi \(1\)/ }));
   await waitFor(() => expect(calls.some((c) => c.path === '/api/v1/monitoring/slots/7/revision?schedule_id=s1')).toBe(true));
   expect(JSON.parse(calls.find((c) => c.path.includes('/revision'))!.init!.body as string)).toEqual({ flags: [{ media_id: 'ktp-7', reason: 'Foto buram / gelap; KTP terpotong' }], note: '' });
 
@@ -501,7 +539,6 @@ test('checks the activity photos of a kabupaten: approves one, sends one back', 
   await userEvent.click(within(dialog).getByRole('checkbox', { name: /Tandai salah/ }));
   await userEvent.type(within(dialog).getByRole('textbox', { name: 'Alasan revisi foto' }), 'Bukan rakor');
   await userEvent.click(within(dialog).getByRole('button', { name: /Kirim revisi \(1\)/ }));
-  await userEvent.click(within(dialog).getByRole('button', { name: /^Kirim revisi$/ }));
   await waitFor(() => expect(calls.some((c) => c.path === '/api/v1/monitoring/activities/revision')).toBe(true));
   expect(JSON.parse(calls.find((c) => c.path === '/api/v1/monitoring/activities/revision')!.init!.body as string))
     .toEqual({ schedule_id: 's1', activity_type: 'rakor', flags: [{ media_id: 'rk2', reason: 'Bukan rakor' }], note: '' });

@@ -33,14 +33,19 @@ export function useQueue(scheduleId: string) {
 }
 
 /** Ready-made revision reasons, the same list as in the app. */
-export type QuickReasons = { by_slot: Record<string, string[]>; photo: string[]; data: string[] };
+export type QuickReasons = { by_slot: Record<string, string[]>; photo: string[]; data: string[]; slot_labels?: Record<string, string> };
+export const reasonsKey = [...monitoringKey, 'reasons'] as const;
 export function useQuickReasons() {
   return useQuery({
-    queryKey: [...monitoringKey, 'reasons'],
+    queryKey: reasonsKey,
     queryFn: () => apiRequest<DataResponse<QuickReasons>>('/api/v1/monitoring/reasons').then((r) => r.data),
     staleTime: Infinity,
   });
 }
+
+/** Replaces the quick reasons for everyone (monitoring.manage). */
+export const saveQuickReasons = (reasons: QuickReasons) =>
+  apiRequest<DataResponse<QuickReasons>>('/api/v1/monitoring/reasons', { method: 'PUT', body: JSON.stringify(reasons) }).then((r) => r.data);
 
 export function useSlotDetail(scheduleId: string, slot: number | null) {
   return useQuery({
