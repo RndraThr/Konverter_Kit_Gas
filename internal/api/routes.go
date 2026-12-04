@@ -681,6 +681,8 @@ func writeServiceError(w http.ResponseWriter, err error) {
 		writeError(w, http.StatusConflict, "extra_slot_has_media", "Hapus foto di slot ini terlebih dahulu")
 	case errors.Is(err, distribution.ErrCopySameSlot):
 		writeError(w, http.StatusConflict, "copy_same_slot", "Foto sudah ada di slot ini")
+	case errors.Is(err, distribution.ErrMoveSwapNotInTarget):
+		writeError(w, http.StatusConflict, "swap_not_in_target", "Foto yang ditukar tidak ada di slot tujuan")
 	case errors.Is(err, distribution.ErrCopyOtherRecipient):
 		writeError(w, http.StatusConflict, "copy_other_recipient", "Foto hanya bisa disalin dalam penerima yang sama")
 	case errors.Is(err, distribution.ErrReplaceNotFlagged):

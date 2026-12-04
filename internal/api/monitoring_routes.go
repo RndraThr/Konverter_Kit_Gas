@@ -53,6 +53,7 @@ type MonitoringService interface {
 //	POST slots/{n}/revision?schedule_id=   reject photos and tell the field (monitoring.review)
 //	POST slots/{n}/data?schedule_id=       correct one recipient field directly (monitoring.review)
 //	POST slots/{n}/media-copy?schedule_id= copy a photo to another slot of the recipient (admin, super admin)
+//	POST slots/{n}/media-move?schedule_id= move a photo to another slot of the recipient; swap_with_media_id swaps with a photo of a full slot (admin, super admin)
 //	POST slots/{n}/media-remove, media-restore  remove a photo or put it back (admin, super admin)
 //	GET  activities?program_id=            activity photo counts per kabupaten and type
 //	GET  activities/album?schedule_id=&activity_type=   one album with its checks
@@ -245,9 +246,9 @@ func (h *Handler) handleMonitoring(w http.ResponseWriter, r *http.Request, rc re
 			}
 			result, err := service.EditData(r.Context(), rc.principal, scheduleID, number, input, scope, clientMeta(r))
 			writeMonitoringResult(w, result, err)
-		case (action == monitoring.MediaCopy || action == monitoring.MediaRemove || action == monitoring.MediaRestore) && r.Method == http.MethodPost:
+		case (action == monitoring.MediaCopy || action == monitoring.MediaMove || action == monitoring.MediaRemove || action == monitoring.MediaRestore) && r.Method == http.MethodPost:
 			if !rc.principal.IsAdmin() {
-				writeError(w, http.StatusForbidden, "forbidden", "Hanya admin dan super admin yang dapat menyalin atau menghapus foto")
+				writeError(w, http.StatusForbidden, "forbidden", "Hanya admin dan super admin yang dapat menyalin, memindahkan atau menghapus foto")
 				return
 			}
 			var input monitoring.MediaActionInput
