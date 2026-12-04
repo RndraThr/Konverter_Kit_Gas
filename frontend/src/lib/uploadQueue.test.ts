@@ -197,3 +197,31 @@ test('never shows or uploads files of another account on a shared device', async
   expect(queue.getSnapshot().map((job) => job.file.name)).toEqual(['a.jpg']);
   await vi.waitFor(() => expect(uploadRequest).toHaveBeenCalledTimes(2));
 });
+
+test('a photo the phone emptied is not sent; the officer is asked to take it again', async () => {
+  const queue = await freshQueue();
+  // An iPhone camera file whose temporary copy the system already deleted.
+  const emptied = new File([], 'image.jpg', { type: 'image/jpeg' });
+  queue.enqueue({ target: slot, label: 'Slot', fields: [['source', 'camera']], file: emptied });
+  await vi.waitFor(() => expect(queue.getSnapshot()[0]?.status).toBe('error'));
+  const [job] = queue.getSnapshot();
+  expect(job.errorMessage).toMatch(/ambil ulang/);
+  expect(job.autoRetry).toBe(false);
+  expect(uploadRequest).not.toHaveBeenCalled();
+});
+
+test('a queued photo is kept as the page own copy, so a retry later still sends it', async () => {
+  let reads = 0;
+  vi.mocked(uploadRequest).mockImplementation(() => new Promise(() => undefined));
+  const queue = await freshQueue();
+  const original = photo('kamera.jpg');
+  // The original stops being readable after it was copied once (as iOS does).
+  const fragile = Object.assign(original, {
+    arrayBuffer: () => (reads++ === 0 ? Blob.prototype.arrayBuffer.call(original) : Promise.reject(new DOMException('gone', 'NotReadableError'))),
+  });
+  queue.enqueue({ target: slot, label: 'Slot', fields: [['source', 'camera']], file: fragile });
+  await vi.waitFor(() => expect(queue.getSnapshot()[0]?.file).not.toBe(fragile));
+  const kept = queue.getSnapshot()[0].file;
+  expect(kept.name).toBe('kamera.jpg');
+  expect(new Uint8Array(await kept.arrayBuffer()).slice(0, 4)).toEqual(JPEG_START);
+});
