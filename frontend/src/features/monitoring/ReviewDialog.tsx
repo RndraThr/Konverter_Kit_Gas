@@ -1,5 +1,5 @@
 import { useMutation, useQueryClient } from '@tanstack/react-query';
-import { Check, CheckCheck, ChevronLeft, ChevronRight, CircleCheck, Copy, Flag, ImageOff, MapPin, Pencil, SkipForward, Trash2 } from 'lucide-react';
+import { ArrowLeftRight, Check, CheckCheck, ChevronLeft, ChevronRight, CircleCheck, Flag, ImageOff, MapPin, Pencil, SkipForward, Trash2 } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState, type DragEvent, type ReactNode } from 'react';
 import { toast } from 'sonner';
 import { Button } from '@/components/ui/button';
@@ -18,6 +18,7 @@ import { stageLabels, stateLabels, type SlotDetail } from './types';
 import { ZoomableImage, type ZoomHandle } from './ZoomableImage';
 import { useRotateFile } from './useRotateFile';
 import { nextOpenIndex } from './nextOpen';
+import { moveTargets, planDrop } from './photoMove';
 
 /** docId: its documentation slot; empty: a slot without a photo; room: it can still take one. */
 type Photo = { id: string; code: string; url: string; video: boolean; label: string; stage: string; docId?: string; empty?: boolean; required?: boolean; room?: boolean; kind?: string; file?: MediaFile & { latitude?: number; longitude?: number } };
@@ -65,6 +66,19 @@ function posGroups(photos: Photo[]): { photo: Photo; i: number }[][] {
 }
 /** Filled out of what is filled or required; nothing for the BA. */
 const posCount = (photos: Photo[]) => photos[0].stage === 'ba' ? '' : `${photos.filter((p) => !p.empty).length}/${photos.filter((p) => !p.empty || p.required).length}`;
+
+/** "Pindah ke…": the move and swap without dragging (touch, keyboard). */
+function MoveMenu({ photo, targets, disabled, onPick }: { photo: Photo; targets: { target: Photo; plan: { swapWith?: string } }[]; disabled: boolean; onPick: (target: Photo) => void }) {
+  if (targets.length === 0) return <span className="text-[11px] text-muted-foreground">Seret foto kecil di bawah ke slot lain untuk memindahkan</span>;
+  return <label className="inline-flex min-w-0 items-center gap-1 text-[11px] text-muted-foreground" title="Atau seret foto kecil di bawah ke slot lain; ke atas foto lain untuk menukar">
+    <ArrowLeftRight className="size-3 shrink-0" />
+    <select aria-label={`Pindah ${photo.label} ke slot lain`} disabled={disabled} value="" className="min-w-0 rounded border bg-background px-1 py-0.5 text-xs"
+      onChange={(e) => { const hit = targets.find(({ target }) => target.id === e.target.value); if (hit) onPick(hit.target); }}>
+      <option value="">Pindah ke…</option>
+      {targets.map(({ target, plan }) => <option key={target.id} value={target.id}>{plan.swapWith ? `Tukar dengan ${target.label}` : `Pindah ke ${target.label}`}</option>)}
+    </select>
+  </label>;
+}
 
 const formatTime = (value?: string | null) => value ? new Date(value).toLocaleString('id-ID', { day: 'numeric', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' }) : '-';
 
@@ -291,7 +305,17 @@ export function ReviewDialog({ scheduleId, slot, onClose, onNext, onStep }: {
     },
     onError: (e) => toast.error(e.message),
   });
-  const busy = approve.isPending || revise.isPending || copy.isPending || remove.isPending || restore.isPending;
+  // Moves a photo to another slot; on a photo of a full slot the two trade places.
+  const move = useMutation({
+    mutationFn: ({ n, source, target, swapWith }: { n: number; source: Photo; target: Photo; swapWith?: string }) =>
+      changeSlotMedia(scheduleId, n, 'move', { media_id: source.id, documentation_slot_id: target.docId, swap_with_media_id: swapWith }),
+    onSuccess: (result, { n, source, target, swapWith }) => {
+      showMedia(n, result, (p) => p.id === source.id);
+      toast.success(swapWith ? `${source.label} ditukar dengan ${target.label}` : `${source.label} dipindah ke ${target.label}`);
+    },
+    onError: (e) => toast.error(e.message),
+  });
+  const busy = approve.isPending || revise.isPending || copy.isPending || move.isPending || remove.isPending || restore.isPending;
   const s = data?.slot;
   // Data still flagged from an earlier revision (not corrected yet), by field.
   const activeData = Object.fromEntries((s?.revision_flags ?? []).filter((f) => f.field).map((f) => [f.field!, f.reason]));
@@ -318,15 +342,23 @@ export function ReviewDialog({ scheduleId, slot, onClose, onNext, onStep }: {
     if (takesCopyOf(target, source)) copy.mutate({ n: slot, source, target });
     else toast.error(target.docId && !target.room ? `${target.label} sudah penuh, hapus dulu fotonya` : `${source.label} tidak bisa disalin ke sini`);
   };
+  const startMove = (source: Photo | undefined, target: Photo) => {
+    if (slot === null || !source || busy) return;
+    const plan = planDrop(source, target);
+    if (plan.action === 'move') move.mutate({ n: slot, source, target, swapWith: plan.swapWith });
+    else if (source.docId !== target.docId) toast.error(plan.reason);
+  };
+  /** Whether the dragged photo can go on this item (a move, or a swap with it). */
+  const takesMove = (target: Photo) => planDrop(dragged, target).action === 'move';
   /** Drop handlers of an item: any item shows whether it takes the dragged photo. */
   const dropOn = (target: Photo) => (dragged && target.docId ? {
-    onDragOver: (e: DragEvent) => { e.preventDefault(); e.dataTransfer.dropEffect = takesCopyOf(target, dragged) ? 'copy' : 'none'; setOverId(target.id); },
+    onDragOver: (e: DragEvent) => { e.preventDefault(); e.dataTransfer.dropEffect = takesMove(target) ? 'move' : 'none'; setOverId(target.id); },
     onDragLeave: () => setOverId((id) => (id === target.id ? null : id)),
-    onDrop: (e: DragEvent) => { e.preventDefault(); setDragId(null); setOverId(null); startCopy(dragged, target); },
+    onDrop: (e: DragEvent) => { e.preventDefault(); setDragId(null); setOverId(null); startMove(dragged, target); },
   } : {});
   const dragFrom = (photo: Photo) => (canMove(photo) ? {
     draggable: true,
-    onDragStart: (e: DragEvent) => { e.dataTransfer.effectAllowed = 'copy'; e.dataTransfer.setData('text/plain', photo.id); setDragId(photo.id); },
+    onDragStart: (e: DragEvent) => { e.dataTransfer.effectAllowed = 'move'; e.dataTransfer.setData('text/plain', photo.id); setDragId(photo.id); },
     onDragEnd: () => { setDragId(null); setOverId(null); },
   } : {});
   // R: a tap marks the photo shown (again: unmarks it); holding it picks a piece of data.
@@ -434,7 +466,7 @@ export function ReviewDialog({ scheduleId, slot, onClose, onNext, onStep }: {
                   <ImageOff className="size-8 opacity-60" />
                   <p><b>{current.label}</b> belum ada fotonya{current.required ? ' (wajib)' : ' (opsional)'}.</p>
                   {canEditPhotos && photos.some((p) => takesCopyOf(current, p)) ? <>
-                    <p className="text-xs opacity-70">Seret foto dari bawah ke slot ini, atau pilih foto untuk disalin:</p>
+                    <p className="text-xs opacity-70">Seret foto dari bawah ke slot ini untuk memindahkannya, atau pilih foto untuk disalin:</p>
                     <div className="flex max-h-56 flex-wrap justify-center gap-2 overflow-y-auto">{photos.filter((p) => takesCopyOf(current, p)).map((p) => <button key={p.id} type="button" disabled={!canMove(p)}
                       aria-label={`Salin ${p.label}`} title={`Salin ${p.label}`} className="relative size-20 overflow-hidden rounded-md border border-white/20 hover:border-white disabled:opacity-40" onClick={() => startCopy(p, current)}>
                       {p.video ? <video src={p.url} preload="metadata" className="size-full object-cover" /> : <img src={p.url} alt="" draggable={false} className="size-full object-cover" />}
@@ -467,7 +499,7 @@ export function ReviewDialog({ scheduleId, slot, onClose, onNext, onStep }: {
                 const marked = flags[photo.id] !== undefined;
                 return <button key={photo.id} type="button" onClick={() => setIndex(i)} title={photo.empty ? `${photo.label}: belum ada foto` : photo.label} {...dragFrom(photo)} {...dropOn(photo)}
                   className={cn('relative size-16 shrink-0 overflow-hidden rounded-md border-2 bg-neutral-800', i === index ? 'border-white' : 'border-transparent opacity-70 hover:opacity-100', marked && 'border-destructive opacity-100', photo.empty && 'border-dashed border-neutral-500', photo.empty && photo.required && 'border-amber-500',
-                    dragged && takesCopyOf(photo, dragged) && 'border-emerald-400 opacity-100', overId === photo.id && takesCopyOf(photo, dragged) && 'ring-2 ring-emerald-400', photo.id === dragId && 'opacity-40')}>
+                    dragged && takesMove(photo) && 'border-emerald-400 opacity-100', overId === photo.id && takesMove(photo) && 'ring-2 ring-emerald-400', photo.id === dragId && 'opacity-40')}>
                   {photo.id === 'ba' ? <span className="flex size-full items-center justify-center bg-white text-[11px] font-bold text-neutral-800">BA</span>
                     : photo.empty ? <span className="flex size-full items-center justify-center pb-3 text-neutral-400"><ImageOff className="size-5" /></span>
                     : photo.video ? <video src={photo.url} preload="metadata" className="size-full object-cover" /> : <img src={photo.url} alt="" loading="lazy" draggable={false} className="size-full object-cover" />}
@@ -511,7 +543,7 @@ export function ReviewDialog({ scheduleId, slot, onClose, onNext, onStep }: {
                       <Button variant="destructive" size="sm" className="flex-1" disabled={!canRemove} onClick={() => slot !== null && remove.mutate({ n: slot, photo: current })}><Trash2 />Hapus <kbd className="ml-1 text-[10px] opacity-60">Enter</kbd></Button>
                     </div>
                   </div> : <div className="flex items-center justify-between gap-2">
-                    <span className="inline-flex items-center gap-1 text-[11px] text-muted-foreground"><Copy className="size-3" />Seret foto kecil di bawah ke slot lain untuk menyalin</span>
+                    <MoveMenu photo={current} targets={moveTargets(current, photos)} disabled={!canRemove} onPick={(target) => startMove(current, target)} />
                     <Button variant="ghost" size="sm" className="text-destructive hover:text-destructive" disabled={!canRemove} title="Pintasan: Del" onClick={() => setRemoving(true)}><Trash2 />Hapus foto</Button>
                   </div> : null}
                 </div> : null}

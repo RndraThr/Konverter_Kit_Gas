@@ -163,3 +163,77 @@ func TestDocumentationOrder(t *testing.T) {
 		t.Fatalf("not a farmer: %s", got)
 	}
 }
+
+// The central team moves a photo to another slot of the same recipient, and
+// into a full slot it swaps two photos; the checks stay with the photos.
+func TestCentralMovesAndSwapsPhotos(t *testing.T) {
+	pool := testPool(t)
+	f := seed(t, pool)
+	other := seed(t, pool)
+	ctx := context.Background()
+	storage, err := media.NewLocalStorage(t.TempDir())
+	must(t, err)
+	repo := distribution.NewRepository(pool)
+	service := NewService(pool, repo, nil).WithEditor(distribution.NewService(repo, storage, nil))
+	admin := auth.Principal{UserID: f.admin}
+	var empty, video, source, filled string
+	insert := `INSERT INTO documentation_slots(distribution_slot_id,slot_code,label_snapshot,stage,is_required,min_files,max_files,input_source,status,media_kind)
+		VALUES($1,$2,$3,'dokumen',true,1,1,'camera','missing',$4) RETURNING id::text`
+	must(t, pool.QueryRow(ctx, insert, f.slotID, "kartu", "Kartu Tani", "image").Scan(&empty))
+	must(t, pool.QueryRow(ctx, insert, f.slotID, "video", "Video", "video").Scan(&video))
+	must(t, pool.QueryRow(ctx, `SELECT documentation_slot_id::text FROM media_files WHERE id::text=$1`, f.dokumenMedia).Scan(&source))
+	must(t, pool.QueryRow(ctx, `SELECT documentation_slot_id::text FROM media_files WHERE id::text=$1`, f.mesinMedia).Scan(&filled))
+
+	move := func(mediaID, target, swap string) (SlotDetail, error) {
+		return service.ChangeMedia(ctx, admin, f.scheduleID, 1, MediaMove, MediaActionInput{MediaID: mediaID, DocumentationSlotID: target, SwapWithMediaID: swap}, all, auth.ClientMeta{})
+	}
+	fails := func(want error, mediaID, target, swap string) {
+		t.Helper()
+		if _, err := move(mediaID, target, swap); !errors.Is(err, want) {
+			t.Fatalf("move err = %v, want %v", err, want)
+		}
+	}
+	slotOf := func(mediaID string) string {
+		t.Helper()
+		var id string
+		must(t, pool.QueryRow(ctx, `SELECT documentation_slot_id::text FROM media_files WHERE id::text=$1`, mediaID).Scan(&id))
+		return id
+	}
+	statusOf := func(slotID string) string {
+		t.Helper()
+		var s string
+		must(t, pool.QueryRow(ctx, `SELECT status FROM documentation_slots WHERE id::text=$1`, slotID).Scan(&s))
+		return s
+	}
+
+	var otherSlot string
+	must(t, pool.QueryRow(ctx, `SELECT documentation_slot_id::text FROM media_files WHERE id::text=$1`, other.dokumenMedia).Scan(&otherSlot))
+	fails(distribution.ErrCopyOtherRecipient, f.dokumenMedia, otherSlot, "")
+	fails(distribution.ErrMediaNotFound, other.dokumenMedia, empty, "")
+	fails(distribution.ErrMediaNotFound, newUUID(t, pool), empty, "")
+	fails(distribution.ErrCopySameSlot, f.dokumenMedia, source, "")
+	fails(distribution.ErrMediaPolicyInvalid, f.dokumenMedia, video, "")
+	fails(distribution.ErrMediaLimitReached, f.dokumenMedia, filled, "")
+	fails(distribution.ErrMoveSwapNotInTarget, f.dokumenMedia, filled, f.dokumenMedia)
+
+	_, err = service.Approve(ctx, admin, f.scheduleID, 1, ApproveInput{MediaIDs: []string{f.dokumenMedia}}, all, auth.ClientMeta{})
+	must(t, err)
+	detail, err := move(f.dokumenMedia, empty, "")
+	must(t, err)
+	if slotOf(f.dokumenMedia) != empty || statusOf(empty) != "complete" || statusOf(source) != "missing" {
+		t.Fatalf("after move: in %s, target %s, source %s", slotOf(f.dokumenMedia), statusOf(empty), statusOf(source))
+	}
+	if detail.Reviews[f.dokumenMedia].Status != "approved" {
+		t.Fatalf("the check must stay with the photo: %+v", detail.Reviews)
+	}
+	_, err = move(f.dokumenMedia, filled, f.mesinMedia)
+	must(t, err)
+	if slotOf(f.dokumenMedia) != filled || slotOf(f.mesinMedia) != empty || statusOf(filled) != "complete" || statusOf(empty) != "complete" {
+		t.Fatalf("after swap: photo in %s, other in %s", slotOf(f.dokumenMedia), slotOf(f.mesinMedia))
+	}
+	var audited int
+	must(t, pool.QueryRow(ctx, `SELECT count(*) FROM audit_logs WHERE resource_id=$1 AND action='monitoring.media_moved'`, f.dokumenMedia).Scan(&audited))
+	if audited != 2 {
+		t.Fatalf("audited = %d, want 2", audited)
+	}
+}

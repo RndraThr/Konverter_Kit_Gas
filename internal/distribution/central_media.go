@@ -254,3 +254,122 @@ func (r *Repository) UndoRemoveMedia(ctx context.Context, actor auth.Principal, 
 		return recordCentralMedia(ctx, tx, actor, "monitoring.media_restored", distributionSlotID, locked.slotID, mediaID, meta)
 	})
 }
+
+// ErrMoveSwapNotInTarget: the photo to trade places with is not in the
+// documentation slot the photo goes to.
+var ErrMoveSwapNotInTarget = errors.New("the photo to swap with is not in the target documentation slot")
+
+// MoveMedia moves a photo of the distribution slot to another of its
+// documentation slots. Into a full slot it trades places with SwapWithMediaID,
+// a photo of that slot. The files and their checks stay with the photos.
+func (s *Service) MoveMedia(ctx context.Context, actor auth.Principal, distributionSlotID, mediaID, documentationSlotID, swapWithMediaID string, meta auth.ClientMeta) error {
+	repository, ok := s.mediaRepository.(mediaMover)
+	if !ok {
+		return ErrMediaUnavailable
+	}
+	return repository.MoveMedia(ctx, actor, distributionSlotID, strings.TrimSpace(mediaID), strings.TrimSpace(documentationSlotID), strings.TrimSpace(swapWithMediaID), meta)
+}
+
+type mediaMover interface {
+	MoveMedia(ctx context.Context, actor auth.Principal, distributionSlotID, mediaID, documentationSlotID, swapWithMediaID string, meta auth.ClientMeta) error
+}
+
+type movableSlot struct {
+	id, mediaKind      string
+	maxFiles, accepted int
+}
+
+// MoveMedia moves (or swaps) photos between two documentation slots of one
+// distribution slot. Both documentation slots are locked in id order so two
+// moves in opposite directions cannot block each other.
+func (r *Repository) MoveMedia(ctx context.Context, actor auth.Principal, distributionSlotID, mediaID, documentationSlotID, swapWithMediaID string, meta auth.ClientMeta) error {
+	return pgx.BeginFunc(ctx, r.pool, func(tx pgx.Tx) error {
+		var sourceID, mime string
+		err := tx.QueryRow(ctx, `SELECT m.documentation_slot_id::text, m.mime_type FROM media_files m JOIN documentation_slots d ON d.id = m.documentation_slot_id
+			WHERE m.id::text = $1 AND m.status = 'accepted' AND d.distribution_slot_id = $2::uuid`, mediaID, distributionSlotID).Scan(&sourceID, &mime)
+		if errors.Is(err, pgx.ErrNoRows) {
+			return ErrMediaNotFound
+		}
+		if err != nil {
+			return fmt.Errorf("find photo to move: %w", err)
+		}
+		var owner string
+		err = tx.QueryRow(ctx, `SELECT distribution_slot_id::text FROM documentation_slots WHERE id::text = $1`, documentationSlotID).Scan(&owner)
+		if errors.Is(err, pgx.ErrNoRows) {
+			return ErrMediaNotFound
+		}
+		if err != nil {
+			return fmt.Errorf("find target slot: %w", err)
+		}
+		if owner != distributionSlotID {
+			return ErrCopyOtherRecipient
+		}
+		if sourceID == documentationSlotID {
+			return ErrCopySameSlot
+		}
+		slots := map[string]*movableSlot{}
+		rows, err := tx.Query(ctx, `SELECT d.id::text, d.media_kind, d.max_files,
+				(SELECT count(*) FROM media_files m WHERE m.documentation_slot_id = d.id AND m.status = 'accepted')
+			FROM documentation_slots d WHERE d.id::text = ANY($1) ORDER BY d.id FOR UPDATE OF d`, []string{sourceID, documentationSlotID})
+		if err != nil {
+			return fmt.Errorf("lock documentation slots: %w", err)
+		}
+		for rows.Next() {
+			var sl movableSlot
+			if err := rows.Scan(&sl.id, &sl.mediaKind, &sl.maxFiles, &sl.accepted); err != nil {
+				rows.Close()
+				return fmt.Errorf("scan documentation slot: %w", err)
+			}
+			slots[sl.id] = &sl
+		}
+		rows.Close()
+		if err := rows.Err(); err != nil {
+			return fmt.Errorf("lock documentation slots: %w", err)
+		}
+		source, target := slots[sourceID], slots[documentationSlotID]
+		if source == nil || target == nil {
+			return ErrMediaNotFound
+		}
+		kindOf := func(mime string) media.Kind {
+			if strings.HasPrefix(mime, "video/") {
+				return media.KindVideo
+			}
+			return media.KindImage
+		}
+		if !media.PolicyAllows(target.mediaKind, kindOf(mime)) {
+			return ErrMediaPolicyInvalid
+		}
+		if swapWithMediaID == "" {
+			if target.accepted >= target.maxFiles {
+				return ErrMediaLimitReached
+			}
+		} else {
+			var swapMime string
+			err := tx.QueryRow(ctx, `SELECT mime_type FROM media_files WHERE id::text = $1 AND status = 'accepted' AND documentation_slot_id::text = $2 FOR UPDATE`,
+				swapWithMediaID, documentationSlotID).Scan(&swapMime)
+			if errors.Is(err, pgx.ErrNoRows) {
+				return ErrMoveSwapNotInTarget
+			}
+			if err != nil {
+				return fmt.Errorf("find photo to swap: %w", err)
+			}
+			if !media.PolicyAllows(source.mediaKind, kindOf(swapMime)) {
+				return ErrMediaPolicyInvalid
+			}
+			if _, err := tx.Exec(ctx, `UPDATE media_files SET documentation_slot_id = $2::uuid, updated_at = now() WHERE id::text = $1`, swapWithMediaID, sourceID); err != nil {
+				return fmt.Errorf("swap photo: %w", err)
+			}
+		}
+		if _, err := tx.Exec(ctx, `UPDATE media_files SET documentation_slot_id = $2::uuid, updated_at = now() WHERE id::text = $1`, mediaID, documentationSlotID); err != nil {
+			return fmt.Errorf("move photo: %w", err)
+		}
+		for _, id := range []string{sourceID, documentationSlotID} {
+			if err := updateSlotStatus(ctx, tx, id); err != nil {
+				return err
+			}
+		}
+		return audit.Record(ctx, tx, audit.Event{ActorUserID: actor.UserID, Action: "monitoring.media_moved", ResourceType: "media_file", ResourceID: mediaID,
+			Metadata:  map[string]any{"from_slot_id": sourceID, "to_slot_id": documentationSlotID, "swap_with_media_id": swapWithMediaID, "distribution_slot_id": distributionSlotID},
+			IPAddress: meta.IPAddress, UserAgent: meta.UserAgent})
+	})
+}

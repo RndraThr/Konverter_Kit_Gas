@@ -63,8 +63,11 @@ export const approvePhotos = (scheduleId: string, slot: number, mediaIds: string
 export const requestRevision = (scheduleId: string, slot: number, body: { flags: { media_id?: string; field?: string; reason: string }[]; note: string }) =>
   apiRequest<DataResponse<SlotDetail>>(`/api/v1/monitoring/slots/${slot}/revision?schedule_id=${scheduleId}`, { method: 'POST', body: JSON.stringify(body) }).then((r) => r.data);
 
-/** Copies a photo to another slot of the same recipient, removes one, or puts a removed one back. */
-export const changeSlotMedia = (scheduleId: string, slot: number, action: 'copy' | 'remove' | 'restore', body: { media_id: string; documentation_slot_id?: string }) =>
+/**
+ * Copies or moves a photo to another slot of the same recipient (a move into a
+ * full slot swaps it with swap_with_media_id), removes one, or puts a removed one back.
+ */
+export const changeSlotMedia = (scheduleId: string, slot: number, action: 'copy' | 'move' | 'remove' | 'restore', body: { media_id: string; documentation_slot_id?: string; swap_with_media_id?: string }) =>
   apiRequest<DataResponse<SlotDetail>>(`/api/v1/monitoring/slots/${slot}/media-${action}?schedule_id=${scheduleId}`, { method: 'POST', body: JSON.stringify(body) }).then((r) => r.data);
 
 /** The central team corrects one piece of the recipient's data itself. */

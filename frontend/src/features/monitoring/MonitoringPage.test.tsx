@@ -88,6 +88,8 @@ afterEach(() => vi.clearAllMocks());
 
 function renderPage(path: string, permissions = ['monitoring.view', 'monitoring.review', 'monitoring.manage'], emptySlot = false) {
   const copies = new Set<string>();
+  // Photos moved to another slot of #7: photo -> documentation slot.
+  const moved: Record<string, string> = {};
   const calls: { path: string; init?: RequestInit }[] = [];
   // The photo checks made during the test, by slot, as the server would keep them.
   const reviews: Record<number, Record<string, MediaReview>> = {};
@@ -119,6 +121,25 @@ function renderPage(path: string, permissions = ['monitoring.view', 'monitoring.
         if (slot[2] === '/media-restore') copies.add(body.media_id);
         result.slot.documentation.push({ id: 'doc-sk', code: 'profession_certificate', label: 'SK Profesi', stage: 'dokumen', status: 'missing', required: true, min_files: 1, max_files: 1, media_kind: 'image',
           files: copies.size ? [{ ...result.slot.documentation[0].files![0], id: 'copy-7', content_url: '/media/copy-7' }] : [] });
+        result.slot.documentation[0] = { ...result.slot.documentation[0], id: 'doc-ktp', max_files: 1, media_kind: 'image' };
+        result.slot.documentation[1] = { ...result.slot.documentation[1], id: 'doc-mesin', max_files: 1, media_kind: 'image' };
+        const docs = result.slot.documentation;
+        const place = () => {
+          const files = docs.flatMap((d) => d.files ?? []);
+          docs.forEach((d) => { d.files = (d.files ?? []).filter((f) => !moved[f.id] || moved[f.id] === d.id); });
+          Object.entries(moved).forEach(([id, docId]) => {
+            const doc = docs.find((d) => d.id === docId);
+            const file = files.find((f) => f.id === id);
+            if (doc && file && !doc.files!.some((f) => f.id === id)) doc.files!.push(file);
+          });
+        };
+        place();
+        if (slot[2] === '/media-move') {
+          const from = docs.find((d) => d.files?.some((f) => f.id === body.media_id))?.id;
+          moved[body.media_id] = body.documentation_slot_id;
+          if (body.swap_with_media_id && from) moved[body.swap_with_media_id] = from;
+          place();
+        }
       }
       return Promise.resolve({ data: result });
     }
@@ -328,20 +349,14 @@ test('shows a slot without a photo, copies one to it by drag and drop, removes i
   // It opens on a photo; the empty slot is listed and counted.
   expect(await within(dialog).findByAltText('Foto Mesin')).toBeVisible();
   expect(within(dialog).getByText(/1 slot wajib kosong/)).toBeVisible();
-  const empty = within(dialog).getByTitle('SK Profesi: belum ada foto');
-  const dataTransfer = { setData: () => undefined, effectAllowed: '', dropEffect: '' };
-  fireEvent.dragStart(within(dialog).getByTitle('Foto KTP'), { dataTransfer });
-  fireEvent.dragOver(empty, { dataTransfer });
-  fireEvent.drop(empty, { dataTransfer });
+  // The empty slot offers the photos that fit, to be copied.
+  await userEvent.click(within(dialog).getByTitle('SK Profesi: belum ada foto'));
+  await userEvent.click(within(dialog).getByRole('button', { name: 'Salin Foto KTP' }));
   await waitFor(() => expect(sent('copy')).toEqual([{ media_id: 'ktp-7', documentation_slot_id: 'doc-sk' }]));
   // The copy is shown, to be checked on its own.
   expect(await within(dialog).findByAltText('SK Profesi')).toBeVisible();
   expect(within(dialog).queryByText(/slot wajib kosong/)).toBeNull();
-
-  // Dropping on a slot that is full copies nothing.
-  fireEvent.dragStart(within(dialog).getByTitle('Foto KTP'), { dataTransfer });
-  fireEvent.drop(within(dialog).getByTitle('SK Profesi'), { dataTransfer });
-  expect(sent('copy')).toHaveLength(1);
+  expect(sent('move')).toEqual([]);
 
   // Del asks first; Esc cancels, Enter removes.
   fireEvent.keyDown(window, { key: 'Delete' });
@@ -362,6 +377,29 @@ test('shows a slot without a photo, copies one to it by drag and drop, removes i
   // Without dragging: the photos that fit are offered in the empty slot.
   await userEvent.click(within(dialog).getByRole('button', { name: 'Salin Foto Mesin' }));
   await waitFor(() => expect(sent('copy')[1]).toEqual({ media_id: 'mesin-7', documentation_slot_id: 'doc-sk' }));
+});
+
+test('drag and drop moves a photo to an empty slot and swaps it with the photo of a full one', async () => {
+  const calls = renderPage('/monitoring-distribusi?tab=antrean&schedule=s1', undefined, true);
+  const sent = () => calls.filter((c) => c.path === '/api/v1/monitoring/slots/7/media-move?schedule_id=s1').map((c) => JSON.parse(c.init!.body as string));
+  await userEvent.click(within(await screen.findByRole('table')).getByRole('button', { name: 'Budi' }));
+  const dialog = await screen.findByRole('dialog');
+  expect(await within(dialog).findByAltText('Foto Mesin')).toBeVisible();
+  const dataTransfer = { setData: () => undefined, effectAllowed: '', dropEffect: '' };
+  // On an empty slot: the photo moves there, its own slot is empty again.
+  fireEvent.dragStart(within(dialog).getByTitle('Foto KTP'), { dataTransfer });
+  fireEvent.dragOver(within(dialog).getByTitle('SK Profesi: belum ada foto'), { dataTransfer });
+  fireEvent.drop(within(dialog).getByTitle('SK Profesi: belum ada foto'), { dataTransfer });
+  await waitFor(() => expect(sent()).toEqual([{ media_id: 'ktp-7', documentation_slot_id: 'doc-sk' }]));
+  expect(await within(dialog).findByTitle('Foto KTP: belum ada foto')).toBeVisible();
+  // On the photo of a full slot: the two trade places.
+  fireEvent.dragStart(within(dialog).getByTitle('Foto Mesin'), { dataTransfer });
+  fireEvent.drop(within(dialog).getByTitle('SK Profesi'), { dataTransfer });
+  await waitFor(() => expect(sent()[1]).toEqual({ media_id: 'mesin-7', documentation_slot_id: 'doc-sk', swap_with_media_id: 'ktp-7' }));
+  // Without dragging: the menu next to the photo.
+  await userEvent.click(within(dialog).getByTitle('SK Profesi'));
+  await userEvent.selectOptions(await within(dialog).findByRole('combobox', { name: 'Pindah SK Profesi ke slot lain' }), 'Pindah ke Foto KTP');
+  await waitFor(() => expect(sent()[2]).toEqual({ media_id: 'mesin-7', documentation_slot_id: 'doc-ktp' }));
 });
 
 test('without the review permission photos are neither copied nor removed', async () => {

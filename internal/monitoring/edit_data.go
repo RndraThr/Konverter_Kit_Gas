@@ -19,6 +19,7 @@ type Editor interface {
 	CopyMedia(ctx context.Context, actor auth.Principal, distributionSlotID, mediaID, documentationSlotID string, meta auth.ClientMeta, scope auth.RegencyScope) (distribution.MediaFile, error)
 	RemoveMedia(ctx context.Context, actor auth.Principal, distributionSlotID, mediaID string, meta auth.ClientMeta) error
 	UndoRemoveMedia(ctx context.Context, actor auth.Principal, distributionSlotID, mediaID string, meta auth.ClientMeta) error
+	MoveMedia(ctx context.Context, actor auth.Principal, distributionSlotID, mediaID, documentationSlotID, swapWithMediaID string, meta auth.ClientMeta) error
 }
 
 // ErrFieldUnknown: the field cannot be corrected from monitoring.
