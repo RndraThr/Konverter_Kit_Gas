@@ -3,6 +3,7 @@ import { ApiError } from './api';
 import { documentOnServer, askToStay } from './offline/offline';
 import { sendRequest } from './api';
 import { PRACTICE, practisePhoto } from './offline/practice';
+import { UNREADABLE_PHOTO_MESSAGE } from './imageBytes';
 import { UPLOAD_STALLED_MESSAGE, uploadRequest } from './upload';
 
 // Antrian unggah dokumentasi (foto/video) tingkat aplikasi. Berkas yang dipilih
@@ -119,7 +120,37 @@ function runStore<T>(db: IDBDatabase, mode: IDBTransactionMode, action: (store: 
   });
 }
 
+/** Photos up to this size are copied into the page's own storage. */
+const OWN_COPY_MAX_BYTES = 40 * 1024 * 1024;
+
+/**
+ * A copy of the photo that belongs to the page. On iPhones a file picked from
+ * the camera is only a reference to a temporary file the system deletes later
+ * (after a failed upload or once the page was left), and the queued photo then
+ * reads as empty: every retry was refused as "Format unggahan tidak valid".
+ */
+async function ownCopy(file: File): Promise<File> {
+  if (file.size === 0 || file.size > OWN_COPY_MAX_BYTES) return file;
+  try {
+    return new File([await file.arrayBuffer()], file.name, { type: file.type, lastModified: file.lastModified });
+  } catch {
+    return file;
+  }
+}
+
+/** Whether the queued file can still be read (not emptied by the system). */
+async function readable(file: Blob): Promise<boolean> {
+  if (file.size === 0) return false;
+  try {
+    await file.slice(0, 16).arrayBuffer();
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 function isRetryable(error: unknown) {
+  if (error instanceof ApiError && error.code === 'unreadable_file') return false;
   if (error instanceof ApiError) return RETRYABLE_STATUSES.has(error.status);
   return true; // Koneksi terputus atau galat tak dikenal dari XHR.
 }
@@ -213,7 +244,11 @@ class UploadQueue {
     }
     this.unsaved.add(job.id);
     this.setJobs([...this.jobs, job]);
-    void this.persist(job).then(() => { this.unsaved.delete(job.id); this.broadcast({ type: 'changed' }); this.pump(); });
+    // Stored with its own copy of the photo, so a retry later still has it.
+    void ownCopy(job.file).then((file) => {
+      if (file !== job.file) this.setJobs(this.jobs.map((item) => item.id === job.id && this.active?.id !== job.id ? { ...item, file } : item));
+      return this.persist({ ...job, file });
+    }).then(() => { this.unsaved.delete(job.id); this.broadcast({ type: 'changed' }); this.pump(); });
     this.pump();
     void this.measure();
     void askToStay();
@@ -464,7 +499,12 @@ class UploadQueue {
     next.fields.forEach(([key, value]) => body.set(key, value));
     body.set('file', next.file);
     let lastBroadcast = 0;
-    this.destination(next, tried).then((to) => 'stored' in to ? to.stored : uploadRequest<unknown>(uploadPath(to.target), body, {
+    // A photo the system emptied is not sent again and again: the officer is
+    // asked to take it again.
+    readable(next.file).then((ok) => {
+      if (!ok) throw new ApiError(0, 'unreadable_file', UNREADABLE_PHOTO_MESSAGE);
+      return this.destination(next, tried);
+    }).then((to) => 'stored' in to ? to.stored : uploadRequest<unknown>(uploadPath(to.target), body, {
       signal: controller.signal,
       onProgress: (progress) => {
         if (this.active?.id !== next.id) return;
