@@ -369,7 +369,7 @@ func (r *Repository) MoveMedia(ctx context.Context, actor auth.Principal, distri
 			}
 		}
 		return audit.Record(ctx, tx, audit.Event{ActorUserID: actor.UserID, Action: "monitoring.media_moved", ResourceType: "media_file", ResourceID: mediaID,
-			Metadata: map[string]any{"from_slot_id": sourceID, "to_slot_id": documentationSlotID, "swap_with_media_id": swapWithMediaID, "distribution_slot_id": distributionSlotID},
+			Metadata:  map[string]any{"from_slot_id": sourceID, "to_slot_id": documentationSlotID, "swap_with_media_id": swapWithMediaID, "distribution_slot_id": distributionSlotID},
 			IPAddress: meta.IPAddress, UserAgent: meta.UserAgent})
 	})
 }
