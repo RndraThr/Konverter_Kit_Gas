@@ -158,7 +158,7 @@ func (s *Service) runSync(ctx context.Context, job claimedJob) (string, error) {
 
 	counter := &jobCounter{repo: s.repo, jobID: job.ID}
 	plans := map[ReportType][]ReportRow{}
-	skipped := 0
+	skipped, held := 0, 0
 	for _, reportType := range types {
 		rows, err := s.repo.listRows(ctx, target.ID, reportType, auth.RegencyScope{Unrestricted: true})
 		if err != nil {
@@ -166,9 +166,12 @@ func (s *Service) runSync(ctx context.Context, job claimedJob) (string, error) {
 		}
 		for _, row := range rows {
 			row = decorateRow(target, row)
-			// Incomplete rows are written too: the sheet's Cek Kelengkapan column flags what is missing.
 			if row.State == StateIncomplete {
 				skipped++
+				continue
+			}
+			if heldUntilComplete(row) {
+				held++
 				continue
 			}
 			plans[reportType] = append(plans[reportType], row)
@@ -197,9 +200,24 @@ func (s *Service) runSync(ctx context.Context, job claimedJob) (string, error) {
 	if skipped > 0 {
 		message += fmt.Sprintf(", %d dilewati (Kab/Kota tidak ada di Master_KabKota)", skipped)
 	}
+	if held > 0 {
+		message += fmt.Sprintf(", %d ditahan sampai lengkap", held)
+	}
 	counter.message = message
 	counter.save(ctx, true)
 	return message, nil
+}
+
+// heldUntilComplete: Sosialisasi and Pendistribusian rows only go to the sheet
+// once complete (BA, number, quantity and both links), so the report lists
+// finished activities only. Pengiriman rows are written with their gaps, which
+// the sheet's Cek Kelengkapan column flags. A row already in the sheet keeps
+// being updated there.
+func heldUntilComplete(row ReportRow) bool {
+	if row.ReportType == ReportPengiriman || row.SheetRow != nil {
+		return false
+	}
+	return len(row.Problems) > 0
 }
 
 func (s *Service) syncSheet(ctx context.Context, job claimedJob, target Target, tabs map[string]int64, sheetsClient sheetsAPI, driveClient driveAPI,
