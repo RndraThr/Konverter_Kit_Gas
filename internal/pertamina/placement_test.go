@@ -54,6 +54,59 @@ func TestPlanPlacementsSosialisasiMatchesByDate(t *testing.T) {
 	}
 }
 
+func TestPlanPlacementsResyncKeepsEditedAndNumberlessRows(t *testing.T) {
+	layout, _ := LayoutFor(ReportPengiriman)
+	// Rows 6-8 were written by Konkit's previous sync: row 6 without a SJ number,
+	// row 7 whose SJ was typed in Konkit afterwards, row 8 unchanged.
+	rows := parseSheetRows(layout, [][]any{
+		{"Kab. Blora", nil, nil, nil, float64(46361), "", float64(160)},
+		{"Kab. Tegal", nil, nil, nil, float64(46362), "", float64(110)},
+		{"Kab. Wonogiri", nil, nil, nil, float64(46349), "019/KSM-SJ/XI/2026", float64(320)},
+	})
+	got, err := planPlacements(layout, rows, []placementInput{
+		{ID: "blora", RegionKey: "KAB. BLORA", DateSerial: 46361, LastRow: 6},
+		{ID: "tegal", RegionKey: "KAB. TEGAL", Document: "032/KSM-SJ/XI/2026", DateSerial: 46362, LastRow: 7},
+		{ID: "wonogiri", RegionKey: "KAB. WONOGIRI", Document: "019/KSM-SJ/XI/2026", DateSerial: 46349, LastRow: 8},
+		{ID: "new", RegionKey: "KAB. BLORA", DateSerial: 46365},
+		{ID: "stale", RegionKey: "KAB. KAMPAR", LastRow: 6},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []placement{
+		{ID: "blora", Row: 6, Term: 1, Existing: true},
+		{ID: "tegal", Row: 7, Term: 1, Existing: true},
+		{ID: "wonogiri", Row: 8, Term: 1, Existing: true},
+		{ID: "new", Row: 9, Term: 2},
+		{ID: "stale", Row: 10, Term: 1},
+	}
+	for i := range want {
+		if got[i] != want[i] {
+			t.Errorf("placement %d = %+v, want %+v", i, got[i], want[i])
+		}
+	}
+}
+
+func TestPlanPlacementsPendistribusianDaysShareBAST(t *testing.T) {
+	layout, _ := LayoutFor(ReportPendistribusian)
+	// Days 1-2 of one titik serah were typed into the sheet by hand, same BAST.
+	rows := parseSheetRows(layout, [][]any{
+		{"Kota Langsa", nil, nil, nil, float64(46357), "001/260/LNG", float64(56)},
+		{"Kota Langsa", nil, nil, nil, float64(46358), "001/260/LNG", float64(103)},
+	})
+	got, err := planPlacements(layout, rows, []placementInput{
+		{ID: "d2", RegionKey: "KOTA LANGSA", Document: "001/260/LNG", DateSerial: 46358},
+		{ID: "d1", RegionKey: "KOTA LANGSA", Document: "001/260/LNG", DateSerial: 46357},
+		{ID: "d3", RegionKey: "KOTA LANGSA", Document: "001/260/LNG", DateSerial: 46359},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got[0].Row != 7 || got[1].Row != 6 || got[2].Row != 8 || got[2].Existing || got[2].Term != 3 {
+		t.Fatalf("placements = %+v", got)
+	}
+}
+
 func TestPlanPlacementsMovedRowAndFullSheet(t *testing.T) {
 	layout, _ := LayoutFor(ReportPendistribusian)
 	// The row synced earlier at row 6 was moved by someone to row 8.
@@ -62,7 +115,7 @@ func TestPlanPlacementsMovedRowAndFullSheet(t *testing.T) {
 		{},
 		{"Kab. Kampar", nil, nil, nil, float64(46361), "BAST-1", float64(20)},
 	})
-	got, err := planPlacements(layout, rows, []placementInput{{ID: "k", RegionKey: "KAB. KAMPAR", Document: "BAST-1", LastRow: 6}})
+	got, err := planPlacements(layout, rows, []placementInput{{ID: "k", RegionKey: "KAB. KAMPAR", Document: "BAST-1", DateSerial: 46361, LastRow: 6}})
 	if err != nil || got[0].Row != 8 || !got[0].Existing {
 		t.Fatalf("moved row = %+v, %v", got, err)
 	}

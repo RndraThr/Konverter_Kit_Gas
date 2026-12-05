@@ -274,7 +274,9 @@ func (s *Service) validateRow(ctx context.Context, target Target, input *RowInpu
 	if input.ReporterName == "" {
 		input.ReporterName = target.DefaultReporterName
 	}
-	if input.DocumentNumber != "" {
+	// One BA Closing Titik Serah covers every handover day of its titik serah, so
+	// Pendistribusian rows (one per day) share the BAST number on purpose.
+	if input.DocumentNumber != "" && input.ReportType != ReportPendistribusian {
 		taken, err := s.repo.documentNumberTaken(ctx, target.ID, input.ReportType, input.RegencyID, input.DocumentNumber, exceptID)
 		if err != nil {
 			return err
