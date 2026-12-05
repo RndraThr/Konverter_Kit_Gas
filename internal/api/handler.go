@@ -344,7 +344,9 @@ type Dependencies struct {
 	Sosialisasi         RakordaService
 	Training10          RakordaService
 	Training100         RakordaService
-	SessionSecret       []byte
+	// Pertamina fills Pertamina's monitoring Google Sheet and copies photos to its Drive (nil: unavailable).
+	Pertamina     PertaminaService
+	SessionSecret []byte
 	// Realtime pushes change signals over WebSocket (nil: endpoint unavailable).
 	Realtime *realtime.Hub
 	// Uploads keeps files sent in pieces (nil: endpoint unavailable).
@@ -426,6 +428,8 @@ func (h *Handler) routeProtected(w http.ResponseWriter, r *http.Request, rc requ
 		h.handleGeoReverse(w, r, rc)
 	case path == "realtime":
 		h.handleRealtime(w, r, rc)
+	case strings.HasPrefix(path, "pertamina/"):
+		h.handlePertamina(w, r, rc, strings.TrimPrefix(path, "pertamina/"))
 	case strings.HasPrefix(path, "finance/"):
 		h.handleFinance(w, r, rc, strings.TrimPrefix(path, "finance/"))
 	case path == "banners", strings.HasPrefix(path, "banners/"):

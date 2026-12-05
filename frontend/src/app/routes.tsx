@@ -9,6 +9,7 @@ import { DataState } from '../components/DataState';
 
 // Recharts stays out of the main bundle.
 const SuperDashboardPage = lazy(() => import('../features/super-dashboard/SuperDashboardPage').then((m) => ({ default: m.SuperDashboardPage })));
+const PertaminaPage = lazy(() => import('../features/pertamina/PertaminaPage').then((m) => ({ default: m.PertaminaPage })));
 import { ProfilePage } from '../features/profile/ProfilePage';
 import { MonitoringPage as DistributionMonitoringPage } from '../features/monitoring/MonitoringPage';
 import { WatermarkSettingsPage } from '../features/camera/WatermarkSettingsPage';
@@ -80,6 +81,7 @@ export const dashboardRoutes: RouteObject[] = [{
     { path: 'berita-acara', element: <ProtectedPage permission="bast.view"><BeritaAcaraPage /></ProtectedPage> },
     { path: 'laporan', element: <ProtectedPage permission="distribution.view"><ReportsPage /></ProtectedPage> },
     { path: 'laporan-akhir', element: <ProtectedPage permission="final_report.view"><FinalReportRoute /></ProtectedPage> },
+    { path: 'laporan-pertamina', element: <ProtectedPage permission="pertamina.view"><Suspense fallback={<DataState kind="loading" title="Memuat Laporan Pertamina" description="Menyiapkan halaman." />}><PertaminaPage /></Suspense></ProtectedPage> },
     { path: 'keuangan', element: <ProtectedPage permission="finance.request"><RequestsPage /></ProtectedPage> },
     { path: 'keuangan/:id', element: <ProtectedPage permission={['finance.request', 'finance.review', 'finance.monitor']}><RequestDetailPage /></ProtectedPage> },
     { path: 'keuangan-review', element: <ProtectedPage permission="finance.review"><ReviewPage /></ProtectedPage> },
