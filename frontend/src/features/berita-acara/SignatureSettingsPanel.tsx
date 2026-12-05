@@ -22,6 +22,7 @@ import {
   defaultSignaturePlacement, defaultStampOpacity, defaultStampPlacement, imageFileToPNGBase64, minStampOpacity, samePlacement, signatoryHeadings, signatoryPath, sizeLimits,
   type MarkPlacement, type SignatoryCard, type SignatoryKind, type SignatoryRole, type SignatureLayout, type SignatureRule, type SignatureRules, type SignatureSettings,
 } from './signatures';
+import { HEIC_ACCEPT, toUploadableImage } from '../../lib/heic';
 
 type Props = {
   scheduleID: string;
@@ -374,7 +375,7 @@ function SignatoryEditor({ card, draft, sources, canManage, placement, onDraft, 
   // dan kertas kosong di sekitarnya dibuang, posisinya kembali bawaan.
   const chooseImage = async (kind: SignatoryKind, file: File) => {
     try {
-      const image = await imageFileToPNGBase64(file, removeWhite);
+      const image = await imageFileToPNGBase64(await toUploadableImage(file), removeWhite);
       onDraft({ [kind]: { image, preview: `data:image/png;base64,${image}` } });
       onRule({ [kind]: true });
       onPlacement(kind, null);
@@ -410,7 +411,7 @@ function SignatoryEditor({ card, draft, sources, canManage, placement, onDraft, 
         <Button type="button" size="sm" variant="outline" disabled={drawing} onClick={onDraw}><PenLine aria-hidden="true" />{drawing ? 'Sedang mencoret...' : sources.signature ? 'Gambar ulang' : 'Gambar tanda tangan'}</Button>
         <Button type="button" size="sm" variant="outline" disabled={drawing} onClick={() => setScanning('signature')}><ScanLine aria-hidden="true" />Pindai tanda tangan</Button>
         <Button type="button" size="sm" variant="outline" disabled={drawing} nativeButton={false} render={<label htmlFor={`${id}-signature-file`} />}><ImageUp aria-hidden="true" />Unggah gambar</Button>
-        <input id={`${id}-signature-file`} type="file" accept="image/png,image/jpeg" className="sr-only" onChange={(event) => { const file = event.target.files?.[0]; event.target.value = ''; if (file) void chooseImage('signature', file); }} />
+        <input id={`${id}-signature-file`} type="file" accept={`image/png,image/jpeg,${HEIC_ACCEPT}`} className="sr-only" onChange={(event) => { const file = event.target.files?.[0]; event.target.value = ''; if (file) void chooseImage('signature', file); }} />
         {sources.signature && <Button type="button" size="sm" variant="ghost" onClick={() => onDraft({ signature: card.signature_updated_at ? 'removed' : 'keep' })}><Eraser aria-hidden="true" />Hapus tanda tangan</Button>}
       </div>}
       {canManage && whiteToggle('signature')}
@@ -427,7 +428,7 @@ function SignatoryEditor({ card, draft, sources, canManage, placement, onDraft, 
         <div className="flex flex-wrap gap-2">
           <Button type="button" size="sm" variant="outline" onClick={() => setScanning('stamp')}><ScanLine aria-hidden="true" />Pindai stempel</Button>
           <Button type="button" size="sm" variant="outline" nativeButton={false} render={<label htmlFor={`${id}-stamp-file`} />}><ImageUp aria-hidden="true" />{sources.stamp ? 'Ganti stempel' : 'Unggah stempel'}</Button>
-          <input id={`${id}-stamp-file`} type="file" accept="image/png,image/jpeg" className="sr-only" onChange={(event) => { const file = event.target.files?.[0]; event.target.value = ''; if (file) void chooseImage('stamp', file); }} />
+          <input id={`${id}-stamp-file`} type="file" accept={`image/png,image/jpeg,${HEIC_ACCEPT}`} className="sr-only" onChange={(event) => { const file = event.target.files?.[0]; event.target.value = ''; if (file) void chooseImage('stamp', file); }} />
           {sources.stamp && <Button type="button" size="sm" variant="ghost" onClick={() => onDraft({ stamp: card.stamp_updated_at ? 'removed' : 'keep' })}><Trash2 aria-hidden="true" />Hapus stempel</Button>}
         </div>
         {whiteToggle('stamp')}

@@ -26,6 +26,7 @@ import {
   type PhotoQuality,
   type WatermarkSettings,
 } from './watermarkSettings'
+import { HEIC_ACCEPT, HeicConversionError, toUploadableImage } from '../../lib/heic'
 
 // Portrait 3:4 sample, the shape of a typical phone photo.
 const PREVIEW_W = 390
@@ -226,9 +227,9 @@ export function WatermarkSettingsForm({ settings, programId, onChange }: {
     if (!file) return
     setLogoError(null)
     try {
-      update({ customLogo: await downscaleLogo(file) })
-    } catch {
-      setLogoError('Gambar tidak dapat dipakai sebagai logo. Pilih gambar lain.')
+      update({ customLogo: await downscaleLogo(await toUploadableImage(file)) })
+    } catch (error) {
+      setLogoError(error instanceof HeicConversionError ? error.message : 'Gambar tidak dapat dipakai sebagai logo. Pilih gambar lain.')
     }
   }
 
@@ -284,7 +285,7 @@ export function WatermarkSettingsForm({ settings, programId, onChange }: {
         <div className="flex flex-wrap gap-2">
           <label className={buttonVariants({ variant: 'outline', size: 'sm', className: 'cursor-pointer' })}>
             <ImagePlus aria-hidden="true" />Pilih gambar
-            <input type="file" accept="image/*" className="sr-only" onChange={(event) => { void pickLogo(event) }} />
+            <input type="file" accept={`image/*,${HEIC_ACCEPT}`} className="sr-only" onChange={(event) => { void pickLogo(event) }} />
           </label>
           <Button type="button" size="sm" variant="outline" disabled={!settings.customLogo} onClick={() => update({ customLogo: null })}>Hapus logo kustom</Button>
         </div>

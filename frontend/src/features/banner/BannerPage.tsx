@@ -14,6 +14,7 @@ import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { useCan } from '@/lib/permissions';
 import { ApiError, apiBlobRequest, apiRequest } from '../../lib/api';
 import type { Schedule } from '../programs/types';
+import { HEIC_ACCEPT, prepareImageUpload } from '../../lib/heic';
 
 const PdfCanvasPreview = lazy(() => import('@/features/berita-acara/PdfCanvasPreview'));
 
@@ -125,7 +126,7 @@ function RegencyLogo({ data, canManage }: { data: Overview; canManage: boolean }
       </div>
       {canManage && <label className={buttonVariants({ variant: 'outline', size: 'sm', className: 'cursor-pointer' })}>
         <ImageUp />{upload.isPending ? 'Mengunggah...' : data.has_logo ? 'Ganti logo' : 'Unggah logo'}
-        <input className="sr-only" type="file" accept="image/png,image/jpeg" aria-label="Pilih logo kabupaten" disabled={upload.isPending} onChange={(event) => { const file = event.target.files?.[0]; if (file) upload.mutate(file); event.target.value = ''; }} />
+        <input className="sr-only" type="file" accept={`image/png,image/jpeg,${HEIC_ACCEPT}`} aria-label="Pilih logo kabupaten" disabled={upload.isPending} onChange={(event) => { const file = event.target.files?.[0]; if (file) void prepareImageUpload(file).then((ready) => ready && upload.mutate(ready)); event.target.value = ''; }} />
       </label>}
     </CardContent>
   </Card>;

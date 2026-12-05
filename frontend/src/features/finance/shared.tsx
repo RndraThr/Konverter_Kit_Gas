@@ -11,6 +11,7 @@ import { cn } from '@/lib/utils';
 import { attachmentPath, blankItem, deleteAttachment, formatDate, formatRupiah, isOverdue, itemsTotal, kindLabels, requestLine, statusLabels, statusTone, timeAgo, typeLabels, uploadAttachment, type Attachment, type FinanceRequest, type Item } from './api';
 import { FilePreviewButton } from './FilePreviewDialog';
 import { MoneyInput } from './MoneyInput';
+import { HEIC_ACCEPT, prepareImageUpload } from '../../lib/heic';
 
 export function errorMessage(error: unknown) {
   return error instanceof ApiError || error instanceof Error ? error.message : 'Permintaan belum dapat diproses.';
@@ -90,7 +91,7 @@ function ProofList({ item, proofs }: { item: Item; proofs: RowProofs }) {
       </span>
     </div>)}
     <label className="inline-flex w-fit min-h-9 cursor-pointer items-center gap-2 rounded-md border px-3 text-xs font-medium hover:bg-muted">
-      <input type="file" accept="image/jpeg,image/png,application/pdf" className="sr-only" disabled={upload.isPending} onChange={(event) => { const file = event.target.files?.[0]; event.target.value = ''; if (file) upload.mutate({ kind: 'item_transaction', file }); }} />
+      <input type="file" accept={`image/jpeg,image/png,${HEIC_ACCEPT},application/pdf`} className="sr-only" disabled={upload.isPending} onChange={(event) => { const file = event.target.files?.[0]; event.target.value = ''; if (file) void prepareImageUpload(file).then((ready) => ready && upload.mutate({ kind: 'item_transaction', file: ready })); }} />
       <FileUp aria-hidden="true" className="size-4" />{upload.isPending ? 'Mengunggah...' : 'Unggah nota / bukti'}
     </label>
   </div>;

@@ -8,6 +8,7 @@ import { Label } from '../../components/ui/label';
 import { apiRequest } from '../../lib/api';
 import { useCan } from '../../lib/permissions';
 import { slotExamplesQueryKey, type SlotExampleEntry, useSlotExamples } from '../distribution/slotExamples';
+import { HEIC_ACCEPT, prepareImageUpload } from '../../lib/heic';
 
 const stageLabel: Record<string, string> = { mesin: 'POS Mesin', dokumen: 'POS Dokumen', penyerahan: 'POS Penyerahan' };
 const MAX_IMAGE_BYTES = 10 * 1024 * 1024;
@@ -73,8 +74,10 @@ function SlotExampleRow({ entry }: { entry: SlotExampleEntry }) {
     onError: (cause: Error) => setError(cause.message || 'Contoh foto belum dapat dihapus.'),
   });
 
-  const chooseFile = (chosen: File | null) => {
+  const chooseFile = async (picked: File | null) => {
     setError('');
+    const chosen = picked && await prepareImageUpload(picked, { onError: setError });
+    if (picked && !chosen) return;
     if (chosen && !['image/jpeg', 'image/png', 'image/webp'].includes(chosen.type)) { setError('Gunakan foto JPEG, PNG, atau WebP.'); return; }
     if (chosen && chosen.size > MAX_IMAGE_BYTES) { setError('Ukuran contoh foto maksimal 10 MiB.'); return; }
     setFile(chosen);
@@ -93,7 +96,7 @@ function SlotExampleRow({ entry }: { entry: SlotExampleEntry }) {
       </div>
       <div className="grid gap-2">
         <Label htmlFor={`${fieldId}-file`}>{entry.example ? 'Ganti foto' : 'Foto contoh'}</Label>
-        <input key={fileKey} id={`${fieldId}-file`} type="file" accept="image/jpeg,image/png,image/webp" className="text-sm" onChange={(event) => chooseFile(event.target.files?.[0] ?? null)} />
+        <input key={fileKey} id={`${fieldId}-file`} type="file" accept={`image/jpeg,image/png,image/webp,${HEIC_ACCEPT}`} className="text-sm" onChange={(event) => { void chooseFile(event.target.files?.[0] ?? null); }} />
       </div>
       <div className="grid gap-2">
         <Label htmlFor={`${fieldId}-caption`}>Keterangan</Label>

@@ -17,6 +17,8 @@ vi.mock('../../lib/api', async () => {
 vi.mock('../../lib/upload', () => ({ uploadRequest: vi.fn() }));
 // The fixtures are tiny text files labelled as photos; byte checks have their own tests.
 vi.mock('../../lib/imageBytes', async (original) => ({ ...await original<typeof import('../../lib/imageBytes')>(), ensureSendableImage: vi.fn(async (file: File) => file) }));
+const heicTo = vi.hoisted(() => vi.fn());
+vi.mock('heic-to', () => ({ heicTo }));
 vi.mock('../camera/imageResize', () => ({ resizeImage: vi.fn(async (blob: Blob) => new File([blob], 'resized.jpg', { type: 'image/jpeg' })) }));
 const camera = vi.hoisted(() => ({ photo: null as null | { file: File; capturedAt: Date; latitude: number | null; longitude: number | null }, props: null as null | { title: string; programId?: string } }));
 vi.mock('../camera/WatermarkCamera', () => ({
@@ -90,6 +92,28 @@ test('shows the backend reason when an upload fails', async () => {
 
   expect(await screen.findByRole('alert')).toHaveTextContent('Kabupaten belum dikonfigurasi ke zona');
   expect(screen.getByRole('button', { name: 'Coba unggah lagi' })).toBeVisible();
+});
+
+test('converts a HEIC photo from the gallery to JPEG before it is uploaded', async () => {
+  vi.stubGlobal('URL', { ...URL, createObjectURL: vi.fn(() => 'blob:preview'), revokeObjectURL: vi.fn() });
+  heicTo.mockResolvedValue(new Blob([new Uint8Array([0xff, 0xd8, 0xff, 0xe0])], { type: 'image/jpeg' }));
+  renderSlot();
+  // Windows browsers often give no type for HEIC: the extension is enough.
+  fireEvent.change(screen.getByLabelText('Pilih galeri'), { target: { files: [new File(['heic'], 'IMG_0001.HEIC', { type: '' })] } });
+  await waitFor(() => expect(uploadRequest).toHaveBeenCalled());
+  expect(heicTo).toHaveBeenCalledWith(expect.objectContaining({ type: 'image/jpeg', quality: 0.9 }));
+  const sent = (vi.mocked(uploadRequest).mock.calls[0][1] as FormData).get('file') as File;
+  expect(sent.name).toBe('IMG_0001.jpg');
+  expect(sent.type).toBe('image/jpeg');
+  expect(screen.getByLabelText('Pilih galeri')).toHaveAttribute('accept', expect.stringContaining('.heic'));
+});
+
+test('explains when a HEIC photo cannot be converted', async () => {
+  heicTo.mockRejectedValue(new Error('HEIF image not found'));
+  renderSlot();
+  fireEvent.change(screen.getByLabelText('Pilih galeri'), { target: { files: [new File(['heic'], 'rusak.heic', { type: 'image/heic' })] } });
+  expect(await screen.findByRole('alert')).toHaveTextContent('Foto HEIC tidak dapat diubah ke JPG');
+  expect(uploadRequest).not.toHaveBeenCalled();
 });
 
 test('uses the 44-pixel remove-media target contract', () => {
