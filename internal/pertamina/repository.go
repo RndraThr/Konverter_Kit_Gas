@@ -561,7 +561,8 @@ func (r *Repository) claimJob(ctx context.Context) (claimedJob, bool, error) {
 		WHERE id = (
 			SELECT id FROM pertamina_jobs
 			WHERE status = 'pending' OR (status = 'processing' AND locked_at < now() - $1::interval)
-			ORDER BY created_at LIMIT 1 FOR UPDATE SKIP LOCKED)
+			-- A sheet sync takes seconds, a Drive copy can take many minutes: syncs go first.
+			ORDER BY (kind = 'sync_sheet') DESC, created_at LIMIT 1 FOR UPDATE SKIP LOCKED)
 		RETURNING id::text, kind, COALESCE(target_id::text, ''), payload, attempts, COALESCE(created_by::text, ''), started_at
 	`, fmt.Sprintf("%d seconds", int(jobLease.Seconds()))).Scan(&job.ID, &job.Kind, &job.TargetID, &job.Payload, &job.Attempts, &job.CreatedBy, &job.StartedAt)
 	if errors.Is(err, pgx.ErrNoRows) {
