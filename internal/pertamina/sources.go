@@ -21,11 +21,13 @@ const (
 	SourceUpload    = "upload"
 	// SourceFolder is a Konkit folder (browser path); its files are copied at sync time.
 	SourceFolder = "konkit_folder"
+	// SourceDrive is a file or folder already in the Pertamina Drive; its link is written as is.
+	SourceDrive = "drive"
 )
 
 func validSourceType(sourceType string) bool {
 	switch sourceType {
-	case SourceActivity, SourceMediaFile, SourceRakorda, SourceAggregate, SourceUpload, SourceFolder:
+	case SourceActivity, SourceMediaFile, SourceRakorda, SourceAggregate, SourceUpload, SourceFolder, SourceDrive:
 		return true
 	}
 	return false
@@ -529,6 +531,32 @@ func (r *Repository) shipmentDocuments(ctx context.Context, regencyIDs []string)
 			summary.LastDate = date
 		}
 		out[regency] = summary
+	}
+	return out, rows.Err()
+}
+
+func (r *Repository) docNumbers(ctx context.Context, regencyID string) ([]DocNumber, error) {
+	rows, err := r.pool.Query(ctx, `
+		SELECT x.media_id::text, x.kategori,
+			COALESCE(NULLIF(x.nomor, ''), x.nomor_lain->>'lo', x.nomor_lain->>'do', ''), COALESCE(x.tanggal::text, ''), x.total,
+			COALESCE(am.display_name, '')
+		FROM pertamina_document_extracts x
+		LEFT JOIN activity_media am ON am.id = x.media_id
+		WHERE x.regency_id::text = $1 AND (am.id IS NULL OR am.status = 'active')
+		ORDER BY x.tanggal NULLS LAST, x.kategori`, regencyID)
+	if err != nil {
+		return nil, fmt.Errorf("list doc numbers: %w", err)
+	}
+	defer rows.Close()
+	out := []DocNumber{}
+	for rows.Next() {
+		var doc DocNumber
+		if err := rows.Scan(&doc.MediaID, &doc.Kategori, &doc.Nomor, &doc.Tanggal, &doc.Total, &doc.Name); err != nil {
+			return nil, fmt.Errorf("scan doc number: %w", err)
+		}
+		if doc.Nomor != "" {
+			out = append(out, doc)
+		}
 	}
 	return out, rows.Err()
 }

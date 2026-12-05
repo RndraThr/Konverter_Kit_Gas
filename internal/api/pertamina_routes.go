@@ -46,6 +46,7 @@ type PertaminaService interface {
 	DriveList(context.Context, string, string, string) (pertamina.DriveListing, error)
 	DriveCreateFolder(context.Context, string, string, string) (pertamina.DriveItem, error)
 	RecommendedFolders(context.Context, string, auth.RegencyScope) ([]pertamina.RecommendedFolder, error)
+	DocNumbers(context.Context, string, string, auth.RegencyScope) ([]pertamina.DocNumber, error)
 }
 
 const pertaminaPagePath = "/dashboard/laporan-pertamina"
@@ -266,6 +267,9 @@ func (h *Handler) handlePertaminaTarget(w http.ResponseWriter, r *http.Request, 
 			return
 		}
 		result, err := service.ExpandSelection(ctx, id, input.Paths, input.Files, scope)
+		writePertaminaResult(w, result, err)
+	case rest == "doc-numbers" && r.Method == http.MethodGet:
+		result, err := service.DocNumbers(ctx, id, query.Get("regency_id"), scope)
 		writePertaminaResult(w, result, err)
 	case rest == "samples" && r.Method == http.MethodGet:
 		result, err := service.Samples(ctx, id, query.Get("regency_id"), intQuery(r, "count", 10), query.Get("seed"), scope)
