@@ -78,7 +78,8 @@ func locateExisting(layout sheetLayout, existing []sheetRow, input placementInpu
 
 // planPlacements finds the sheet row of every input: the row of the previous
 // sync when it still holds the same record, else a row with the same natural
-// key (Kab/Kota + document number, or Kab/Kota + date for Sosialisasi), else
+// key (Kab/Kota + document number, + date for Pendistribusian, or Kab/Kota +
+// date for Sosialisasi), else
 // the row of the previous sync when it still holds the same Kab/Kota (the
 // record was edited in Konkit), else the next free row after the last used one. Rows never written by Konkit are
 // only reused when their natural key matches, so manual entries stay intact.
@@ -97,7 +98,12 @@ func planPlacements(layout sheetLayout, existing []sheetRow, inputs []placementI
 			return false
 		}
 		if hasDocument {
-			return documentKey(row.Document) != "" && documentKey(row.Document) == documentKey(input.Document)
+			same := documentKey(row.Document) != "" && documentKey(row.Document) == documentKey(input.Document)
+			// Pendistribusian has one row per handover day under the same BAST number.
+			if layout.Type == ReportPendistribusian {
+				return same && row.Date == input.DateSerial
+			}
+			return same
 		}
 		return row.Date == input.DateSerial
 	}

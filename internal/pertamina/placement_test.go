@@ -87,6 +87,26 @@ func TestPlanPlacementsResyncKeepsEditedAndNumberlessRows(t *testing.T) {
 	}
 }
 
+func TestPlanPlacementsPendistribusianDaysShareBAST(t *testing.T) {
+	layout, _ := LayoutFor(ReportPendistribusian)
+	// Days 1-2 of one titik serah were typed into the sheet by hand, same BAST.
+	rows := parseSheetRows(layout, [][]any{
+		{"Kota Langsa", nil, nil, nil, float64(46357), "001/260/LNG", float64(56)},
+		{"Kota Langsa", nil, nil, nil, float64(46358), "001/260/LNG", float64(103)},
+	})
+	got, err := planPlacements(layout, rows, []placementInput{
+		{ID: "d2", RegionKey: "KOTA LANGSA", Document: "001/260/LNG", DateSerial: 46358},
+		{ID: "d1", RegionKey: "KOTA LANGSA", Document: "001/260/LNG", DateSerial: 46357},
+		{ID: "d3", RegionKey: "KOTA LANGSA", Document: "001/260/LNG", DateSerial: 46359},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got[0].Row != 7 || got[1].Row != 6 || got[2].Row != 8 || got[2].Existing || got[2].Term != 3 {
+		t.Fatalf("placements = %+v", got)
+	}
+}
+
 func TestPlanPlacementsMovedRowAndFullSheet(t *testing.T) {
 	layout, _ := LayoutFor(ReportPendistribusian)
 	// The row synced earlier at row 6 was moved by someone to row 8.
@@ -95,7 +115,7 @@ func TestPlanPlacementsMovedRowAndFullSheet(t *testing.T) {
 		{},
 		{"Kab. Kampar", nil, nil, nil, float64(46361), "BAST-1", float64(20)},
 	})
-	got, err := planPlacements(layout, rows, []placementInput{{ID: "k", RegionKey: "KAB. KAMPAR", Document: "BAST-1", LastRow: 6}})
+	got, err := planPlacements(layout, rows, []placementInput{{ID: "k", RegionKey: "KAB. KAMPAR", Document: "BAST-1", DateSerial: 46361, LastRow: 6}})
 	if err != nil || got[0].Row != 8 || !got[0].Existing {
 		t.Fatalf("moved row = %+v, %v", got, err)
 	}
