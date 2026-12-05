@@ -28,15 +28,27 @@ export const sheetFields: Record<ReportType, {
   },
 };
 
-export type ConnectionStatus = {
-  client_id: string;
-  has_client_secret: boolean;
+/** The Google account one zone writes its sheet and Drive with. */
+export type ZoneAccount = {
+  zone_id: string;
   connected: boolean;
   account_email: string;
   connected_at?: string;
   last_error: string;
-  redirect_uri: string;
 };
+
+/** The app's OAuth client plus the account of every zone. */
+export type ConnectionStatus = {
+  client_id: string;
+  has_client_secret: boolean;
+  redirect_uri: string;
+  accounts: ZoneAccount[];
+};
+
+export function zoneAccount(status: ConnectionStatus | undefined, zoneID: string | undefined): ZoneAccount {
+  return status?.accounts?.find((account) => account.zone_id === zoneID)
+    ?? { zone_id: zoneID ?? '', connected: false, account_email: '', last_error: '' };
+}
 
 export type WorkbookRegion = { sheet_name: string; province: string; target: number; key: string; folder_ids: Partial<Record<ReportType, string>> };
 

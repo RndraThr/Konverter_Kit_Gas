@@ -107,6 +107,36 @@ func TestPlanPlacementsPendistribusianDaysShareBAST(t *testing.T) {
 	}
 }
 
+func TestPlanPlacementsFillsRowsThatOnlyNameTheKabKota(t *testing.T) {
+	layout, _ := LayoutFor(ReportSosialisasi)
+	// Row 6 only names Tanah Datar (typed in advance). Row 7 is a full manual entry.
+	rows := parseSheetRows(layout, [][]any{
+		{"Kab. Tanah Datar", "Sumatera Barat", float64(210), float64(1)},
+		{"Kab. Banyumas", nil, nil, nil, float64(46361), float64(40)},
+	})
+	if !rows[0].Blank || rows[1].Blank || !rows[0].Used {
+		t.Fatalf("rows = %+v", rows)
+	}
+	got, err := planPlacements(layout, rows, []placementInput{
+		{ID: "td", RegionKey: "KAB. TANAH DATAR", DateSerial: 46353},
+		{ID: "td2", RegionKey: "KAB. TANAH DATAR", DateSerial: 46360},
+		{ID: "wng", RegionKey: "KAB. WONOGIRI", DateSerial: 46353},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []placement{
+		{ID: "td", Row: 6, Term: 1, Existing: true},
+		{ID: "td2", Row: 8, Term: 2},
+		{ID: "wng", Row: 9, Term: 1},
+	}
+	for i := range want {
+		if got[i] != want[i] {
+			t.Errorf("placement %d = %+v, want %+v", i, got[i], want[i])
+		}
+	}
+}
+
 func TestPlanPlacementsMovedRowAndFullSheet(t *testing.T) {
 	layout, _ := LayoutFor(ReportPendistribusian)
 	// The row synced earlier at row 6 was moved by someone to row 8.
@@ -122,7 +152,7 @@ func TestPlanPlacementsMovedRowAndFullSheet(t *testing.T) {
 
 	full := make([][]any, lastDataRow-firstDataRow+1)
 	for i := range full {
-		full[i] = []any{"Kab. Siak"}
+		full[i] = []any{"Kab. Siak", nil, nil, nil, float64(46361)}
 	}
 	if _, err := planPlacements(layout, parseSheetRows(layout, full), []placementInput{{ID: "n", RegionKey: "KAB. SIAK", Document: "NEW"}}); err != ErrSheetFull {
 		t.Fatalf("full sheet err = %v", err)

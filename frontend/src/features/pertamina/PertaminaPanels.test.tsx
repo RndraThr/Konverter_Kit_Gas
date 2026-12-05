@@ -11,7 +11,7 @@ import type { ReportRow, Target } from './types';
 vi.mock('../../lib/api', () => ({ apiRequest: vi.fn(), ApiError: class ApiError extends Error {} }));
 
 const status = {
-  client_id: '', has_client_secret: false, connected: false, account_email: '', last_error: '',
+  client_id: '', has_client_secret: false, accounts: [] as { zone_id: string; connected: boolean; account_email: string; last_error: string }[],
   redirect_uri: 'https://konkit.example/api/v1/pertamina/google/callback',
 };
 
@@ -68,6 +68,40 @@ test('settings show the redirect URI and save the client and the sheet link', as
   await user.type(await screen.findByLabelText('Link Google Sheet monitoring Pertamina'), 'https://docs.google.com/spreadsheets/d/sheet-1/edit');
   await user.click(screen.getByRole('button', { name: 'Simpan sheet' }));
   await waitFor(() => expect(apiRequest).toHaveBeenCalledWith('/api/v1/pertamina/targets', expect.objectContaining({ method: 'PUT' })));
+});
+
+test('each zone connects and disconnects its own Google account', async () => {
+  const user = userEvent.setup();
+  const assign = vi.fn();
+  vi.stubGlobal('location', { ...window.location, assign });
+  const connected = {
+    ...status, client_id: 'id.apps.googleusercontent.com', has_client_secret: true,
+    accounts: [{ zone_id: 'zone-1', connected: true, account_email: 'zona1@perusahaan.test', last_error: '' }],
+  };
+  vi.mocked(apiRequest).mockImplementation(async (path, init) => {
+    const url = String(path);
+    if (url === '/api/v1/pertamina/google' && !init?.method) return { data: connected };
+    if (url === '/api/v1/pertamina/google/connect') return { data: { auth_url: 'https://accounts.google.com/o/oauth2/auth?x=1' } };
+    if (url.startsWith('/api/v1/pertamina/google?zone_id=')) return { data: { ...connected, accounts: [] } };
+    if (url === '/api/v1/pertamina/zones') return { data: [
+      { zone_id: 'zone-1', zone_name: 'ZONA 1', program_id: 'program-1', program_name: 'KONKIT 2026', regency_count: 23 },
+      { zone_id: 'zone-2', zone_name: 'ZONA 2', program_id: 'program-1', program_name: 'KONKIT 2026', regency_count: 24 },
+    ] };
+    return { data: [] };
+  });
+  renderWith(<SettingsPanel />);
+  expect(await screen.findByText('zona1@perusahaan.test')).toBeInTheDocument();
+  expect(screen.getByText('Akun Google belum terhubung')).toBeInTheDocument();
+
+  await user.click(screen.getByRole('button', { name: 'Hubungkan akun ZONA 2' }));
+  await waitFor(() => expect(apiRequest).toHaveBeenCalledWith('/api/v1/pertamina/google/connect', expect.objectContaining({
+    method: 'POST', body: JSON.stringify({ zone_id: 'zone-2' }),
+  })));
+  await waitFor(() => expect(assign).toHaveBeenCalledWith('https://accounts.google.com/o/oauth2/auth?x=1'));
+
+  await user.click(screen.getByRole('button', { name: 'Putuskan' }));
+  await waitFor(() => expect(apiRequest).toHaveBeenCalledWith('/api/v1/pertamina/google?zone_id=zone-1', expect.objectContaining({ method: 'DELETE' })));
+  vi.unstubAllGlobals();
 });
 
 test('reports show the sheet columns and start a sync of the open sheet', async () => {

@@ -41,38 +41,75 @@ const (
 	CallbackPath = "/api/v1/pertamina/google/callback"
 )
 
-// ConnectionStatus is what the browser may see of the Google connection.
-// Secrets never leave the server.
-type ConnectionStatus struct {
-	ClientID        string     `json:"client_id"`
-	HasClientSecret bool       `json:"has_client_secret"`
-	Connected       bool       `json:"connected"`
-	AccountEmail    string     `json:"account_email"`
-	ConnectedAt     *time.Time `json:"connected_at,omitempty"`
-	LastError       string     `json:"last_error"`
-	RedirectURI     string     `json:"redirect_uri"`
+// ZoneAccount is the Google account one zone writes its workbook and Drive with.
+type ZoneAccount struct {
+	ZoneID       string     `json:"zone_id"`
+	Connected    bool       `json:"connected"`
+	AccountEmail string     `json:"account_email"`
+	ConnectedAt  *time.Time `json:"connected_at,omitempty"`
+	LastError    string     `json:"last_error"`
 }
 
-// connectionRecord is the stored row of pertamina_google_connection.
+// ConnectionStatus is what the browser may see of the Google connection: the
+// app-wide OAuth client and the account of every zone. Secrets never leave the
+// server.
+type ConnectionStatus struct {
+	ClientID        string        `json:"client_id"`
+	HasClientSecret bool          `json:"has_client_secret"`
+	RedirectURI     string        `json:"redirect_uri"`
+	Accounts        []ZoneAccount `json:"accounts"`
+}
+
+// Account returns the account of a zone (not connected when there is none).
+func (s ConnectionStatus) Account(zoneID string) ZoneAccount {
+	for _, account := range s.Accounts {
+		if account.ZoneID == zoneID {
+			return account
+		}
+	}
+	return ZoneAccount{ZoneID: zoneID}
+}
+
+// connectionRecord is the OAuth client (pertamina_google_connection) with the
+// stored accounts (pertamina_google_accounts).
 type connectionRecord struct {
 	ClientID        string
 	ClientSecretEnc string
+	Accounts        []accountRecord
+}
+
+// accountRecord is one row of pertamina_google_accounts.
+type accountRecord struct {
+	ZoneID          string
 	RefreshTokenEnc string
 	AccountEmail    string
 	ConnectedAt     *time.Time
 	LastError       string
 }
 
+func (r connectionRecord) account(zoneID string) accountRecord {
+	for _, account := range r.Accounts {
+		if account.ZoneID == zoneID {
+			return account
+		}
+	}
+	return accountRecord{ZoneID: zoneID}
+}
+
 func (r connectionRecord) status(redirectURI string) ConnectionStatus {
-	return ConnectionStatus{
+	status := ConnectionStatus{
 		ClientID:        r.ClientID,
 		HasClientSecret: r.ClientSecretEnc != "",
-		Connected:       r.RefreshTokenEnc != "",
-		AccountEmail:    r.AccountEmail,
-		ConnectedAt:     r.ConnectedAt,
-		LastError:       r.LastError,
 		RedirectURI:     redirectURI,
+		Accounts:        make([]ZoneAccount, 0, len(r.Accounts)),
 	}
+	for _, account := range r.Accounts {
+		status.Accounts = append(status.Accounts, ZoneAccount{
+			ZoneID: account.ZoneID, Connected: account.RefreshTokenEnc != "", AccountEmail: account.AccountEmail,
+			ConnectedAt: account.ConnectedAt, LastError: account.LastError,
+		})
+	}
+	return status
 }
 
 // validateClientID accepts only the Web client ID format Google issues.

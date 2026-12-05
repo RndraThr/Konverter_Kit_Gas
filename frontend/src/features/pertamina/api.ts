@@ -190,10 +190,10 @@ export function useSettingsMutations() {
       onSuccess: refresh,
     }),
     connect: useMutation({
-      mutationFn: () => apiRequest<Data<{ auth_url: string }>>(`${base}/google/connect`, { method: 'POST' }),
+      mutationFn: (zoneID: string) => apiRequest<Data<{ auth_url: string }>>(`${base}/google/connect`, json('POST', { zone_id: zoneID })),
     }),
     disconnect: useMutation({
-      mutationFn: () => apiRequest<Data<ConnectionStatus>>(`${base}/google`, { method: 'DELETE' }),
+      mutationFn: (zoneID: string) => apiRequest<Data<ConnectionStatus>>(`${base}/google?zone_id=${encodeURIComponent(zoneID)}`, { method: 'DELETE' }),
       onSuccess: refresh,
     }),
     saveTarget: useMutation({

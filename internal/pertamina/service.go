@@ -106,7 +106,7 @@ func (s *Service) SaveTarget(ctx context.Context, actor auth.Principal, meta aut
 	if err != nil {
 		return Target{}, err
 	}
-	if status, err := s.connection.Status(ctx); err == nil && status.Connected {
+	if connected, err := s.connection.connected(ctx, strings.TrimSpace(zoneID)); err == nil && connected {
 		if _, err := s.VerifyTarget(ctx, id); err != nil {
 			log.Printf("pertamina: verify after save: %v", err)
 		}
@@ -120,13 +120,13 @@ func (s *Service) VerifyTarget(ctx context.Context, id string) (Target, error) {
 	if err != nil {
 		return Target{}, err
 	}
-	clients, err := s.connection.clients(ctx)
+	clients, err := s.connection.clients(ctx, target.ZoneID)
 	if err != nil {
 		return Target{}, err
 	}
 	verified, err := verifyWorkbook(ctx, realSheets{service: clients.Sheets}, target.SpreadsheetID)
 	if err != nil {
-		err = s.connection.noteGoogleError(ctx, err)
+		err = s.connection.noteGoogleError(ctx, target.ZoneID, err)
 		_ = s.repo.saveVerification(context.WithoutCancel(ctx), id, "", nil, FriendlyError(err))
 		return Target{}, err
 	}
@@ -351,19 +351,19 @@ func (s *Service) deleteStored(keys []string) {
 }
 
 func (s *Service) clearSheetRow(ctx context.Context, target Target, row ReportRow) error {
-	clients, err := s.connection.clients(ctx)
+	clients, err := s.connection.clients(ctx, target.ZoneID)
 	if err != nil {
 		return err
 	}
 	api := realSheets{service: clients.Sheets}
 	_, tabs, err := api.tabs(ctx, target.SpreadsheetID)
 	if err != nil {
-		return s.connection.noteGoogleError(ctx, err)
+		return s.connection.noteGoogleError(ctx, target.ZoneID, err)
 	}
 	layout := layouts[row.ReportType]
 	values, err := api.readValues(ctx, target.SpreadsheetID, dataRange(layout), false)
 	if err != nil {
-		return s.connection.noteGoogleError(ctx, err)
+		return s.connection.noteGoogleError(ctx, target.ZoneID, err)
 	}
 	input, err := placementFor(target, row)
 	if err != nil {
@@ -373,7 +373,7 @@ func (s *Service) clearSheetRow(ctx context.Context, target Target, row ReportRo
 	if !found {
 		return ErrRowNotFoundInSheet
 	}
-	return s.connection.noteGoogleError(ctx, api.batchUpdate(ctx, target.SpreadsheetID, buildClearRequests(tabs[layout.Title], layout, sheetRow)))
+	return s.connection.noteGoogleError(ctx, target.ZoneID, api.batchUpdate(ctx, target.SpreadsheetID, buildClearRequests(tabs[layout.Title], layout, sheetRow)))
 }
 
 func dataRange(layout sheetLayout) string {
@@ -769,9 +769,9 @@ func (s *Service) StartSync(ctx context.Context, actor auth.Principal, meta auth
 	if target.VerifiedAt == nil {
 		return Job{}, ErrTargetNotVerified
 	}
-	if status, err := s.connection.Status(ctx); err != nil {
+	if connected, err := s.connection.connected(ctx, target.ZoneID); err != nil {
 		return Job{}, err
-	} else if !status.Connected {
+	} else if !connected {
 		return Job{}, ErrGoogleNotConnected
 	}
 	payload := syncPayload{Sort: sortBy}
@@ -809,7 +809,7 @@ func (s *Service) StartCopy(ctx context.Context, actor auth.Principal, meta auth
 	if len(expanded) == 0 {
 		return Job{}, ErrNothingToCopy
 	}
-	clients, err := s.connection.clients(ctx)
+	clients, err := s.connection.clients(ctx, target.ZoneID)
 	if err != nil {
 		return Job{}, err
 	}
@@ -964,7 +964,7 @@ func (s *Service) checkWithinRoot(ctx context.Context, api driveAPI, target Targ
 	for depth := 0; depth < 12; depth++ {
 		item, err := api.get(ctx, current)
 		if err != nil {
-			return nil, s.connection.noteGoogleError(ctx, err)
+			return nil, s.connection.noteGoogleError(ctx, target.ZoneID, err)
 		}
 		if !item.IsFolder {
 			return nil, ErrFolderOutsideRoot
@@ -994,7 +994,7 @@ func (s *Service) DriveList(ctx context.Context, targetID, folderID, pageToken s
 	if folderID == "" {
 		folderID = roots[0]
 	}
-	clients, err := s.connection.clients(ctx)
+	clients, err := s.connection.clients(ctx, target.ZoneID)
 	if err != nil {
 		return DriveListing{}, err
 	}
@@ -1005,7 +1005,7 @@ func (s *Service) DriveList(ctx context.Context, targetID, folderID, pageToken s
 	}
 	items, next, err := api.list(ctx, folderID, pageToken)
 	if err != nil {
-		return DriveListing{}, s.connection.noteGoogleError(ctx, err)
+		return DriveListing{}, s.connection.noteGoogleError(ctx, target.ZoneID, err)
 	}
 	return DriveListing{Folder: chain[len(chain)-1], Breadcrumb: chain, Items: items, NextPage: next, RootID: roots[0]}, nil
 }
@@ -1020,7 +1020,7 @@ func (s *Service) DriveCreateFolder(ctx context.Context, targetID, parentID, nam
 	if err != nil {
 		return DriveItem{}, err
 	}
-	clients, err := s.connection.clients(ctx)
+	clients, err := s.connection.clients(ctx, target.ZoneID)
 	if err != nil {
 		return DriveItem{}, err
 	}
@@ -1029,7 +1029,7 @@ func (s *Service) DriveCreateFolder(ctx context.Context, targetID, parentID, nam
 		return DriveItem{}, err
 	}
 	item, err := ensureFolder(ctx, api, parentID, name)
-	return item, s.connection.noteGoogleError(ctx, err)
+	return item, s.connection.noteGoogleError(ctx, target.ZoneID, err)
 }
 
 // ---------- Google connection (thin wrappers for the API layer) ----------
@@ -1042,16 +1042,16 @@ func (s *Service) SaveGoogleClient(ctx context.Context, actor auth.Principal, me
 	return s.connection.SaveClient(ctx, actor, meta, clientID, clientSecret)
 }
 
-func (s *Service) GoogleAuthURL(ctx context.Context, actor auth.Principal) (string, error) {
-	return s.connection.AuthURL(ctx, actor)
+func (s *Service) GoogleAuthURL(ctx context.Context, actor auth.Principal, zoneID string) (string, error) {
+	return s.connection.AuthURL(ctx, actor, zoneID)
 }
 
 func (s *Service) GoogleCallback(ctx context.Context, actor auth.Principal, meta auth.ClientMeta, state, code string) (ConnectionStatus, error) {
 	return s.connection.Callback(ctx, actor, meta, state, code)
 }
 
-func (s *Service) GoogleDisconnect(ctx context.Context, actor auth.Principal, meta auth.ClientMeta) (ConnectionStatus, error) {
-	return s.connection.Disconnect(ctx, actor, meta)
+func (s *Service) GoogleDisconnect(ctx context.Context, actor auth.Principal, meta auth.ClientMeta, zoneID string) (ConnectionStatus, error) {
+	return s.connection.Disconnect(ctx, actor, meta, zoneID)
 }
 
 // RecommendedFolders lists the Konkit folders suggested for a row's Link Foto fields.
@@ -1094,14 +1094,14 @@ func (s *Service) attachRecommended(ctx context.Context, actor auth.Principal, r
 // driveItemInRoot reads a Drive file or folder and checks that it sits inside
 // the workbook's documentation folders.
 func (s *Service) driveItemInRoot(ctx context.Context, target Target, id string) (DriveItem, error) {
-	clients, err := s.connection.clients(ctx)
+	clients, err := s.connection.clients(ctx, target.ZoneID)
 	if err != nil {
 		return DriveItem{}, err
 	}
 	api := realDrive{service: clients.Drive}
 	item, err := api.get(ctx, strings.TrimSpace(id))
 	if err != nil {
-		return DriveItem{}, s.connection.noteGoogleError(ctx, err)
+		return DriveItem{}, s.connection.noteGoogleError(ctx, target.ZoneID, err)
 	}
 	parent := item.ID
 	if !item.IsFolder {
