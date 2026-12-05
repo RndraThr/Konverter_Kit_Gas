@@ -7,6 +7,7 @@ import { SearchableSelect } from '../../components/SearchableSelect';
 import { Button } from '../../components/ui/button';
 import { cn } from '../../lib/utils';
 import { useGoogleStatus, useZones } from './api';
+import { zoneAccount } from './types';
 import { ReportsPanel } from './ReportsPanel';
 import { SettingsPanel } from './SettingsPanel';
 import { TransferPanel } from './TransferPanel';
@@ -53,7 +54,8 @@ export function PertaminaPage() {
   const connection = google.data?.data;
   const currentZone = targets.find((zone) => zone.target?.id === targetID);
   const current = currentZone?.target;
-  const ready = Boolean(connection?.connected && current?.verified_at);
+  const account = zoneAccount(connection, currentZone?.zone_id);
+  const ready = Boolean(account.connected && current?.verified_at);
   const setTab = (value: Tab) => {
     const next = new URLSearchParams(params);
     next.set('tab', value);
@@ -68,7 +70,7 @@ export function PertaminaPage() {
         <p className="max-w-2xl text-sm text-muted-foreground">Isi sheet Monitoring Konversi BBM-BBG Petani dan kirim dokumentasi ke Drive Pertamina langsung dari data Konkit.</p>
       </div>
       <div className="flex flex-wrap items-center gap-2">
-        {connection ? <StatusPill ok={connection.connected} label={connection.connected ? (connection.account_email || 'Google terhubung') : 'Google belum terhubung'} /> : null}
+        {connection && currentZone ? <StatusPill ok={account.connected} label={account.connected ? (account.account_email || 'Google terhubung') : `Akun Google ${currentZone.zone_name} belum terhubung`} /> : null}
         {zones.data ? <StatusPill ok={Boolean(current?.verified_at)} label={current ? `${currentZone?.zone_name} · ${current.verified_at ? 'sheet terverifikasi' : 'sheet belum diverifikasi'}` : 'Sheet belum diatur'} title={current?.spreadsheet_title} /> : null}
         {targets.length > 1 ? <SearchableSelect aria-label="Sheet zona" className="w-44" value={targetID} onValueChange={setTargetID} options={targets.map((zone) => ({ value: zone.target!.id, label: zone.zone_name }))} /> : null}
         {current?.spreadsheet_url ? <Button nativeButton={false} variant="outline" render={<a href={current.spreadsheet_url} target="_blank" rel="noreferrer" />}><ExternalLink aria-hidden="true" />Buka sheet</Button> : null}
@@ -96,7 +98,7 @@ export function PertaminaPage() {
 
     {tab === 'pengaturan' ? <SettingsPanel />
       : zones.isPending || google.isPending ? <DataState kind="loading" title="Memuat" description="Membaca pengaturan Laporan Pertamina." />
-        : !ready || !current ? <DataState kind="empty" title="Belum siap" description="Hubungkan akun Google, lalu simpan dan verifikasi link sheet di tab Pengaturan." action={{ label: 'Buka Pengaturan', onClick: () => setTab('pengaturan') }} />
+        : !ready || !current ? <DataState kind="empty" title="Belum siap" description={`Hubungkan akun Google ${currentZone?.zone_name ?? 'zona ini'}, lalu simpan dan verifikasi link sheet di tab Pengaturan.`} action={{ label: 'Buka Pengaturan', onClick: () => setTab('pengaturan') }} />
           : tab === 'drive' ? <TransferPanel targetID={current.id} /> : <ReportsPanel targetID={current.id} />}
   </div>;
 }

@@ -141,7 +141,7 @@ func (s *Service) runSync(ctx context.Context, job claimedJob) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	clients, err := s.connection.clients(ctx)
+	clients, err := s.connection.clients(ctx, target.ZoneID)
 	if err != nil {
 		return "", err
 	}
@@ -149,7 +149,7 @@ func (s *Service) runSync(ctx context.Context, job claimedJob) (string, error) {
 	driveClient := realDrive{service: clients.Drive}
 	verified, err := verifyWorkbook(ctx, sheetsClient, target.SpreadsheetID)
 	if err != nil {
-		return "", s.connection.noteGoogleError(ctx, err)
+		return "", s.connection.noteGoogleError(ctx, target.ZoneID, err)
 	}
 	if err := s.repo.saveVerification(ctx, target.ID, verified.Title, &verified.Map, ""); err != nil {
 		return "", err
@@ -187,7 +187,7 @@ func (s *Service) runSync(ctx context.Context, job claimedJob) (string, error) {
 		count, err := s.syncSheet(ctx, job, target, verified.Tabs, sheetsClient, driveClient, reportType, rows, payload.Sort, counter)
 		written += count
 		if err != nil {
-			return fmt.Sprintf("%d baris ditulis sebelum gagal", written), s.connection.noteGoogleError(ctx, err)
+			return fmt.Sprintf("%d baris ditulis sebelum gagal", written), s.connection.noteGoogleError(ctx, target.ZoneID, err)
 		}
 	}
 	message := fmt.Sprintf("%d baris ditulis ke sheet", written)
@@ -413,7 +413,7 @@ func (s *Service) runCopy(ctx context.Context, job claimedJob) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	clients, err := s.connection.clients(ctx)
+	clients, err := s.connection.clients(ctx, target.ZoneID)
 	if err != nil {
 		return "", err
 	}
@@ -456,7 +456,7 @@ func (s *Service) runCopy(ctx context.Context, job claimedJob) (string, error) {
 			}
 			apiReconnect := isRevokedTokenError(err)
 			if apiReconnect {
-				_ = s.connection.noteGoogleError(ctx, err)
+				_ = s.connection.noteGoogleError(ctx, target.ZoneID, err)
 			}
 			counter.failed++
 			if source.SourceID == "" {

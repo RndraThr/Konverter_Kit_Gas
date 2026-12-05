@@ -19,9 +19,9 @@ import (
 type PertaminaService interface {
 	GoogleStatus(context.Context) (pertamina.ConnectionStatus, error)
 	SaveGoogleClient(context.Context, auth.Principal, auth.ClientMeta, string, string) (pertamina.ConnectionStatus, error)
-	GoogleAuthURL(context.Context, auth.Principal) (string, error)
+	GoogleAuthURL(context.Context, auth.Principal, string) (string, error)
 	GoogleCallback(context.Context, auth.Principal, auth.ClientMeta, string, string) (pertamina.ConnectionStatus, error)
-	GoogleDisconnect(context.Context, auth.Principal, auth.ClientMeta) (pertamina.ConnectionStatus, error)
+	GoogleDisconnect(context.Context, auth.Principal, auth.ClientMeta, string) (pertamina.ConnectionStatus, error)
 	Zones(context.Context) ([]pertamina.Zone, error)
 	Target(context.Context, string) (pertamina.Target, error)
 	SaveTarget(context.Context, auth.Principal, auth.ClientMeta, string, string, string) (pertamina.Target, error)
@@ -55,9 +55,9 @@ const pertaminaPagePath = "/dashboard/laporan-pertamina"
 //
 //	GET    google                                 connection status (view)
 //	PUT    google/client                          save OAuth client id/secret (manage)
-//	POST   google/connect                         consent URL (manage)
+//	POST   google/connect                         consent URL for {zone_id}'s account (manage)
 //	GET    google/callback                        Google redirect target, then back to the page (manage)
-//	DELETE google                                 forget the account (manage)
+//	DELETE google?zone_id=                        forget a zone's account (manage)
 //	GET    zones                                  zones with their workbook (view)
 //	GET    source-groups                          groups of the file browser (view)
 //	PUT    targets                                link a spreadsheet to a zone (manage)
@@ -109,7 +109,7 @@ func (h *Handler) handlePertamina(w http.ResponseWriter, r *http.Request, rc req
 		result, err := service.GoogleStatus(ctx)
 		writePertaminaResult(w, result, err)
 	case path == "google" && r.Method == http.MethodDelete:
-		result, err := service.GoogleDisconnect(ctx, rc.principal, meta)
+		result, err := service.GoogleDisconnect(ctx, rc.principal, meta, r.URL.Query().Get("zone_id"))
 		writePertaminaResult(w, result, err)
 	case path == "google/client" && r.Method == http.MethodPut:
 		var input struct {
@@ -122,7 +122,13 @@ func (h *Handler) handlePertamina(w http.ResponseWriter, r *http.Request, rc req
 		result, err := service.SaveGoogleClient(ctx, rc.principal, meta, input.ClientID, input.ClientSecret)
 		writePertaminaResult(w, result, err)
 	case path == "google/connect" && r.Method == http.MethodPost:
-		authURL, err := service.GoogleAuthURL(ctx, rc.principal)
+		var input struct {
+			ZoneID string `json:"zone_id"`
+		}
+		if !decodeJSON(w, r, &input) {
+			return
+		}
+		authURL, err := service.GoogleAuthURL(ctx, rc.principal, input.ZoneID)
 		writePertaminaResult(w, map[string]string{"auth_url": authURL}, err)
 	case path == "google/callback" && r.Method == http.MethodGet:
 		query := r.URL.Query()
