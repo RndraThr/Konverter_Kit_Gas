@@ -49,7 +49,8 @@ function RowsTable({ targetID, type }: { targetID: string; type: ReportType }) {
   if (target.isPending || rows.isPending) return <DataState kind="loading" title="Memuat laporan" description="Membaca baris laporan." />;
   if (target.isError || rows.isError || !target.data) return <DataState kind="error" title="Laporan belum dapat dimuat" description="Periksa koneksi lalu coba lagi." action={{ label: 'Coba lagi', onClick: () => { void target.refetch(); void rows.refetch(); } }} />;
   const data = sortRows(rows.data?.data ?? [], sort);
-  const ready = data.filter((row) => row.state === 'pending' || row.state === 'error').length;
+  const heldRow = (row: ReportRow) => type !== 'pengiriman' && row.sheet_row == null && row.problems.length > 0;
+  const ready = data.filter((row) => (row.state === 'pending' || row.state === 'error') && !heldRow(row)).length;
   const incomplete = data.filter((row) => row.problems.length > 0).length;
 
   const startSync = () => sync.mutate({ types: [type], sort }, {
@@ -67,7 +68,7 @@ function RowsTable({ targetID, type }: { targetID: string; type: ReportType }) {
   return <div className="space-y-4">
     <div className="flex flex-wrap items-center justify-between gap-3">
       <div className="flex flex-wrap items-center gap-3">
-        <p className="text-sm text-muted-foreground">{data.length} baris · {ready} perlu sinkron · {incomplete} masih ada kekurangan</p>
+        <p className="text-sm text-muted-foreground">{data.length} baris · {ready} perlu sinkron · {incomplete} masih ada kekurangan{type === 'pengiriman' ? '' : ` (${data.filter(heldRow).length} ditahan)`}</p>
         <Segmented label="Urutkan" value={sort} onChange={changeSort} options={[{ value: 'date', label: 'Urut tanggal' }, { value: 'regency', label: 'Urut Kab/Kota' }]} />
       </div>
       <div className="flex flex-wrap gap-2">
@@ -101,7 +102,7 @@ export function ReportsPanel({ targetID }: { targetID: string }) {
   const [type, setType] = useState<ReportType>('pengiriman');
   const sheet = reportTypes.find((item) => item.value === type)?.sheet;
   return <Panel labelledBy="pertamina-reports-title" icon={<FileSpreadsheet />} title="Laporan ke sheet Pertamina"
-    description={`1 baris = 1 termin di ${sheet}. Hanya kolom isian yang ditulis; rumus dan kolom abu-abu tidak tersentuh.`}
+    description={`1 baris = 1 termin di ${sheet}. Hanya kolom isian yang ditulis; rumus dan kolom abu-abu tidak tersentuh.${type === 'pengiriman' ? '' : ' Baris yang belum lengkap ditahan dan baru dikirim setelah lengkap.'}`}
     actions={<Segmented label="Jenis laporan" value={type} onChange={setType} options={reportTypes.map((item) => ({ value: item.value, label: item.label }))} />}>
     <RowsTable key={type} targetID={targetID} type={type} />
   </Panel>;
