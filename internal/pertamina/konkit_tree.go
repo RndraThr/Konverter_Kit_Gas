@@ -17,7 +17,7 @@ import (
 //	r:<regency>/kegiatan[/<activity type>]        Dokumentasi kegiatan
 //	r:<regency>/distribusi[/<date>[/s:<slot>]]    Pendistribusian per tanggal and per nomor bagi
 //	r:<regency>/ba                                Berita Acara (generated and scanned)
-//	r:<regency>/dokumen                           Dokumen pendukung
+//	r:<regency>/dokumen[/do]                      Dokumen pendukung (do = scan DO/LO/SPP/SJ only)
 //
 // It is read from the database, so it works the same with local and Drive storage.
 
@@ -88,6 +88,13 @@ var konkitActivityLabels = map[string]string{
 	"kegiatan_distribusi": "Kegiatan Pendistribusian", "closing_kabupaten": "Closing Kabupaten",
 }
 
+// doPattern picks the Surat Jalan / DO / LO / SPP scans out of the Dokumen Pendukung names
+// ({code}-{NAME}-{date}); doFolderName is the virtual folder holding them.
+const (
+	doPattern    = `(^|-)(DO|LO|SPP|SJ|SURAT-JALAN)-`
+	doFolderName = "Scan DO - SJ"
+)
+
 var documentLabels = map[string]string{
 	"dp3": "BA DP3", "daily_recap": "Rekap Harian", "closing_titik_serah": "BA Closing Titik Serah", "closing_kabupaten": "BA Closing Kabupaten",
 	"pemeriksaan": "BA Pemeriksaan Barang", "gas_elpiji": "BA Gas Elpiji", "gas_elpiji_gabungan": "BA Gas Elpiji (gabungan)",
@@ -129,7 +136,7 @@ func slotFolderName(slotNumber int, recipient string) string {
 type konkitNode struct {
 	RegencyID string
 	Category  string // kegiatan, distribusi, ba, dokumen
-	Activity  string
+	Activity  string // kegiatan: activity type; dokumen: "do" for the DO/SJ scans
 	Date      string
 	SlotID    string
 }
@@ -177,6 +184,13 @@ func parseKonkitPath(path string) (konkitNode, error) {
 				return konkitNode{}, ErrNodeInvalid
 			}
 			node.SlotID = parts[3][2:]
+		}
+	case "dokumen":
+		if len(parts) > 3 || (len(parts) == 3 && parts[2] != "do") {
+			return konkitNode{}, ErrNodeInvalid
+		}
+		if len(parts) == 3 {
+			node.Activity = "do"
 		}
 	default:
 		if len(parts) > 2 {
@@ -304,9 +318,22 @@ func (r *Repository) listKonkitNode(ctx context.Context, target Target, path str
 		}
 		rows.Close()
 	case node.Category == "kegiatan" || node.Category == "dokumen":
-		activity := node.Activity
+		activity, filter := node.Activity, "true"
 		if node.Category == "dokumen" {
 			activity = "dokumen_pendukung"
+			if node.Activity == "do" {
+				filter = "am.display_name ~* '" + doPattern + "'"
+				listing.Breadcrumb = append(listing.Breadcrumb, KonkitCrumb{Path: base + "/dokumen/do", Name: doFolderName})
+			} else {
+				filter = "am.display_name !~* '" + doPattern + "'"
+				var count int
+				if err := r.pool.QueryRow(ctx, `SELECT count(*) FROM activity_media am WHERE am.regency_id::text = $2 AND am.status = 'active'
+					AND am.activity_type = 'dokumen_pendukung' AND am.display_name ~* '`+doPattern+`' AND (am.program_id IS NULL OR am.program_id::text = $1)`,
+					target.ProgramID, node.RegencyID).Scan(&count); err != nil {
+					return KonkitListing{}, fmt.Errorf("count do scans: %w", err)
+				}
+				listing.Folders = append(listing.Folders, KonkitFolder{Path: base + "/dokumen/do", Name: doFolderName, Count: count, Hint: "scan"})
+			}
 		} else {
 			listing.Breadcrumb = append(listing.Breadcrumb, KonkitCrumb{Path: base + "/kegiatan/" + activity, Name: konkitActivityLabels[activity]})
 		}
@@ -315,7 +342,7 @@ func (r *Repository) listKonkitNode(ctx context.Context, target Target, path str
 				(am.uploaded_at AT TIME ZONE 'Asia/Jakarta')::date::text, am.regency_id::text, am.activity_type, count(*) OVER ()
 			FROM activity_media am
 			WHERE am.regency_id::text = $2 AND am.status = 'active' AND am.media_type IN ('image', 'document') AND am.activity_type = $3
-				AND (am.program_id IS NULL OR am.program_id::text = $1)
+				AND (am.program_id IS NULL OR am.program_id::text = $1) AND `+filter+`
 			ORDER BY am.uploaded_at, am.id LIMIT $4 OFFSET $5`, target.ProgramID, node.RegencyID, activity, pageSize, offset)
 	case node.Category == "distribusi" && node.Date == "":
 		rows, err := r.pool.Query(ctx, `
@@ -436,7 +463,11 @@ func (r *Repository) collectFiles(ctx context.Context, listing *KonkitListing, q
 		item.ContentURL = sourceContentURL(item.SourceType, item.SourceID)
 		listing.Files = append(listing.Files, item)
 	}
-	return rows.Err()
+	if err := rows.Err(); err != nil {
+		return err
+	}
+	rows.Close()
+	return r.attachExtracts(ctx, listing.Files)
 }
 
 // expandKonkitNode lists every file under a folder, with the subfolders to recreate.
@@ -505,4 +536,97 @@ func (r *Repository) sampleSlots(ctx context.Context, target Target, regencyID s
 		result.Eligible = 0
 	}
 	return result, nil
+}
+
+// RecommendedFolder is a Konkit folder suggested for one Link Foto field.
+type RecommendedFolder struct {
+	Field string `json:"field"`
+	Path  string `json:"path"`
+	Name  string `json:"name"`
+	Count int    `json:"count"`
+}
+
+// recommendedPaths maps each report field to the Konkit folders that hold its evidence.
+func recommendedPaths(reportType ReportType, regencyID string) map[string][]string {
+	base := "r:" + regencyID
+	switch reportType {
+	case ReportPengiriman:
+		unloading := []string{}
+		for _, activity := range []string{"unloading_konkit", "unloading_mesin_pompa", "unloading_oli", "unloading_selang", "unloading_tabung_gas"} {
+			unloading = append(unloading, base+"/kegiatan/"+activity)
+		}
+		return map[string][]string{"photo_1": {base + "/dokumen/do"}, "photo_2": unloading}
+	case ReportSosialisasi:
+		return map[string][]string{"photo_1": {base + "/kegiatan/ceremony_sosialisasi"}}
+	case ReportPendistribusian:
+		return map[string][]string{} // filled per row from its handover days, see recommendedFolders
+	}
+	return map[string][]string{}
+}
+
+// recommendedFolders lists the suggested folders of a row that hold files.
+func (r *Repository) recommendedFolders(ctx context.Context, target Target, row ReportRow, scope auth.RegencyScope) ([]RecommendedFolder, error) {
+	out := []RecommendedFolder{}
+	paths := recommendedPaths(row.ReportType, row.RegencyID)
+	if row.ReportType == ReportPendistribusian {
+		// Foto Penyerahan: the Pendistribusian folders of the row's handover days
+		// (every day of its titik serah when the row came from the distribution).
+		days, err := r.handoverDays(ctx, row)
+		if err != nil {
+			return nil, err
+		}
+		for _, day := range days {
+			paths["photo_2"] = append(paths["photo_2"], "r:"+row.RegencyID+"/distribusi/"+day)
+		}
+	}
+	for _, field := range []string{"photo_1", "photo_2"} {
+		for _, path := range paths[field] {
+			listing, err := r.listKonkitNode(ctx, target, path, 1, 1, scope)
+			if err != nil {
+				return nil, err
+			}
+			count := listing.FileTotal
+			for _, folder := range listing.Folders {
+				count += folder.Count
+			}
+			if count == 0 {
+				continue
+			}
+			name := listing.Breadcrumb[len(listing.Breadcrumb)-1].Name
+			if strings.Contains(path, "/distribusi/") {
+				name = "Pendistribusian " + name
+			}
+			out = append(out, RecommendedFolder{Field: field, Path: listing.Path, Name: name, Count: count})
+		}
+	}
+	return out, nil
+}
+
+// handoverDays are the distribution days of a Pendistribusian row: every day
+// its titik serah handed out packages (rows from the distribution data), else the row's own date.
+func (r *Repository) handoverDays(ctx context.Context, row ReportRow) ([]string, error) {
+	parts := strings.Split(row.SourceRef, ":")
+	if len(parts) == 3 && parts[0] == "titik_serah" {
+		rows, err := r.pool.Query(ctx, `
+			SELECT DISTINCT `+slotDate+`::text AS day FROM distribution_slots ds
+			WHERE ds.schedule_id::text = $1 AND ds.status = 'completed'
+				AND (($2 = 'none' AND ds.handover_location_id IS NULL) OR ds.handover_location_id::text = $2)
+			ORDER BY day`, parts[1], parts[2])
+		if err != nil {
+			return nil, fmt.Errorf("list handover days: %w", err)
+		}
+		defer rows.Close()
+		days := []string{}
+		for rows.Next() {
+			var day string
+			if err := rows.Scan(&day); err != nil {
+				return nil, fmt.Errorf("scan handover day: %w", err)
+			}
+			days = append(days, day)
+		}
+		if err := rows.Err(); err != nil || len(days) > 0 {
+			return days, err
+		}
+	}
+	return []string{row.EventDate}, nil
 }

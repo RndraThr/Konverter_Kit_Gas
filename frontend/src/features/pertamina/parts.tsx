@@ -1,7 +1,11 @@
 import { Check, ChevronRight, ExternalLink, FileText, Folder } from 'lucide-react';
-import type { ReactNode } from 'react';
+import { useQuery } from '@tanstack/react-query';
+import { type ReactNode, useCallback, useMemo, useState } from 'react';
 import { MediaPreviewDialog, type PreviewMediaItem } from '../../components/MediaPreviewDialog';
+import { Dialog, DialogContent, DialogHeader, DialogTitle } from '../../components/ui/dialog';
+import { apiBlobRequest } from '../../lib/api';
 import { cn } from '../../lib/utils';
+import { PdfPreview } from '../berita-acara/PdfPreview';
 import type { SourceItem } from './types';
 import { formatDate, isImage } from './types';
 
@@ -81,9 +85,9 @@ export function FileTile({ item, checked, onToggle, onPreview }: { item: SourceI
       ? <button type="button" onClick={onPreview} className="block aspect-[4/3] w-full overflow-hidden bg-muted" aria-label={`Lihat ${item.name}`}>
         <img src={item.content_url} alt="" loading="lazy" className="size-full object-cover transition-transform duration-300 group-hover:scale-[1.03]" />
       </button>
-      : <a href={item.content_url} target="_blank" rel="noreferrer" className="flex aspect-[4/3] w-full flex-col items-center justify-center gap-1 bg-muted text-muted-foreground" aria-label={`Buka ${item.name}`}>
-        <FileText className="size-8" aria-hidden="true" /><span className="text-[11px] font-semibold">PDF</span><ExternalLink className="size-3" aria-hidden="true" />
-      </a>}
+      : <button type="button" onClick={onPreview} className="flex aspect-[4/3] w-full flex-col items-center justify-center gap-1 bg-muted text-muted-foreground transition-colors hover:text-primary" aria-label={`Lihat ${item.name}`}>
+        <FileText className="size-8" aria-hidden="true" /><span className="text-[11px] font-semibold">PDF</span>
+      </button>}
     <div className="space-y-0.5 p-2">
       <p className="truncate text-xs font-medium" title={item.name}>{item.label || item.name}</p>
       <p className="truncate text-[11px] text-muted-foreground" title={item.name}>{formatDate(item.date)}</p>
@@ -103,4 +107,42 @@ export function toLightboxItems(items: SourceItem[]): PreviewMediaItem[] {
 export function Lightbox({ items, openID, onChange }: { items: PreviewMediaItem[]; openID: string | null; onChange: (id: string | null) => void }) {
   const index = openID ? items.findIndex((item) => item.id === openID) : -1;
   return <MediaPreviewDialog items={items} index={index >= 0 ? index : null} onIndexChange={(next) => onChange(next === null ? null : items[next]?.id ?? null)} />;
+}
+
+/** In-page PDF viewer, the same one the Berita Acara panels use. */
+export function PdfPreviewDialog({ item, onClose }: { item: { name: string; content_url: string } | null; onClose: () => void }) {
+  const file = useQuery({
+    queryKey: ['pertamina', 'pdf', item?.content_url],
+    queryFn: () => apiBlobRequest(item!.content_url),
+    enabled: Boolean(item),
+    staleTime: 5 * 60_000,
+  });
+  return <Dialog open={Boolean(item)} onOpenChange={(open) => { if (!open) onClose(); }}>
+    <DialogContent className="sm:max-w-4xl" aria-label={item ? `Pratinjau ${item.name}` : 'Pratinjau PDF'}>
+      <DialogHeader className="flex-row items-center justify-between gap-3 pr-8">
+        <DialogTitle className="truncate">{item?.name}</DialogTitle>
+        {item ? <a href={item.content_url} target="_blank" rel="noreferrer" className="inline-flex shrink-0 items-center gap-1 text-sm text-primary hover:underline">Tab baru<ExternalLink className="size-3.5" aria-hidden="true" /></a> : null}
+      </DialogHeader>
+      {item ? <PdfPreview blob={file.data} isPending={file.isPending} isError={file.isError} label={item.name} errorDescription="PDF belum dapat dimuat." /> : null}
+    </DialogContent>
+  </Dialog>;
+}
+
+type PreviewSource = { source_type: string; source_id: string; name: string; label?: string; mime_type: string; content_url: string; date?: string };
+
+/** One preview state for a page: images open the lightbox over the given list, PDFs the PDF viewer. */
+export function useMediaPreview(list: PreviewSource[]) {
+  const [imageID, setImageID] = useState<string | null>(null);
+  const [pdf, setPdf] = useState<PreviewSource | null>(null);
+  const images = useMemo(() => toLightboxItems(list.map((item) => ({ ...item, label: item.label ?? item.name, date: item.date ?? '', byte_size: 0, regency_id: '' }))), [list]);
+  const open = useCallback((item: PreviewSource) => {
+    if (isImage(item.mime_type)) setImageID(`${item.source_type}/${item.source_id}`);
+    else if (item.mime_type === 'application/pdf') setPdf(item);
+    else window.open(item.content_url, '_blank', 'noopener');
+  }, []);
+  const element = <>
+    <Lightbox items={images} openID={imageID} onChange={setImageID} />
+    <PdfPreviewDialog item={pdf} onClose={() => setPdf(null)} />
+  </>;
+  return { open, element };
 }

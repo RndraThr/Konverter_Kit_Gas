@@ -1,4 +1,4 @@
-import { CheckCircle2, ChevronLeft, ChevronRight, ExternalLink, FileText } from 'lucide-react';
+import { CheckCircle2, ChevronLeft, ChevronRight, Eye, FileText } from 'lucide-react';
 import { DataState } from '../../components/DataState';
 import { Button } from '../../components/ui/button';
 import { cn } from '../../lib/utils';
@@ -21,7 +21,7 @@ export function SourceThumb({ item, className }: { item: { mime_type: string; co
 }
 
 /** Paged grid of Konkit files of one group, with selectable tiles. */
-export function SourceGrid({ targetID, regencyID, group, date, page, onPageChange, selected, onToggle }: {
+export function SourceGrid({ targetID, regencyID, group, date, page, onPageChange, selected, onToggle, onPreview }: {
   targetID: string;
   regencyID: string;
   group: string;
@@ -30,6 +30,7 @@ export function SourceGrid({ targetID, regencyID, group, date, page, onPageChang
   onPageChange: (page: number) => void;
   selected: Set<string>;
   onToggle: (item: SourceItem) => void;
+  onPreview?: (item: SourceItem) => void;
 }) {
   const sources = useSources(targetID, { regency_id: regencyID, group, date, page });
   const data = sources.data?.data;
@@ -51,9 +52,9 @@ export function SourceGrid({ targetID, regencyID, group, date, page, onPageChang
             </div>
           </button>
           {active ? <CheckCircle2 className="absolute top-2 left-2 size-5 rounded-full bg-background text-primary" aria-hidden="true" /> : null}
-          <a href={item.content_url} target="_blank" rel="noreferrer" className="absolute top-2 right-2 rounded-md bg-background/90 p-1 opacity-0 shadow-sm transition group-hover:opacity-100 focus:opacity-100" aria-label={`Buka ${item.name}`}>
-            <ExternalLink className="size-3.5" aria-hidden="true" />
-          </a>
+          <button type="button" onClick={() => (onPreview ? onPreview(item) : window.open(item.content_url, '_blank', 'noopener'))} className="absolute top-2 right-2 rounded-md bg-background/90 p-1 opacity-0 shadow-sm transition group-hover:opacity-100 focus:opacity-100" aria-label={`Lihat ${item.name}`}>
+            <Eye className="size-3.5" aria-hidden="true" />
+          </button>
         </li>;
       })}
     </ul>

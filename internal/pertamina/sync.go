@@ -166,7 +166,8 @@ func (s *Service) runSync(ctx context.Context, job claimedJob) (string, error) {
 		}
 		for _, row := range rows {
 			row = decorateRow(target, row)
-			if len(row.Problems) > 0 {
+			// Incomplete rows are written too: the sheet's Cek Kelengkapan column flags what is missing.
+			if row.State == StateIncomplete {
 				skipped++
 				continue
 			}
@@ -194,7 +195,7 @@ func (s *Service) runSync(ctx context.Context, job claimedJob) (string, error) {
 		message += fmt.Sprintf(", %d gagal", counter.failed)
 	}
 	if skipped > 0 {
-		message += fmt.Sprintf(", %d belum lengkap dilewati", skipped)
+		message += fmt.Sprintf(", %d dilewati (Kab/Kota tidak ada di Master_KabKota)", skipped)
 	}
 	counter.message = message
 	counter.save(ctx, true)
@@ -256,7 +257,7 @@ func (s *Service) syncSheet(ctx context.Context, job claimedJob, target Target, 
 			continue
 		}
 		requests = append(requests, buildRowRequests(tabs[layout.Title], layout, placement.Row, rowValues{
-			RegionName: region.SheetName, Date: date, Document: row.DocumentNumber, Quantity: *row.Quantity,
+			RegionName: region.SheetName, Date: date, Document: row.DocumentNumber, Quantity: row.Quantity,
 			Photo1Link: links[0], Photo2Link: links[1], Note: row.Note, Reporter: row.ReporterName,
 		})...)
 		written = append(written, writtenRow{row: row, sheetRow: placement.Row, link1: links[0], link2: links[1]})
@@ -319,22 +320,33 @@ func (s *Service) regionFolder(ctx context.Context, api driveAPI, target Target,
 // link; several files go into a subfolder named after the row and give the
 // subfolder's link.
 func (s *Service) copyField(ctx context.Context, job claimedJob, api driveAPI, target Target, row ReportRow, field, folderID, base string) (string, error) {
-	photos := []RowPhoto{}
+	sources := []resolvedSource{}
 	for _, photo := range row.Photos {
-		if photo.Field == field {
-			photos = append(photos, photo)
+		if photo.Field != field {
+			continue
 		}
-	}
-	if len(photos) == 0 {
-		return "", errors.New("foto belum dipilih")
-	}
-	sources := make([]resolvedSource, 0, len(photos))
-	for _, photo := range photos {
+		if photo.SourceType == SourceFolder {
+			files := []ExpandedFile{}
+			if err := s.repo.expandKonkitNode(ctx, target, photo.SourceID, nil, &files, auth.RegencyScope{Unrestricted: true}); err != nil {
+				return "", err
+			}
+			for _, file := range files {
+				source, err := s.photoSource(ctx, target, RowPhoto{SourceType: file.Item.SourceType, SourceID: file.Item.SourceID, Filename: file.Item.Name})
+				if err != nil {
+					return "", err
+				}
+				sources = append(sources, source)
+			}
+			continue
+		}
 		source, err := s.photoSource(ctx, target, photo)
 		if err != nil {
 			return "", err
 		}
 		sources = append(sources, source)
+	}
+	if len(sources) == 0 {
+		return "", nil // nothing chosen (or the folders are still empty): the sheet flags "Foto belum lengkap"
 	}
 	if len(sources) == 1 {
 		return s.copyFile(ctx, api, copyTarget{
@@ -346,10 +358,15 @@ func (s *Service) copyField(ctx context.Context, job claimedJob, api driveAPI, t
 	if err != nil {
 		return "", err
 	}
-	for i, source := range sources {
+	seen := map[string]bool{}
+	for _, source := range sources {
+		key := source.SourceType + "/" + source.SourceID
+		if seen[key] {
+			continue
+		}
+		seen[key] = true
 		if _, err := s.copyFile(ctx, api, copyTarget{
-			JobID: job.ID, CreatedBy: job.CreatedBy, Source: source, FolderID: folder.ID,
-			Name: fmt.Sprintf("%s_%d%s", base, i+1, extensionOf(source)),
+			JobID: job.ID, CreatedBy: job.CreatedBy, Source: source, FolderID: folder.ID, Name: source.Name,
 		}); err != nil {
 			return "", err
 		}

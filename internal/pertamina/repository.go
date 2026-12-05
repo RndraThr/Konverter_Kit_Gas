@@ -288,7 +288,9 @@ func (r *Repository) attachPhotos(ctx context.Context, rows []ReportRow) error {
 		if err := result.Scan(&photo.ID, &rowID, &photo.Field, &photo.SourceType, &photo.SourceID, &photo.Filename, &photo.MimeType, &photo.ByteSize, &photo.StorageKey); err != nil {
 			return fmt.Errorf("scan row photo: %w", err)
 		}
-		photo.ContentURL = sourceContentURL(photo.SourceType, photo.SourceID)
+		if photo.SourceType != SourceFolder {
+			photo.ContentURL = sourceContentURL(photo.SourceType, photo.SourceID)
+		}
 		rows[index[rowID]].Photos = append(rows[index[rowID]].Photos, photo)
 	}
 	return result.Err()

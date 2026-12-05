@@ -182,8 +182,9 @@ func decorateRow(target Target, row ReportRow) ReportRow {
 	if region, ok := target.Map.Region(row.RegencyName); ok {
 		row.SheetName = region.SheetName
 	}
+	_, placeable := target.Map.Region(row.RegencyName)
 	switch {
-	case len(row.Problems) > 0:
+	case !placeable:
 		row.State = StateIncomplete
 	case row.Status == "error":
 		row.State = StateError
@@ -260,7 +261,7 @@ func (s *Service) validateRow(ctx context.Context, target Target, input *RowInpu
 	if input.ReportType == ReportSosialisasi {
 		input.DocumentNumber = ""
 	}
-	if len([]rune(input.DocumentNumber)) > 120 || len([]rune(input.Note)) > 500 || len([]rune(input.ReporterName)) > 120 {
+	if len([]rune(input.DocumentNumber)) > 300 || len([]rune(input.Note)) > 500 || len([]rune(input.ReporterName)) > 120 {
 		return ErrTextTooLong
 	}
 	if input.ReporterName == "" {
@@ -296,6 +297,9 @@ func (s *Service) CreateRow(ctx context.Context, actor auth.Principal, targetID 
 	}
 	id, err := s.repo.insertRow(ctx, actor, targetID, input, "")
 	if err != nil {
+		return ReportRow{}, err
+	}
+	if err := s.attachRecommended(ctx, actor, id, scope); err != nil {
 		return ReportRow{}, err
 	}
 	_, row, err := s.row(ctx, id, scope)
@@ -431,6 +435,14 @@ func (s *Service) SetRowPhotos(ctx context.Context, actor auth.Principal, id, fi
 			photos = append(photos, upload)
 			continue
 		}
+		if ref.SourceType == SourceFolder {
+			folder, err := s.folderPhoto(ctx, target, row, field, ref.SourceID, scope)
+			if err != nil {
+				return ReportRow{}, err
+			}
+			photos = append(photos, folder)
+			continue
+		}
 		source, err := s.repo.resolveSource(ctx, target, ref, scope)
 		if err != nil {
 			return ReportRow{}, err
@@ -450,6 +462,27 @@ func (s *Service) SetRowPhotos(ctx context.Context, actor auth.Principal, id, fi
 	s.deleteStored(removed)
 	_, updated, err := s.row(ctx, id, scope)
 	return updated, err
+}
+
+// folderPhoto checks a Konkit folder chosen for a Link Foto field: it must be
+// a folder of the row's own Kab/Kota.
+func (s *Service) folderPhoto(ctx context.Context, target Target, row ReportRow, field, path string, scope auth.RegencyScope) (RowPhoto, error) {
+	node, err := parseKonkitPath(path)
+	if err != nil || node.RegencyID != row.RegencyID || node.Category == "" {
+		return RowPhoto{}, ErrSourceInvalid
+	}
+	listing, err := s.repo.listKonkitNode(ctx, target, path, 1, 1, scope)
+	if err != nil {
+		return RowPhoto{}, err
+	}
+	count := listing.FileTotal
+	for _, folder := range listing.Folders {
+		count += folder.Count
+	}
+	return RowPhoto{
+		Field: field, SourceType: SourceFolder, SourceID: listing.Path, StorageKey: "",
+		Filename: listing.Breadcrumb[len(listing.Breadcrumb)-1].Name, MimeType: "inode/directory", ByteSize: int64(count),
+	}, nil
 }
 
 var allowedUploadTypes = map[string]string{"image/jpeg": ".jpg", "image/png": ".png", "image/webp": ".webp", "application/pdf": ".pdf"}
@@ -656,6 +689,9 @@ func (s *Service) ImportSuggestions(ctx context.Context, actor auth.Principal, t
 			if _, err := s.SetRowPhotos(ctx, actor, rowID, field, merged, scope); err != nil && !errors.Is(err, ErrNotFound) {
 				return count, err
 			}
+		}
+		if err := s.attachRecommended(ctx, actor, rowID, scope); err != nil {
+			return count, err
 		}
 		count++
 	}
@@ -1008,4 +1044,41 @@ func (s *Service) GoogleCallback(ctx context.Context, actor auth.Principal, meta
 
 func (s *Service) GoogleDisconnect(ctx context.Context, actor auth.Principal, meta auth.ClientMeta) (ConnectionStatus, error) {
 	return s.connection.Disconnect(ctx, actor, meta)
+}
+
+// RecommendedFolders lists the Konkit folders suggested for a row's Link Foto fields.
+func (s *Service) RecommendedFolders(ctx context.Context, rowID string, scope auth.RegencyScope) ([]RecommendedFolder, error) {
+	target, row, err := s.row(ctx, rowID, scope)
+	if err != nil {
+		return nil, err
+	}
+	return s.repo.recommendedFolders(ctx, target, row, scope)
+}
+
+// attachRecommended fills empty Link Foto fields of a row with its suggested folders.
+func (s *Service) attachRecommended(ctx context.Context, actor auth.Principal, rowID string, scope auth.RegencyScope) error {
+	target, row, err := s.row(ctx, rowID, scope)
+	if err != nil {
+		return err
+	}
+	folders, err := s.repo.recommendedFolders(ctx, target, row, scope)
+	if err != nil {
+		return err
+	}
+	used := map[string]bool{}
+	for _, photo := range row.Photos {
+		used[photo.Field] = true
+	}
+	byField := map[string][]PhotoRef{}
+	for _, folder := range folders {
+		if !used[folder.Field] {
+			byField[folder.Field] = append(byField[folder.Field], PhotoRef{SourceType: SourceFolder, SourceID: folder.Path})
+		}
+	}
+	for field, refs := range byField {
+		if _, err := s.SetRowPhotos(ctx, actor, rowID, field, refs, scope); err != nil {
+			return err
+		}
+	}
+	return nil
 }

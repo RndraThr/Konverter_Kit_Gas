@@ -19,11 +19,13 @@ const (
 	SourceRakorda   = "rakorda_upload"
 	SourceAggregate = "aggregate_document"
 	SourceUpload    = "upload"
+	// SourceFolder is a Konkit folder (browser path); its files are copied at sync time.
+	SourceFolder = "konkit_folder"
 )
 
 func validSourceType(sourceType string) bool {
 	switch sourceType {
-	case SourceActivity, SourceMediaFile, SourceRakorda, SourceAggregate, SourceUpload:
+	case SourceActivity, SourceMediaFile, SourceRakorda, SourceAggregate, SourceUpload, SourceFolder:
 		return true
 	}
 	return false
@@ -195,7 +197,11 @@ func (r *Repository) listSources(ctx context.Context, target Target, filter Sour
 		item.ContentURL = sourceContentURL(item.SourceType, item.SourceID)
 		result.Items = append(result.Items, item)
 	}
-	return result, rows.Err()
+	if err := rows.Err(); err != nil {
+		return SourcePage{}, err
+	}
+	rows.Close()
+	return result, r.attachExtracts(ctx, result.Items)
 }
 
 func extensionFor(mimeType string) string {
@@ -411,5 +417,118 @@ func (r *Repository) suggestRows(ctx context.Context, target Target, reportType 
 		suggestion.Photos = append(append([]PhotoRef{}, suggestion.Photo1...), suggestion.Photo2...)
 		suggestions = append(suggestions, suggestion)
 	}
-	return suggestions, rows.Err()
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	rows.Close()
+	if reportType == ReportPengiriman {
+		regencies := []string{}
+		for _, suggestion := range suggestions {
+			regencies = append(regencies, suggestion.RegencyID)
+		}
+		documents, err := r.shipmentDocuments(ctx, regencies)
+		if err != nil {
+			return nil, err
+		}
+		for i, suggestion := range suggestions {
+			if docs, ok := documents[suggestion.RegencyID]; ok && len(docs.Numbers) > 0 {
+				suggestions[i].DocumentNumber = truncate(strings.Join(docs.Numbers, "; "), 300)
+				if docs.LastDate != "" {
+					suggestions[i].EventDate = docs.LastDate
+				}
+				suggestions[i].Description = "Nomor dan tanggal dibaca dari scan DO/SJ (cek ulang)"
+			}
+		}
+	}
+	return suggestions, nil
+}
+
+// attachExtracts adds what was read from Dokumen Pendukung scans (number, date, total) to the items.
+func (r *Repository) attachExtracts(ctx context.Context, items []SourceItem) error {
+	ids := []string{}
+	for _, item := range items {
+		if item.SourceType == SourceActivity {
+			ids = append(ids, item.SourceID)
+		}
+	}
+	if len(ids) == 0 {
+		return nil
+	}
+	rows, err := r.pool.Query(ctx, `
+		SELECT media_id::text, nomor, COALESCE(nomor_lain->>'lo', nomor_lain->>'do', ''), COALESCE(tanggal::text, ''), total
+		FROM pertamina_document_extracts WHERE media_id::text = ANY($1)`, ids)
+	if err != nil {
+		return fmt.Errorf("read document extracts: %w", err)
+	}
+	defer rows.Close()
+	found := map[string]SourceItem{}
+	for rows.Next() {
+		var id, number, other, date string
+		var total *int
+		if err := rows.Scan(&id, &number, &other, &date, &total); err != nil {
+			return fmt.Errorf("scan document extract: %w", err)
+		}
+		if number == "" {
+			number = other
+		}
+		found[id] = SourceItem{DocNumber: number, DocDate: date, DocTotal: total}
+	}
+	if err := rows.Err(); err != nil {
+		return err
+	}
+	for i := range items {
+		if extract, ok := found[items[i].SourceID]; ok && items[i].SourceType == SourceActivity {
+			items[i].DocNumber, items[i].DocDate, items[i].DocTotal = extract.DocNumber, extract.DocDate, extract.DocTotal
+		}
+	}
+	return nil
+}
+
+// shipmentDocuments sums up the read SJ/DO/LO numbers and the last document date per regency.
+type shipmentDocuments struct {
+	Numbers  []string
+	LastDate string
+}
+
+func (r *Repository) shipmentDocuments(ctx context.Context, regencyIDs []string) (map[string]shipmentDocuments, error) {
+	out := map[string]shipmentDocuments{}
+	if len(regencyIDs) == 0 {
+		return out, nil
+	}
+	rows, err := r.pool.Query(ctx, `
+		SELECT x.regency_id::text, x.kategori, x.nomor, COALESCE(x.nomor_lain->>'lo', ''), COALESCE(x.tanggal::text, '')
+		FROM pertamina_document_extracts x
+		JOIN activity_media am ON am.id = x.media_id AND am.status = 'active'
+		WHERE x.regency_id::text = ANY($1)
+		ORDER BY x.tanggal NULLS LAST, x.kategori`, regencyIDs)
+	if err != nil {
+		return nil, fmt.Errorf("read shipment documents: %w", err)
+	}
+	defer rows.Close()
+	seen := map[string]bool{}
+	for rows.Next() {
+		var regency, kategori, number, lo, date string
+		if err := rows.Scan(&regency, &kategori, &number, &lo, &date); err != nil {
+			return nil, fmt.Errorf("scan shipment document: %w", err)
+		}
+		summary := out[regency]
+		label := ""
+		switch {
+		case number != "" && (kategori == "gas_lpg" || kategori == "tabung_gas"):
+			label = "LO " + number
+		case number != "":
+			label = "SJ " + number
+		case lo != "":
+			label = "LO " + lo
+		}
+		if label != "" && !seen[regency+label] {
+			seen[regency+label] = true
+			summary.Numbers = append(summary.Numbers, label)
+		}
+		if date > summary.LastDate {
+			summary.LastDate = date
+		}
+		out[regency] = summary
+	}
+	return out, rows.Err()
 }

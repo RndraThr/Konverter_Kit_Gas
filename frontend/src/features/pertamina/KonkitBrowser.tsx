@@ -1,10 +1,10 @@
 import { CheckCheck, ChevronLeft, ChevronRight } from 'lucide-react';
-import { useMemo, useState } from 'react';
+import { useState } from 'react';
 import { DataState } from '../../components/DataState';
 import { Badge } from '../../components/ui/badge';
 import { Button } from '../../components/ui/button';
 import { useKonkitList } from './api';
-import { Crumbs, FileTile, FolderTile, Lightbox, toLightboxItems } from './parts';
+import { Crumbs, FileTile, FolderTile, useMediaPreview } from './parts';
 import { sourceKey } from './SourceGrid';
 import type { KonkitFolder, SourceItem } from './types';
 
@@ -20,10 +20,9 @@ export function KonkitBrowser({ targetID, path, onPathChange, pickedFolders, pic
   onPickFiles: (items: SourceItem[]) => void;
 }) {
   const [page, setPage] = useState(1);
-  const [lightbox, setLightbox] = useState<string | null>(null);
   const listing = useKonkitList(targetID, path, page);
   const data = listing.data?.data;
-  const lightboxItems = useMemo(() => toLightboxItems(data?.files ?? []), [data?.files]);
+  const preview = useMediaPreview(data?.files ?? []);
   const open = (next: string) => { setPage(1); onPathChange(next); };
 
   if (listing.isPending) return <DataState kind="loading" title="Membuka Drive Konkit" description="Membaca folder dokumentasi." />;
@@ -52,7 +51,7 @@ export function KonkitBrowser({ targetID, path, onPathChange, pickedFolders, pic
       </div>
       <ul className="grid grid-cols-2 gap-3 sm:grid-cols-3 2xl:grid-cols-4">
         {data.files.map((item) => <FileTile key={sourceKey(item)} item={item} checked={pickedFiles.has(sourceKey(item))}
-          onToggle={() => onToggleFile(item)} onPreview={() => setLightbox(sourceKey(item))} />)}
+          onToggle={() => onToggleFile(item)} onPreview={() => preview.open(item)} />)}
       </ul>
       {pages > 1 ? <div className="flex items-center justify-end gap-2 text-sm text-muted-foreground">
         <Button type="button" size="sm" variant="outline" disabled={page <= 1} onClick={() => setPage(page - 1)} aria-label="Halaman sebelumnya"><ChevronLeft aria-hidden="true" /></Button>
@@ -62,6 +61,6 @@ export function KonkitBrowser({ targetID, path, onPathChange, pickedFolders, pic
     </div> : null}
 
     {!data.folders.length && !data.files.length ? <DataState kind="empty" title="Folder kosong" description="Belum ada file di folder ini." /> : null}
-    <Lightbox items={lightboxItems} openID={lightbox} onChange={setLightbox} />
+    {preview.element}
   </div>;
 }

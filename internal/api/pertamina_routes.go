@@ -45,6 +45,7 @@ type PertaminaService interface {
 	Job(context.Context, string) (pertamina.Job, error)
 	DriveList(context.Context, string, string, string) (pertamina.DriveListing, error)
 	DriveCreateFolder(context.Context, string, string, string) (pertamina.DriveItem, error)
+	RecommendedFolders(context.Context, string, auth.RegencyScope) ([]pertamina.RecommendedFolder, error)
 }
 
 const pertaminaPagePath = "/dashboard/laporan-pertamina"
@@ -76,6 +77,7 @@ const pertaminaPagePath = "/dashboard/laporan-pertamina"
 //	PATCH  rows/{id}, DELETE rows/{id}            edit / delete a row (manage)
 //	PUT    rows/{id}/photos/{field}               choose files for a Link Foto field (manage)
 //	POST   rows/{id}/photos/{field}               upload a file for a field, multipart "file" (manage)
+//	GET    rows/{id}/recommended                  suggested Konkit folders per Link Foto field (view)
 //	GET    jobs/{id}                              one job with its copies (view)
 //	GET    sources/{type}/{id}/content            file preview (view)
 func (h *Handler) handlePertamina(w http.ResponseWriter, r *http.Request, rc requestContext, path string) {
@@ -292,6 +294,9 @@ func (h *Handler) handlePertaminaRow(w http.ResponseWriter, r *http.Request, rc 
 			return
 		}
 		w.WriteHeader(http.StatusNoContent)
+	case len(rest) == 1 && rest[0] == "recommended" && r.Method == http.MethodGet:
+		result, err := service.RecommendedFolders(ctx, id, scope)
+		writePertaminaResult(w, result, err)
 	case len(rest) == 2 && rest[0] == "photos" && r.Method == http.MethodPut:
 		var input struct {
 			Items []pertamina.PhotoRef `json:"items"`
