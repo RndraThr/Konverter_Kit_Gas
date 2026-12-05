@@ -300,6 +300,31 @@ func (r *Repository) attachPhotos(ctx context.Context, rows []ReportRow) error {
 	return result.Err()
 }
 
+// finishedRegencies returns the Kab/Kota of the workbook's zone whose
+// distribution is done: every package of the schedule quota handed over.
+func (r *Repository) finishedRegencies(ctx context.Context, target Target) (map[string]bool, error) {
+	rows, err := r.pool.Query(ctx, `
+		SELECT ps.regency_id::text
+		FROM program_schedules ps
+		JOIN program_regency_assignments pra ON pra.regency_id = ps.regency_id AND pra.program_id = ps.program_id
+		WHERE ps.program_id::text = $1 AND pra.zone_id::text = $2 AND ps.status <> 'cancelled' AND ps.slot_quota > 0
+			AND (SELECT count(*) FROM distribution_slots ds WHERE ds.schedule_id = ps.id AND ds.status = 'completed') >= ps.slot_quota
+	`, target.ProgramID, target.ZoneID)
+	if err != nil {
+		return nil, fmt.Errorf("finished regencies: %w", err)
+	}
+	defer rows.Close()
+	finished := map[string]bool{}
+	for rows.Next() {
+		var id string
+		if err := rows.Scan(&id); err != nil {
+			return nil, fmt.Errorf("scan finished regency: %w", err)
+		}
+		finished[id] = true
+	}
+	return finished, rows.Err()
+}
+
 func (r *Repository) regencyInZone(ctx context.Context, target Target, regencyID string) (bool, error) {
 	var exists bool
 	err := r.pool.QueryRow(ctx, `

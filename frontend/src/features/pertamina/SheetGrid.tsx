@@ -181,10 +181,10 @@ function PhotoValue({ row, field }: { row: ReportRow; field: 'photo_1' | 'photo_
 }
 
 function StatusValue({ row }: { row: ReportRow }) {
-  // Sosialisasi and Pendistribusian rows wait in Konkit until complete (see heldUntilComplete in sync.go).
-  const held = row.report_type !== 'pengiriman' && row.sheet_row == null && row.problems.length > 0 && row.state !== 'incomplete';
+  // Sosialisasi and Pendistribusian rows wait until the Kab/Kota distribution is done (see heldUntilDistributionDone in sync.go).
+  const held = row.report_type !== 'pengiriman' && row.sheet_row == null && !row.distribution_done && row.state !== 'incomplete';
   const tone = row.state === 'synced' ? 'bg-emerald-500' : row.state === 'error' || row.state === 'incomplete' ? 'bg-destructive' : held ? 'bg-slate-400' : 'bg-amber-500';
-  const label = row.state === 'synced' ? `Tersinkron${row.sheet_row ? ` · baris ${row.sheet_row}` : ''}` : row.state === 'error' ? 'Gagal' : row.state === 'incomplete' ? 'Kab/Kota tidak ada di sheet' : held ? 'Ditahan, belum lengkap' : 'Perlu sinkron';
+  const label = row.state === 'synced' ? `Tersinkron${row.sheet_row ? ` · baris ${row.sheet_row}` : ''}` : row.state === 'error' ? 'Gagal' : row.state === 'incomplete' ? 'Kab/Kota tidak ada di sheet' : held ? 'Ditahan, distribusi belum selesai' : 'Perlu sinkron';
   const detail = [row.last_error, row.sheet_check && `Sheet: ${row.sheet_check}`, ...row.problems].filter(Boolean).join('\n');
   return <span className="flex min-w-0 items-center gap-1.5" title={detail || undefined}>
     <span className={cn('size-2 shrink-0 rounded-full', tone)} aria-hidden="true" />

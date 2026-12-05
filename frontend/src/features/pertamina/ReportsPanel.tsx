@@ -49,7 +49,7 @@ function RowsTable({ targetID, type }: { targetID: string; type: ReportType }) {
   if (target.isPending || rows.isPending) return <DataState kind="loading" title="Memuat laporan" description="Membaca baris laporan." />;
   if (target.isError || rows.isError || !target.data) return <DataState kind="error" title="Laporan belum dapat dimuat" description="Periksa koneksi lalu coba lagi." action={{ label: 'Coba lagi', onClick: () => { void target.refetch(); void rows.refetch(); } }} />;
   const data = sortRows(rows.data?.data ?? [], sort);
-  const heldRow = (row: ReportRow) => type !== 'pengiriman' && row.sheet_row == null && row.problems.length > 0;
+  const heldRow = (row: ReportRow) => type !== 'pengiriman' && row.sheet_row == null && !row.distribution_done;
   const ready = data.filter((row) => (row.state === 'pending' || row.state === 'error') && !heldRow(row)).length;
   const incomplete = data.filter((row) => row.problems.length > 0).length;
 
@@ -102,7 +102,7 @@ export function ReportsPanel({ targetID }: { targetID: string }) {
   const [type, setType] = useState<ReportType>('pengiriman');
   const sheet = reportTypes.find((item) => item.value === type)?.sheet;
   return <Panel labelledBy="pertamina-reports-title" icon={<FileSpreadsheet />} title="Laporan ke sheet Pertamina"
-    description={`1 baris = 1 termin di ${sheet}. Hanya kolom isian yang ditulis; rumus dan kolom abu-abu tidak tersentuh.${type === 'pengiriman' ? '' : ' Baris yang belum lengkap ditahan dan baru dikirim setelah lengkap.'}`}
+    description={`1 baris = 1 termin di ${sheet}. Hanya kolom isian yang ditulis; rumus dan kolom abu-abu tidak tersentuh.${type === 'pengiriman' ? '' : ' Baris Kab/Kota yang distribusinya belum selesai ditahan dan baru dikirim setelah selesai.'}`}
     actions={<Segmented label="Jenis laporan" value={type} onChange={setType} options={reportTypes.map((item) => ({ value: item.value, label: item.label }))} />}>
     <RowsTable key={type} targetID={targetID} type={type} />
   </Panel>;
