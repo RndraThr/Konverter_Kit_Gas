@@ -327,7 +327,7 @@ func (r *Repository) suggestRows(ctx context.Context, target Target, reportType 
 				FROM distribution_slots ds
 				JOIN program_schedules ps ON ps.id = ds.schedule_id
 				JOIN program_regency_assignments pra ON pra.regency_id = ps.regency_id AND pra.program_id = ps.program_id
-				WHERE ps.program_id::text = $1 AND pra.zone_id::text = $2 AND ds.status = 'completed'
+				WHERE ps.program_id::text = $1 AND pra.zone_id::text = $2 AND ` + handedOver + `
 				GROUP BY ps.id, ps.regency_id, ds.handover_location_id)
 			SELECT 'titik_serah:' || d.schedule_id::text || ':' || COALESCE(d.location_id::text, 'none'), d.regency_id::text, r.name,
 				COALESCE(ba.document_date, d.last_day)::text, COALESCE(ba.snapshot_json->>'document_number', ''),
