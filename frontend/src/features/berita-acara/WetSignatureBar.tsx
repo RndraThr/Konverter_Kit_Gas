@@ -8,6 +8,7 @@ import { apiBlobRequest, ApiError, apiRequest } from '@/lib/api';
 import { useCan } from '@/lib/permissions';
 import { useFullScanStatus } from './FullScanBar';
 import { wetScanFileToPNGBase64, wetSignatureKey, wetSignaturePath, type WetSignatureStatus } from './wetScan';
+import { HEIC_ACCEPT, toUploadableImage } from '../../lib/heic';
 
 type DataResponse<T> = { data: T };
 
@@ -54,7 +55,7 @@ export function WetSignatureBar({ scheduleID, document, date, label }: Props) {
   const upload = useMutation({
     mutationFn: async (file: File) => {
       if (file.size > 20 << 20) throw new Error('Berkas terlalu besar (maksimal 20 MB sebelum diproses).');
-      const image = await wetScanFileToPNGBase64(file);
+      const image = await wetScanFileToPNGBase64(await toUploadableImage(file));
       return apiRequest<DataResponse<WetSignatureStatus>>(wetSignaturePath(scheduleID, document, date, 'scan'), { method: 'PUT', body: JSON.stringify({ image_png: image }) });
     },
     onSuccess: () => { refresh(); toast.success('Halaman tanda tangan tersimpan dan dipakai di preview.'); },
@@ -105,7 +106,7 @@ export function WetSignatureBar({ scheduleID, document, date, label }: Props) {
         {canManage && <>
           <Button type="button" size="sm" disabled={busy} onClick={() => setScanning(true)}><ScanLine aria-hidden="true" />{scan ? 'Pindai ulang' : 'Pindai'}</Button>
           <Button type="button" size="sm" variant="outline" disabled={busy} nativeButton={false} render={<label htmlFor={inputID} />}><FileUp aria-hidden="true" />{upload.isPending ? 'Mengunggah...' : scan ? 'Unggah ulang' : 'Unggah berkas'}</Button>
-          <input id={inputID} type="file" accept="application/pdf,image/png,image/jpeg" className="sr-only" disabled={busy} onChange={(event) => { const file = event.target.files?.[0]; event.target.value = ''; if (file) upload.mutate(file); }} />
+          <input id={inputID} type="file" accept={`application/pdf,image/png,image/jpeg,${HEIC_ACCEPT}`} className="sr-only" disabled={busy} onChange={(event) => { const file = event.target.files?.[0]; event.target.value = ''; if (file) upload.mutate(file); }} />
         </>}
         {scan && <Button type="button" size="sm" variant="ghost" onClick={viewScan}><Eye aria-hidden="true" />Lihat</Button>}
         {scan && canManage && <Button type="button" size="sm" variant="ghost" disabled={busy} onClick={() => remove.mutate()}><Trash2 aria-hidden="true" />Hapus</Button>}

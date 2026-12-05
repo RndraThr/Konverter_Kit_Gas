@@ -25,6 +25,7 @@ import { PayeePicker } from './PayeePicker';
 import { FilePreviewButton } from './FilePreviewDialog';
 import { errorMessage, FinanceStatus, ItemsEditor, ProofThumbs } from './shared';
 import { VoucherCard } from './VoucherCards';
+import { HEIC_ACCEPT, prepareImageUpload } from '../../lib/heic';
 
 /** Halaman daftar yang bisa dibuka akun ini. */
 function useListPath() {
@@ -380,7 +381,7 @@ function AttachmentsCard({ request, kinds }: { request: FinanceRequest; kinds: s
     <CardHeader className="border-b"><div className="flex flex-wrap items-center justify-between gap-2">
       <CardTitle className="text-base">{kinds.length === 1 ? 'Dokumen pendukung (opsional)' : 'Dokumen pendukung'}</CardTitle>
       {uploadKind && <>
-        <input id={inputID} type="file" accept="image/jpeg,image/png,application/pdf" className="sr-only" disabled={upload.isPending} onChange={(event) => { const file = event.target.files?.[0]; event.target.value = ''; if (file) upload.mutate(file); }} />
+        <input id={inputID} type="file" accept={`image/jpeg,image/png,${HEIC_ACCEPT},application/pdf`} className="sr-only" disabled={upload.isPending} onChange={(event) => { const file = event.target.files?.[0]; event.target.value = ''; if (file) void prepareImageUpload(file).then((ready) => ready && upload.mutate(ready)); }} />
         <Button variant="outline" disabled={upload.isPending} nativeButton={false} render={<label htmlFor={inputID} />}><FileUp />{upload.isPending ? 'Mengunggah...' : `Unggah ${kindLabels[uploadKind].toLowerCase()}`}</Button>
       </>}
     </div></CardHeader>

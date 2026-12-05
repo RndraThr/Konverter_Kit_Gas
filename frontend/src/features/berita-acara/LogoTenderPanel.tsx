@@ -9,6 +9,7 @@ import { apiRequest } from '@/lib/api';
 import { useCan } from '@/lib/permissions';
 import { brandingLogosQueryKey, fetchBrandingLogos } from './brandingLogos';
 import type { BaLogo } from './types';
+import { HEIC_ACCEPT, prepareImageUpload } from '../../lib/heic';
 
 export function LogoTenderPanel({ programID }: { programID: string }) {
   const canManage = useCan('programs.manage');
@@ -67,7 +68,7 @@ export function LogoTenderPanel({ programID }: { programID: string }) {
       </div>
       {canManage && <label className="mt-3 inline-flex h-10 cursor-pointer items-center justify-center gap-2 rounded-lg border bg-background px-4 text-sm font-medium shadow-xs hover:bg-muted sm:mt-0">
         <ImagePlus className="size-4" aria-hidden="true" />Unggah logo
-        <input className="sr-only" aria-label="Unggah logo tender" type="file" accept="image/png,image/jpeg" disabled={upload.isPending} onChange={(event) => { const file = event.target.files?.[0]; if (file) upload.mutate(file); event.currentTarget.value = ''; }} />
+        <input className="sr-only" aria-label="Unggah logo tender" type="file" accept={`image/png,image/jpeg,${HEIC_ACCEPT}`} disabled={upload.isPending} onChange={(event) => { const file = event.target.files?.[0]; if (file) void prepareImageUpload(file).then((ready) => ready && upload.mutate(ready)); event.currentTarget.value = ''; }} />
       </label>}
     </CardHeader>
     <CardContent>

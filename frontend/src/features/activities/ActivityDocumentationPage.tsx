@@ -21,12 +21,13 @@ import { cn } from '@/lib/utils';
 import { buildPageItems } from './pagination';
 import type { ActivityMedia, ActivityMediaPage, ActivityType, ProgramOption, ProgramZone } from './types';
 import { shrinkGalleryImage } from '../camera/shrinkGalleryImage';
+import { HEIC_ACCEPT, prepareImageUploads } from '../../lib/heic';
 import { SearchableSelect } from '../../components/SearchableSelect';
 
 const WatermarkCamera = lazy(() => import('../camera/WatermarkCamera'));
 
 type ActivityTypeOption = { value: ActivityType; label: string };
-const acceptedTypes = 'image/jpeg,image/png,image/webp,video/mp4,video/webm,video/quicktime';
+const acceptedTypes = `image/jpeg,image/png,image/webp,${HEIC_ACCEPT},video/mp4,video/webm,video/quicktime`;
 const acceptedImageTypes = new Set(['image/jpeg', 'image/png', 'image/webp']);
 const acceptedVideoTypes = new Set(['video/mp4', 'video/webm', 'video/quicktime']);
 const MAX_IMAGE_BYTES = 25 * 1024 * 1024;
@@ -98,11 +99,15 @@ export function ActivityDocumentationPage({ label, ...props }: Props) {
     });
   };
   // Gallery photos are shrunk to the watermark quality first; videos and other files go straight through.
-  const chooseGallery = (list: FileList | File[] | null | undefined) => {
-    for (const file of Array.from(list ?? [])) {
-      if (acceptedImageTypes.has(file.type)) void shrinkGalleryImage(file).then((shrunk) => choose(shrunk, 'gallery'));
+  // HEIC/HEIF (iPhone) is converted to JPEG first, then shrunk like any photo.
+  const chooseGallery = async (list: FileList | File[] | null | undefined) => {
+    let heicError = '';
+    const files = await prepareImageUploads(Array.from(list ?? []), { onError: (message) => { heicError = message; } });
+    for (const file of files) {
+      if (acceptedImageTypes.has(file.type)) choose(await shrinkGalleryImage(file), 'gallery');
       else choose(file, 'gallery');
     }
+    if (heicError) setFileError(heicError);
   };
 
   useEffect(() => {
@@ -155,14 +160,14 @@ export function ActivityDocumentationPage({ label, ...props }: Props) {
           onDragEnter={(e) => { e.preventDefault(); setDragging(true); }}
           onDragOver={(e) => { e.preventDefault(); setDragging(true); }}
           onDragLeave={(e) => { if (!e.currentTarget.contains(e.relatedTarget as Node | null)) setDragging(false); }}
-          onDrop={(e) => { e.preventDefault(); setDragging(false); chooseGallery(e.dataTransfer.files); }}
+          onDrop={(e) => { e.preventDefault(); setDragging(false); void chooseGallery(e.dataTransfer.files); }}
         >
           <UploadCloud className="size-5 text-muted-foreground" aria-hidden="true" />
           <span className="text-xs text-muted-foreground">Seret foto atau video ke sini, atau pilih dari bawah</span>
           <div className="flex flex-wrap items-center justify-center gap-2 pt-1">
             <button type="button" aria-label="Ambil Foto" className="inline-flex h-11 cursor-pointer items-center gap-1.5 rounded-lg border border-border bg-background px-3 text-sm font-medium transition-colors hover:bg-muted focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50 focus-visible:outline-none disabled:cursor-not-allowed disabled:opacity-50" onClick={() => { setFileError(''); setCameraOpen(true); }}><Camera className="size-4" aria-hidden="true" /><span className="hidden sm:inline">Ambil Foto</span><span className="sm:hidden">Kamera</span></button>
             <label className="inline-flex h-11 cursor-pointer items-center gap-1.5 rounded-lg border border-border bg-background px-3 text-sm font-medium transition-colors hover:bg-muted focus-within:border-ring focus-within:ring-3 focus-within:ring-ring/50"><Video className="size-4" aria-hidden="true" /><span className="hidden sm:inline">Rekam Video</span><span className="sm:hidden">Video</span><input className="sr-only" type="file" aria-label="Rekam Video" accept="video/mp4,video/webm,video/quicktime" capture="environment" onChange={(e) => { choose(e.target.files?.[0], 'camera'); e.target.value = ''; }} /></label>
-            <label className="inline-flex h-11 cursor-pointer items-center gap-1.5 rounded-lg border border-border bg-background px-3 text-sm font-medium transition-colors hover:bg-muted focus-within:border-ring focus-within:ring-3 focus-within:ring-ring/50"><ImagePlus className="size-4" aria-hidden="true" /><span className="hidden sm:inline">Pilih dari Galeri</span><span className="sm:hidden">Galeri</span><input className="sr-only" type="file" aria-label="Pilih dari Galeri" accept={acceptedTypes} multiple onChange={(e) => { chooseGallery(e.target.files); e.target.value = ''; }} /></label>
+            <label className="inline-flex h-11 cursor-pointer items-center gap-1.5 rounded-lg border border-border bg-background px-3 text-sm font-medium transition-colors hover:bg-muted focus-within:border-ring focus-within:ring-3 focus-within:ring-ring/50"><ImagePlus className="size-4" aria-hidden="true" /><span className="hidden sm:inline">Pilih dari Galeri</span><span className="sm:hidden">Galeri</span><input className="sr-only" type="file" aria-label="Pilih dari Galeri" accept={acceptedTypes} multiple onChange={(e) => { void chooseGallery(e.target.files); e.target.value = ''; }} /></label>
           </div>
         </div>}
         {fileError && <p role="alert" className="text-sm text-destructive">{fileError}</p>}

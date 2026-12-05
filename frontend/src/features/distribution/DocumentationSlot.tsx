@@ -13,6 +13,7 @@ import { cn } from '@/lib/utils';
 import type { CapturedPhoto } from '../camera/types';
 import { shrinkGalleryImage } from '../camera/shrinkGalleryImage';
 import { ensureSendableImage, UNREADABLE_PHOTO_MESSAGE } from '../../lib/imageBytes';
+import { HEIC_ACCEPT, prepareImageUploads, toUploadableImage } from '../../lib/heic';
 import { useSlotPlace } from './SlotPlace';
 import { keepPhoto } from '@/lib/offline/photos';
 import { useWatermarkProgram } from '../camera/WatermarkProgramContext';
@@ -25,7 +26,7 @@ const WatermarkCamera = lazy(() => import('../camera/WatermarkCamera'));
 type Incoming = { file: File; source: 'camera' | 'gallery'; capturedAt: Date; latitude: number | null; longitude: number | null };
 const acceptedImageTypes = new Set(['image/jpeg', 'image/png', 'image/webp']);
 const acceptedVideoTypes = new Set(['video/mp4', 'video/webm', 'video/quicktime']);
-const imageAccept = 'image/jpeg,image/png,image/webp';
+const imageAccept = `image/jpeg,image/png,image/webp,${HEIC_ACCEPT}`;
 const videoAccept = 'video/mp4,video/webm,video/quicktime';
 const MAX_IMAGE_BYTES = 25 * 1024 * 1024;
 const MAX_VIDEO_BYTES = 500 * 1024 * 1024;
@@ -182,17 +183,20 @@ export function DocumentationSlot({ slot, canManage, canRetryMove = false, onCha
   const fromFiles = (list: File[], source: 'camera' | 'gallery'): Incoming[] =>
     list.map((file) => ({ file, source, capturedAt: new Date(file.lastModified || Date.now()), latitude: null, longitude: null }));
 
-  const chooseMany = (fileList: FileList | null | undefined, source: 'camera' | 'gallery', replace: string | null = null) => {
-    const incoming = Array.from(fileList ?? []);
-    if (!incoming.length) return;
+  const chooseMany = async (fileList: FileList | null | undefined, source: 'camera' | 'gallery', replace: string | null = null) => {
+    const picked = Array.from(fileList ?? []);
+    if (!picked.length) return;
+    // HEIC/HEIF (iPhone) becomes JPEG first; then it is handled like any photo.
+    let heicError = '';
+    const incoming = allowsImages ? await prepareImageUploads(picked, { onError: (message) => { heicError = message; } }) : picked;
     // Gallery photos are shrunk before upload (videos untouched); rejected ones are not worth resizing.
     const shrink = source === 'gallery' && !requireLocation;
-    if (!shrink || !incoming.some((file) => acceptedImageTypes.has(file.type) && allowsImages)) {
-      void enqueueChecked(fromFiles(incoming, source), replace);
-      return;
+    if (incoming.length) {
+      const prepared = shrink ? await Promise.all(incoming.map((file) => (acceptedImageTypes.has(file.type) && allowsImages ? shrinkGalleryImage(file) : file))) : incoming;
+      await enqueueChecked(fromFiles(prepared, source), replace);
     }
-    void Promise.all(incoming.map((file) => (acceptedImageTypes.has(file.type) && allowsImages ? shrinkGalleryImage(file) : file)))
-      .then((prepared) => enqueueChecked(fromFiles(prepared, source), replace));
+    // Shown after the others were queued, which clears the message.
+    if (heicError) setFileError(heicError);
   };
 
   // The phone's own camera: the position is looked up while it is open.
@@ -202,7 +206,14 @@ export function DocumentationSlot({ slot, canManage, canRetryMove = false, onCha
     const replace = replaceRef.current;
     replaceRef.current = null;
     if (!file) return;
-    const [photo, fix] = await Promise.all([shrinkGalleryImage(file), phoneFix.current]);
+    let jpeg: File;
+    try {
+      jpeg = await toUploadableImage(file);
+    } catch (error) {
+      setFileError(error instanceof Error ? error.message : UNREADABLE_PHOTO_MESSAGE);
+      return;
+    }
+    const [photo, fix] = await Promise.all([shrinkGalleryImage(jpeg), phoneFix.current]);
     if (requireLocation && !fix) { setFileError(LOCATION_REQUIRED_CAMERA); return; }
     await enqueueChecked([{ file: photo, source: 'camera', capturedAt: new Date(), latitude: fix?.latitude ?? null, longitude: fix?.longitude ?? null }], replace);
   };
@@ -262,7 +273,7 @@ export function DocumentationSlot({ slot, canManage, canRetryMove = false, onCha
     onDragEnter: (event: DragEvent) => { event.preventDefault(); setDragging(true); },
     onDragOver: (event: DragEvent) => { event.preventDefault(); setDragging(true); },
     onDragLeave: (event: DragEvent) => { if (!event.currentTarget.contains(event.relatedTarget as Node | null)) setDragging(false); },
-    onDrop: (event: DragEvent) => { event.preventDefault(); setDragging(false); chooseMany(event.dataTransfer.files, 'gallery', dropReplaces); },
+    onDrop: (event: DragEvent) => { event.preventDefault(); setDragging(false); void chooseMany(event.dataTransfer.files, 'gallery', dropReplaces); },
   } : {};
   const [deleting, setDeleting] = useState<MediaFile | null>(null);
   const takesPhoto = inputSource !== 'gallery' && allowsImages;
@@ -330,8 +341,8 @@ export function DocumentationSlot({ slot, canManage, canRetryMove = false, onCha
         </div>
       </> : canAddMore ? <div role="group" aria-label={`${files.length + queue.length === 0 ? 'Unggah' : 'Tambah'} ${mediaLabel} ${slot.label}${files.length + queue.length === 0 ? ' melalui galeri' : ''}`} className="flex gap-2">
         {takesPhoto ? <button type="button" aria-label="Buka kamera" className={cn(styles.captureControl, button, filled)} onClick={() => openCamera()}><Camera className="size-4" aria-hidden="true" />Kamera</button> : null}
-        {inputSource !== 'gallery' && allowsVideos ? <label className={cn(styles.captureControl, button, allowsImages ? outlined : filled)}><Video className="size-4" aria-hidden="true" />Rekam<input className="sr-only" aria-label="Rekam video" type="file" accept={videoAccept} capture="environment" onChange={(event) => { chooseMany(event.target.files, 'camera'); event.target.value = ''; }} /></label> : null}
-        {picksFile ? <label className={cn(styles.captureControl, button, takesPhoto || (inputSource !== 'gallery' && allowsVideos) ? outlined : filled)}><ImagePlus className="size-4" aria-hidden="true" />Galeri<input className="sr-only" aria-label="Pilih galeri" type="file" accept={acceptedTypes} multiple onChange={(event) => { chooseMany(event.target.files, 'gallery'); event.target.value = ''; }} /></label> : null}
+        {inputSource !== 'gallery' && allowsVideos ? <label className={cn(styles.captureControl, button, allowsImages ? outlined : filled)}><Video className="size-4" aria-hidden="true" />Rekam<input className="sr-only" aria-label="Rekam video" type="file" accept={videoAccept} capture="environment" onChange={(event) => { void chooseMany(event.target.files, 'camera'); event.target.value = ''; }} /></label> : null}
+        {picksFile ? <label className={cn(styles.captureControl, button, takesPhoto || (inputSource !== 'gallery' && allowsVideos) ? outlined : filled)}><ImagePlus className="size-4" aria-hidden="true" />Galeri<input className="sr-only" aria-label="Pilih galeri" type="file" accept={acceptedTypes} multiple onChange={(event) => { void chooseMany(event.target.files, 'gallery'); event.target.value = ''; }} /></label> : null}
       </div> : canManage && single ? <div className="flex gap-2">
         <button type="button" aria-label={`Foto ulang ${slot.label}`} className={cn(button, outlined)} onClick={() => replacePhoto(single.id)}><RefreshCw className="size-4" aria-hidden="true" />Ganti foto</button>
         <button type="button" aria-label={`Hapus ${single.original_filename}`} title="Hapus foto" className={cn(styles.removeMedia, 'size-[38px]! rounded-lg! border! border-solid! border-input! bg-card! text-destructive! hover:bg-destructive/10!')} onClick={() => setDeleting(single)}><Trash2 className="size-4" aria-hidden="true" /></button>
@@ -340,7 +351,7 @@ export function DocumentationSlot({ slot, canManage, canRetryMove = false, onCha
     {actions ? <div className="col-span-full mt-2">{actions}</div> : null}
 
     {dragging ? <div aria-hidden="true" className="pointer-events-none absolute inset-0 z-20 grid place-items-center rounded-xl border-2 border-dashed border-primary bg-secondary/95 text-sm font-bold text-primary"><span className="flex items-center gap-2"><UploadCloud className="size-5" />{dropReplaces ? 'Lepas untuk mengganti foto' : `Lepas ${mediaLabel} di sini`}</span></div> : null}
-    <input ref={replaceInput} className="sr-only" aria-hidden="true" tabIndex={-1} type="file" accept={acceptedTypes} onChange={(event) => { chooseMany(event.target.files, 'gallery', replaceRef.current); replaceRef.current = null; event.target.value = ''; }} />
+    <input ref={replaceInput} className="sr-only" aria-hidden="true" tabIndex={-1} type="file" accept={acceptedTypes} onChange={(event) => { void chooseMany(event.target.files, 'gallery', replaceRef.current); replaceRef.current = null; event.target.value = ''; }} />
     <input ref={phoneCamera} className="sr-only" aria-hidden="true" tabIndex={-1} data-testid="phone-camera" type="file" accept={imageAccept} capture="environment" onChange={(event) => { void takePhonePhoto(event.target.files?.[0]); event.target.value = ''; }} />
     {cameraOpen && <Suspense fallback={null}><WatermarkCamera title={slot.label} programId={programId} watermark={false} onCapture={capturePhoto} onClose={() => { replaceRef.current = null; setCameraOpen(false); }} /></Suspense>}
     {example ? <MediaPreviewDialog items={[{ id: 'contoh', url: example.image_url, title: `Contoh foto ${slot.label}`, heading: slot.label, kicker: 'Contoh foto' }]} index={exampleOpen ? 0 : null} onIndexChange={(i) => setExampleOpen(i !== null)} caption={example.caption}

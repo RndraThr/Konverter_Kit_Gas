@@ -12,6 +12,7 @@ import { useCan } from '@/lib/permissions';
 import { downloadExcel, fetchVoucherSettings, financeKey, formatDate, formatDateTime, voucherExcelPath, voucherFilePath, type Account, type AccountKind, type DataResponse, type FinanceRequest, type VoucherSettings } from './api';
 import { FilePreviewButton } from './FilePreviewDialog';
 import { errorMessage } from './shared';
+import { HEIC_ACCEPT, prepareImageUpload } from '../../lib/heic';
 
 const settingsKey = [...financeKey, 'voucher-settings'];
 
@@ -88,7 +89,7 @@ function VoucherSettingsForm({ initial }: { initial: VoucherSettings }) {
         <FormField label="Alamat baris 3" name="voucher_address3" maxLength={200} value={form.address_line3} onChange={(event) => setForm({ ...form, address_line3: event.target.value })} />
       </div>
       <div className="flex flex-wrap items-center gap-3">
-        <input id={inputID} type="file" accept="image/png,image/jpeg" className="sr-only" disabled={logo.isPending} onChange={(event) => { const file = event.target.files?.[0]; event.target.value = ''; if (file) logo.mutate(file); }} />
+        <input id={inputID} type="file" accept={`image/png,image/jpeg,${HEIC_ACCEPT}`} className="sr-only" disabled={logo.isPending} onChange={(event) => { const file = event.target.files?.[0]; event.target.value = ''; if (file) void prepareImageUpload(file).then((ready) => ready && logo.mutate(ready)); }} />
         <img src="/api/v1/finance/voucher-settings/logo" alt="Logo voucher" className="h-10 w-auto" />
         <Button variant="outline" disabled={logo.isPending} nativeButton={false} render={<label htmlFor={inputID} />}><ImageUp />Ganti logo</Button>
         <span className="text-xs text-muted-foreground">PNG atau JPG, maksimal 2 MB.</span>

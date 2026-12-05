@@ -5,6 +5,7 @@ import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { cn } from '@/lib/utils';
 import { buildJpegPdf, defaultScanCorners, processScanImage, type ScanColorMode, type ScanCorners } from './rakordaScan';
+import { HEIC_ACCEPT, prepareImageUploads } from '../../lib/heic';
 
 export type ScanDraftPage = {
   id: string;
@@ -36,8 +37,9 @@ export function RakordaScanEditor({ disabled, onPdfReady }: Props) {
   useEffect(() => { pagesRef.current = pages; }, [pages]);
   useEffect(() => () => pagesRef.current.forEach((page) => { URL.revokeObjectURL(page.sourceUrl); if (page.processed) URL.revokeObjectURL(page.processed.url); }), []);
 
-  const addFiles = (files: FileList | null) => {
-    const additions = Array.from(files ?? []).filter((file) => file.type === 'image/jpeg' || file.type === 'image/png').map((file) => ({
+  const addFiles = async (files: FileList | null) => {
+    const ready = await prepareImageUploads(Array.from(files ?? []));
+    const additions = ready.filter((file) => file.type === 'image/jpeg' || file.type === 'image/png').map((file) => ({
       id: crypto.randomUUID(), file, sourceUrl: URL.createObjectURL(file), corners: defaultScanCorners(), rotation: 0 as const, colorMode: 'enhanced' as const,
     }));
     if (!additions.length) return;
@@ -86,8 +88,8 @@ export function RakordaScanEditor({ disabled, onPdfReady }: Props) {
     <CardHeader className="border-b bg-muted/20"><div className="flex flex-wrap items-center justify-between gap-3"><div><CardTitle className="flex items-center gap-2 text-base"><ScanLine className="size-4 text-primary" aria-hidden="true" />Pindai dokumen selesai</CardTitle><p className="mt-1 text-sm text-muted-foreground">Rapikan foto, pilih warna, urutkan halaman, lalu gabungkan menjadi PDF.</p></div><Badge variant="outline">{pages.length} halaman</Badge></div></CardHeader>
     <CardContent className="grid gap-4 pt-5">
       <div className="flex flex-wrap gap-2">
-        <input ref={cameraRef} className="sr-only" type="file" accept="image/jpeg,image/png" capture="environment" onChange={(event) => { addFiles(event.target.files); event.target.value = ''; }} />
-        <input ref={galleryRef} className="sr-only" type="file" accept="image/jpeg,image/png" multiple onChange={(event) => { addFiles(event.target.files); event.target.value = ''; }} />
+        <input ref={cameraRef} className="sr-only" type="file" accept={`image/jpeg,image/png,${HEIC_ACCEPT}`} capture="environment" onChange={(event) => { void addFiles(event.target.files); event.target.value = ''; }} />
+        <input ref={galleryRef} className="sr-only" type="file" accept={`image/jpeg,image/png,${HEIC_ACCEPT}`} multiple onChange={(event) => { void addFiles(event.target.files); event.target.value = ''; }} />
         <Button type="button" variant="outline" disabled={disabled} onClick={() => cameraRef.current?.click()}><Camera aria-hidden="true" />Buka kamera</Button>
         <Button type="button" variant="outline" disabled={disabled} onClick={() => galleryRef.current?.click()}><FileImage aria-hidden="true" />Pilih galeri</Button>
       </div>
