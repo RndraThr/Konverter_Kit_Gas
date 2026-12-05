@@ -31,6 +31,8 @@ export type TrainingConfig = {
   participantRule: string;
   /** Boleh dicetak manual: daftar kosong untuk tanggal bebas (mis. sebelum distribusi), diisi dan ditandatangani basah. */
   manual?: boolean;
+  /** Rekap seluruh pembagian di bawah daftar tanggal (Training 10%). */
+  recap?: boolean;
 };
 
 type Props = { config: TrainingConfig; scheduleID: string; regencyName: string; programType: ProgramType };
@@ -46,6 +48,7 @@ export function TrainingPanel({ config, scheduleID, regencyName, programType }: 
   const [location, setLocation] = useState('');
   const [showSignatures, setShowSignatures] = useState(false);
   const [manualChoice, setManualChoice] = useState<boolean | null>(null);
+  const [recapChosen, setRecapChosen] = useState(false);
   const [manualDate, setManualDate] = useState(() => new Date().toLocaleDateString('en-CA', { timeZone: 'Asia/Jakarta' }));
   const apiBase = `/api/v1/bast/${config.apiPath}`;
   const enabled = programType === 'farmer';
@@ -64,14 +67,20 @@ export function TrainingPanel({ config, scheduleID, regencyName, programType }: 
   const noDistribution = dates.isSuccess && dateItems.length === 0;
   const manual = Boolean(config.manual && (manualChoice ?? noDistribution));
   const freeDate = manual || noDistribution;
+  // Rekap: 10% dari total semua pembagian, peserta dari tanggal terakhir dulu
+  // (server memilih), bertanggal distribusi terakhir.
+  const recapTotal = dateItems.reduce((sum, item) => sum + item.recipient_count, 0);
+  const recapCount = Math.ceil(recapTotal / 10);
+  const lastDate = dateItems.reduce((last, item) => (item.local_date > last ? item.local_date : last), '');
+  const recap = Boolean(config.recap && recapChosen && !manual && lastDate);
   const distributionDate = dateItems.some((item) => item.local_date === chosenDate) ? chosenDate : dateItems[0]?.local_date ?? '';
-  const selectedDate = freeDate ? manualDate : distributionDate;
-  const selected = manual ? undefined : dateItems.find((item) => item.local_date === selectedDate);
+  const selectedDate = recap ? lastDate : freeDate ? manualDate : distributionDate;
+  const selected = manual || recap ? undefined : dateItems.find((item) => item.local_date === selectedDate);
   // Lokasi boleh kosong: dicetak kosong.
   const ready = /^\d{4}-\d{2}-\d{2}$/.test(selectedDate);
   const preview = useQuery({
-    queryKey: ['bast', config.apiPath, 'preview', scheduleID, selectedDate, savedLocation, savedRowCount, manual],
-    queryFn: () => apiBlobRequest(`${apiBase}/preview`, { method: 'POST', body: JSON.stringify({ schedule_id: scheduleID, date: selectedDate, ...(manual ? { blank: true } : {}) }) }),
+    queryKey: ['bast', config.apiPath, 'preview', scheduleID, selectedDate, savedLocation, savedRowCount, manual, recap],
+    queryFn: () => apiBlobRequest(`${apiBase}/preview`, { method: 'POST', body: JSON.stringify({ schedule_id: scheduleID, date: selectedDate, ...(manual ? { blank: true } : {}), ...(recap ? { recap: true } : {}) }) }),
     enabled: enabled && ready,
   });
   // Once the signed sheets are uploaded, they are the preview (blank sheet on request).
@@ -100,7 +109,7 @@ export function TrainingPanel({ config, scheduleID, regencyName, programType }: 
   if (dates.isPending || settings.isPending) return <DataState kind="loading" title={`Memuat ${config.name}`} description="Menyiapkan tanggal distribusi selesai." />;
   if (dates.isError || settings.isError) return <DataState kind="error" title={`${config.name} belum dapat dimuat`} description="Periksa koneksi lalu coba kembali." action={{ label: 'Coba lagi', onClick: () => { dates.refetch(); settings.refetch(); } }} />;
 
-  const fileName = `${config.filenamePrefix}${manual ? '-MANUAL' : ''}-${regencyName}-${selectedDate}.pdf`;
+  const fileName = `${config.filenamePrefix}${manual ? '-MANUAL' : recap ? '-REKAP' : ''}-${regencyName}-${selectedDate}.pdf`;
   const downloadPreview = () => {
     if (!preview.data) return;
     const url = URL.createObjectURL(preview.data); const anchor = document.createElement('a'); anchor.href = url; anchor.download = fileName; anchor.click(); setTimeout(() => URL.revokeObjectURL(url), 1000);
@@ -139,43 +148,51 @@ export function TrainingPanel({ config, scheduleID, regencyName, programType }: 
               ? <p className="text-xs leading-5 text-muted-foreground">Daftar hadir kosong {savedRowCount} baris untuk Training yang dilakukan sebelum distribusi. Cetak, isi dan tanda tangan basah, lalu unggah hasil scan di arsip di bawah dengan tanggal yang sama.</p>
               : <p className="text-xs leading-5 text-muted-foreground">Belum ada distribusi selesai di {regencyName}: preview berupa format kosong. Peserta terisi otomatis setelah penyerahan diselesaikan.</p>}
           </div>}
-          {!manual && dateItems.map((item) => <button key={item.local_date} type="button" aria-pressed={item.local_date === selectedDate} onClick={() => setChosenDate(item.local_date)}
+          {!manual && dateItems.map((item) => <button key={item.local_date} type="button" aria-pressed={!recap && item.local_date === selectedDate} onClick={() => { setChosenDate(item.local_date); setRecapChosen(false); }}
             className="flex min-h-16 w-full items-center justify-between gap-3 rounded-lg border px-3 py-2 text-left transition-colors hover:bg-muted aria-pressed:border-primary aria-pressed:bg-primary/5">
             <span><strong className="block text-sm">{formatLocalDate(item.local_date)}</strong><span className="text-xs text-muted-foreground">{item.participant_count === item.recipient_count ? `${item.recipient_count} penerima` : `${item.participant_count} dari ${item.recipient_count} penerima`}</span></span>
             <Badge variant="secondary" className="shrink-0">{item.participant_count} peserta</Badge>
           </button>)}
+          {config.recap && !manual && dateItems.length > 0 && <button type="button" aria-pressed={recap} onClick={() => setRecapChosen(true)}
+            className="mt-1 flex min-h-16 w-full items-center justify-between gap-3 rounded-lg border border-dashed px-3 py-2 text-left transition-colors hover:bg-muted aria-pressed:border-solid aria-pressed:border-primary aria-pressed:bg-primary/5">
+            <span><strong className="block text-sm">Rekap semua pembagian</strong><span className="text-xs text-muted-foreground">{recapCount} dari total {recapTotal} penerima</span></span>
+            <Badge variant="secondary" className="shrink-0">{recapCount} peserta</Badge>
+          </button>}
           {!manual && <p className="pt-1 text-xs leading-5 text-muted-foreground">{config.participantRule}</p>}
+          {config.recap && !manual && dateItems.length > 0 && <p className="text-xs leading-5 text-muted-foreground">Rekap: 10% dari total semua pembagian, diambil dari tanggal distribusi terakhir mulai dari atas; bila belum cukup ditambah dari tanggal sebelumnya. Nomor dimulai dari 1.</p>}
         </CardContent>
       </Card>
 
       <div className="grid min-w-0 gap-4">
         <Card>
-          <CardHeader className="border-b"><div className="flex flex-wrap items-center justify-between gap-3"><div><CardTitle>{ready ? formatLocalDate(selectedDate) : config.documentTitle}</CardTitle><p className="mt-1 text-sm text-muted-foreground">{config.documentTitle}{manual ? ' manual' : ''} · {regencyName} · disimpan ke {config.folder}</p></div><Badge variant="outline">{manual ? 'Daftar kosong' : `${selected?.participant_count ?? 0} peserta`}</Badge></div></CardHeader>
+          <CardHeader className="border-b"><div className="flex flex-wrap items-center justify-between gap-3"><div><CardTitle>{recap ? 'Rekap semua pembagian' : ready ? formatLocalDate(selectedDate) : config.documentTitle}</CardTitle><p className="mt-1 text-sm text-muted-foreground">{config.documentTitle}{manual ? ' manual' : recap ? ` rekap · tertanggal ${formatLocalDate(selectedDate)}` : ''} · {regencyName}{recap ? '' : ` · disimpan ke ${config.folder}`}</p></div><Badge variant="outline">{manual ? 'Daftar kosong' : `${recap ? recapCount : selected?.participant_count ?? 0} peserta`}</Badge></div></CardHeader>
           <CardContent className="grid gap-4 pt-5">
             <div className="flex flex-wrap items-end gap-2">
               <div className="grid min-w-64 flex-1 gap-1.5 sm:max-w-md">
                 <span className="flex items-center gap-1.5 text-sm font-medium"><MapPin className="size-3.5 text-primary" aria-hidden="true" />Lokasi kegiatan</span>
-                {selected?.handover_location
+                {recap
+                  ? <p className="rounded-md border px-3 py-2 text-sm text-muted-foreground">Otomatis dari titik serah peserta rekap (POS Dokumen).</p>
+                  : selected?.handover_location
                   ? <p className="rounded-md border px-3 py-2 text-sm"><strong>{selected.handover_location}</strong><span className="block text-xs text-muted-foreground">Otomatis dari titik serah peserta (POS Dokumen).</span></p>
                   : <Input id={`${config.apiPath}-location`} aria-label="Lokasi kegiatan" value={location} disabled={!canManage} placeholder="Peserta belum punya titik serah; isi lokasi" onChange={(e) => setLocation(uppercaseBusinessText(e.target.value))} />}
               </div>
-              {canManage && !selected?.handover_location && <Button variant="outline" disabled={!location.trim() || !locationDirty || saveLocation.isPending} onClick={() => saveLocation.mutate()}><Save aria-hidden="true" />{saveLocation.isPending ? 'Menyimpan...' : 'Simpan lokasi'}</Button>}
+              {canManage && !recap && !selected?.handover_location && <Button variant="outline" disabled={!location.trim() || !locationDirty || saveLocation.isPending} onClick={() => saveLocation.mutate()}><Save aria-hidden="true" />{saveLocation.isPending ? 'Menyimpan...' : 'Simpan lokasi'}</Button>}
               <div className="flex flex-wrap gap-2 sm:ml-auto">
                 <Button variant="outline" disabled={!preview.data} onClick={printPreview}><Printer aria-hidden="true" />Cetak</Button>
                 <Button variant="outline" disabled={!preview.data} onClick={downloadPreview}><Download aria-hidden="true" />Unduh PDF</Button>
               <Button variant="ghost" onClick={() => setShowSignatures((value) => !value)}><Signature />{showSignatures ? 'Tutup penandatangan' : 'Penandatangan'}</Button>
               </div>
             </div>
-            {!selected?.handover_location && !savedLocation.trim() && <p className="rounded-md bg-muted px-3 py-2 text-xs text-muted-foreground">Lokasi belum diisi: dicetak kosong.</p>}
-            {selectedDate !== '' && <WetSignatureHint scheduleID={scheduleID} document={config.apiPath} date={selectedDate} open={showSignatures} onOpen={() => setShowSignatures(true)} />}
-            {ready && archive.latest && <ArchiveViewSwitch shown={archive.shown} count={archive.count} onChange={archive.setView} />}
-            {ready && (archive.shown === 'uploaded' && archive.latest
+            {!recap && !selected?.handover_location && !savedLocation.trim() && <p className="rounded-md bg-muted px-3 py-2 text-xs text-muted-foreground">Lokasi belum diisi: dicetak kosong.</p>}
+            {selectedDate !== '' && !recap && <WetSignatureHint scheduleID={scheduleID} document={config.apiPath} date={selectedDate} open={showSignatures} onOpen={() => setShowSignatures(true)} />}
+            {ready && !recap && archive.latest && <ArchiveViewSwitch shown={archive.shown} count={archive.count} onChange={archive.setView} />}
+            {ready && (!recap && archive.shown === 'uploaded' && archive.latest
               ? <UploadedPreview apiPath={config.apiPath} upload={archive.latest} label={config.documentTitle} />
               : <PdfPreview blob={preview.data} isPending={preview.isPending} isError={preview.isError} label={config.documentTitle} />)}
           </CardContent>
         </Card>
 
-        <RakordaArchive apiPath={config.apiPath} name={config.name} scheduleID={scheduleID} date={selectedDate} />
+        {!recap && <RakordaArchive apiPath={config.apiPath} name={config.name} scheduleID={scheduleID} date={selectedDate} />}
       </div>
     </div>
   </div>;

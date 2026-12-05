@@ -2,6 +2,7 @@ package api
 
 import (
 	"bytes"
+	"context"
 	"errors"
 	"io"
 	"mime"
@@ -10,6 +11,7 @@ import (
 	"strings"
 
 	"konkit/internal/activities"
+	"konkit/internal/auth"
 	"konkit/internal/bast"
 )
 
@@ -56,11 +58,13 @@ func (h *Handler) handleRakordaPreview(w http.ResponseWriter, r *http.Request, r
 		Date       string `json:"date"`
 		// Blank: Training printed with empty rows (manual, any date).
 		Blank bool `json:"blank"`
+		// Recap: Training 10% of every distribution (no date; the last one is used).
+		Recap bool `json:"recap"`
 	}
 	if !decodeJSON(w, r, &input) {
 		return
 	}
-	if strings.TrimSpace(input.ScheduleID) == "" || !validISODate(input.Date) {
+	if strings.TrimSpace(input.ScheduleID) == "" || (!input.Recap && !validISODate(input.Date)) {
 		writeFieldError(w, http.StatusBadRequest, "validation_failed", "Jadwal dan tanggal valid wajib dipilih", map[string]string{"request": "gunakan tanggal YYYY-MM-DD"})
 		return
 	}
@@ -69,7 +73,12 @@ func (h *Handler) handleRakordaPreview(w http.ResponseWriter, r *http.Request, r
 		return
 	}
 	preview := service.Preview
-	if input.Blank {
+	switch {
+	case input.Recap:
+		preview = func(ctx context.Context, scheduleID, _ string, scope auth.RegencyScope) (bast.AggregatePreview, error) {
+			return service.PreviewRecap(ctx, scheduleID, scope)
+		}
+	case input.Blank:
 		preview = service.PreviewBlank
 	}
 	result, err := preview(r.Context(), input.ScheduleID, input.Date, scope)

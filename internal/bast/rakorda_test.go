@@ -324,3 +324,39 @@ func TestManualTraining10PrintsBlankRowsBeforeDistribution(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+func TestTrainingRecapTakesTenPercentOfAllFromTheLastDateFirst(t *testing.T) {
+	day := func(date string, count, from int) []ActivityParticipant {
+		items := make([]ActivityParticipant, count)
+		for i := range items {
+			items[i] = ActivityParticipant{Name: fmt.Sprintf("%s-%d", date, i+1), LocalDate: date, RowNumber: from + i}
+		}
+		return items
+	}
+	// 49 + 70 + 106 = 225 penerima -> 23 peserta, semua dari tanggal terakhir.
+	all := append(append(day("2026-11-27", 49, 1), day("2026-11-28", 70, 50)...), day("2026-12-05", 106, 120)...)
+	picked := selectRecapParticipants(all)
+	if len(picked) != 23 || picked[0].Name != "2026-12-05-1" || picked[22].Name != "2026-12-05-23" {
+		t.Fatalf("picked=%d first=%q last=%q", len(picked), picked[0].Name, picked[len(picked)-1].Name)
+	}
+	for i, participant := range picked {
+		if participant.RowNumber != i+1 {
+			t.Fatalf("row %d numbered %d", i, participant.RowNumber)
+		}
+	}
+
+	// 40 + 30 + 5 = 75 -> 8: 5 dari tanggal terakhir, 3 teratas dari sebelumnya.
+	all = append(append(day("2026-11-27", 40, 1), day("2026-11-28", 30, 41)...), day("2026-12-05", 5, 71)...)
+	picked = selectRecapParticipants(all)
+	names := make([]string, len(picked))
+	for i, participant := range picked {
+		names[i] = participant.Name
+	}
+	want := []string{"2026-12-05-1", "2026-12-05-2", "2026-12-05-3", "2026-12-05-4", "2026-12-05-5", "2026-11-28-1", "2026-11-28-2", "2026-11-28-3"}
+	if strings.Join(names, ",") != strings.Join(want, ",") || picked[7].RowNumber != 8 {
+		t.Fatalf("picked=%v", names)
+	}
+	if got := selectRecapParticipants(nil); len(got) != 0 {
+		t.Fatalf("empty=%v", got)
+	}
+}
