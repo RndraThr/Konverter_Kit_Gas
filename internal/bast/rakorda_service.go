@@ -99,7 +99,17 @@ func NewTraining100Service(repository rakordaRepository, storage media.Storage) 
 }
 
 func (s *RakordaService) Preview(ctx context.Context, scheduleID, documentDate string, scope auth.RegencyScope) (AggregatePreview, error) {
-	return s.preview(ctx, s.spec, scheduleID, documentDate, scope)
+	return s.preview(ctx, s.spec, scheduleID, documentDate, false, scope)
+}
+
+// PreviewRecap prints the Training 10% recap: 10% of every distribution of the
+// schedule, taken from the last distribution date first (see
+// selectRecapParticipants), dated on that last date and numbered from 1.
+func (s *RakordaService) PreviewRecap(ctx context.Context, scheduleID string, scope auth.RegencyScope) (AggregatePreview, error) {
+	if s.spec.participants != participantsTenPercent {
+		return AggregatePreview{}, ErrNotFound
+	}
+	return s.preview(ctx, s.spec, scheduleID, "", true, scope)
 }
 
 // PreviewBlank prints the sheet with blank numbered rows (row count and
@@ -108,10 +118,10 @@ func (s *RakordaService) Preview(ctx context.Context, scheduleID, documentDate s
 func (s *RakordaService) PreviewBlank(ctx context.Context, scheduleID, documentDate string, scope auth.RegencyScope) (AggregatePreview, error) {
 	spec := s.spec
 	spec.participants = participantsNone
-	return s.preview(ctx, spec, scheduleID, documentDate, scope)
+	return s.preview(ctx, spec, scheduleID, documentDate, false, scope)
 }
 
-func (s *RakordaService) preview(ctx context.Context, spec rakordaDocumentSpec, scheduleID, documentDate string, scope auth.RegencyScope) (AggregatePreview, error) {
+func (s *RakordaService) preview(ctx context.Context, spec rakordaDocumentSpec, scheduleID, documentDate string, recap bool, scope auth.RegencyScope) (AggregatePreview, error) {
 	ctxData, err := s.repository.GetDP3Context(ctx, strings.TrimSpace(scheduleID), scope)
 	if err != nil {
 		return AggregatePreview{}, err
@@ -128,7 +138,19 @@ func (s *RakordaService) preview(ctx context.Context, spec rakordaDocumentSpec, 
 		return AggregatePreview{}, ErrBrandingNotConfigured
 	}
 	var participants []ActivityParticipant
-	if spec.participants != participantsNone {
+	if recap {
+		all, err := s.repository.ListTrainingParticipants(ctx, ctxData.ScheduleID, "", scope)
+		if err != nil {
+			return AggregatePreview{}, err
+		}
+		if len(all) == 0 {
+			return AggregatePreview{}, ErrAggregateNoRecipients
+		}
+		participants = selectRecapParticipants(all)
+		documentDate = all[len(all)-1].LocalDate
+		// Sudah terpilih: tidak diambil 10% lagi.
+		spec.participants = participantsAll
+	} else if spec.participants != participantsNone {
 		if participants, err = s.repository.ListTrainingParticipants(ctx, ctxData.ScheduleID, strings.TrimSpace(documentDate), scope); err != nil {
 			return AggregatePreview{}, err
 		}
@@ -148,7 +170,8 @@ func (s *RakordaService) preview(ctx context.Context, spec rakordaDocumentSpec, 
 	}
 	snapshot.SignatureMarks = marks
 	var wetImages map[string][]byte
-	if documentKey := rakordaSignatureDocument(spec.kind); documentKey != "" {
+	// Tanda tangan basah tersimpan per tanggal; rekap tidak memakainya.
+	if documentKey := rakordaSignatureDocument(spec.kind); documentKey != "" && !recap {
 		if snapshot.Wet, wetImages, err = loadWetSignature(ctx, s.repository, ctxData.ScheduleID, documentKey, snapshot.DocumentDate, snapshot); err != nil {
 			return AggregatePreview{}, err
 		}
@@ -170,7 +193,11 @@ func (s *RakordaService) preview(ctx context.Context, spec rakordaDocumentSpec, 
 	if err != nil {
 		return AggregatePreview{}, err
 	}
-	filename := fmt.Sprintf("%s-%s-%s.pdf", safeFilenamePart(spec.label), safeFilenamePart(ctxData.RegencyName), documentDate)
+	label := spec.label
+	if recap {
+		label += " REKAP"
+	}
+	filename := fmt.Sprintf("%s-%s-%s.pdf", safeFilenamePart(label), safeFilenamePart(ctxData.RegencyName), documentDate)
 	return AggregatePreview{PDF: rendered.PDF, Filename: filename, RecipientCount: len(snapshot.Participants), PageCount: rendered.PageCount}, nil
 }
 

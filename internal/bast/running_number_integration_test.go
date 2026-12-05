@@ -112,4 +112,12 @@ func TestDP3AndDailyRecapNumberRowsAcrossDistributionDays(t *testing.T) {
 	if len(all) != 4 || all[0].RowNumber != 1 || all[3].RowNumber != 4 {
 		t.Fatalf("all days = %+v", all)
 	}
+	// Rekap Training 10% membaca semua tanggal sekaligus, urut seperti DP3.
+	everyone, err := repository.ListTrainingParticipants(ctx, scheduleID, "", scope)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(everyone) != 4 || everyone[0].LocalDate != "2024-12-01" || everyone[3].LocalDate != "2024-12-02" || everyone[3].RowNumber != 4 {
+		t.Fatalf("training all days = %+v", everyone)
+	}
 }

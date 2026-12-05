@@ -33,6 +33,30 @@ test('uses the Training 10% endpoints and shows the first ten percent of the day
   await waitFor(() => expect(apiBlobRequest).toHaveBeenCalledWith('/api/v1/bast/training-10/preview', expect.objectContaining({ method: 'POST' })))
 })
 
+test('previews the recap of every distribution, dated on the last day', async () => {
+  vi.mocked(apiRequest).mockImplementation(async (path) => {
+    if (path.includes('/settings')) return { data: settings }
+    if (path.includes('/uploads')) return { data: [] }
+    if (path.includes('/training-10/dates')) return { data: [
+      { local_date: '2026-12-05', recipient_count: 106, participant_count: 11 },
+      { local_date: '2026-11-28', recipient_count: 70, participant_count: 7 },
+      { local_date: '2026-11-27', recipient_count: 49, participant_count: 5 },
+    ] }
+    throw new Error(`unexpected ${path}`)
+  })
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+  render(<QueryClientProvider client={client}><PermissionsProvider permissions={['bast.view', 'bast.manage']}>
+    <Training10Panel scheduleID="schedule-1" regencyName="Banyumas" programType="farmer" defaultDate="2026-12-05" />
+  </PermissionsProvider></QueryClientProvider>)
+  const recap = await screen.findByRole('button', { name: /Rekap semua pembagian/ })
+  expect(recap).toHaveTextContent('23 dari total 225 penerima')
+  fireEvent.click(recap)
+  expect(recap).toHaveAttribute('aria-pressed', 'true')
+  expect(await screen.findByText(/BA Training 10% rekap · tertanggal Sabtu, 05 Desember 2026/)).toBeVisible()
+  await waitFor(() => expect(apiBlobRequest).toHaveBeenCalledWith('/api/v1/bast/training-10/preview', expect.objectContaining({ body: JSON.stringify({ schedule_id: 'schedule-1', date: '2026-12-05', recap: true }) })))
+  expect(screen.queryByText(/Arsip/)).not.toBeInTheDocument()
+})
+
 test('prints a blank manual sheet for any date, also before any distribution', async () => {
   vi.mocked(apiRequest).mockImplementation(async (path) => {
     if (path.includes('/settings')) return { data: settings }

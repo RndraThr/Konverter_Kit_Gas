@@ -27,6 +27,8 @@ type ActivityParticipant struct {
 	SignatureKey string `json:"signature_key"`
 	// HandoverLocation adalah titik serah penerimaan peserta (POS Dokumen).
 	HandoverLocation string `json:"handover_location,omitempty"`
+	// LocalDate adalah Tanggal distribusi peserta (dipakai rekap Training 10%).
+	LocalDate string `json:"local_date,omitempty"`
 }
 
 // participantMode menentukan peserta daftar hadir kegiatan.
@@ -47,6 +49,30 @@ func tenPercentCount(total int) int {
 	return int(math.Ceil(float64(total) / 10))
 }
 
+// selectRecapParticipants memilih peserta rekap Training 10%: 10% dari total
+// semua pembagian, diambil dari tanggal distribusi terakhir mulai dari atas
+// (nomor bagi terkecil); bila belum cukup, ditambah dari tanggal sebelumnya.
+// Nomornya dimulai dari 1. all berurutan seperti DP3 (tanggal lalu nomor).
+func selectRecapParticipants(all []ActivityParticipant) []ActivityParticipant {
+	need := tenPercentCount(len(all))
+	picked := make([]ActivityParticipant, 0, need)
+	for end := len(all); end > 0 && len(picked) < need; {
+		start := end
+		for start > 0 && all[start-1].LocalDate == all[end-1].LocalDate {
+			start--
+		}
+		for _, participant := range all[start:end] {
+			if len(picked) == need {
+				break
+			}
+			participant.RowNumber = len(picked) + 1
+			picked = append(picked, participant)
+		}
+		end = start
+	}
+	return picked
+}
+
 func selectParticipants(mode participantMode, all []ActivityParticipant) []ActivityParticipant {
 	if mode == participantsTenPercent {
 		return append([]ActivityParticipant(nil), all[:tenPercentCount(len(all))]...)
@@ -65,10 +91,11 @@ type TrainingDate struct {
 
 // ListTrainingParticipants mengembalikan penerima yang distribusinya selesai
 // dengan Tanggal distribusi tersebut, berurutan dan bernomor seperti DP3
-// (nomor berjalan lintas hari, tidak mulai dari 1 tiap tanggal).
+// (nomor berjalan lintas hari, tidak mulai dari 1 tiap tanggal). localDate
+// kosong berarti semua tanggal.
 func (r *Repository) ListTrainingParticipants(ctx context.Context, scheduleID, localDate string, scope auth.RegencyScope) ([]ActivityParticipant, error) {
 	rows, err := r.pool.Query(ctx, completedSlotsNumbered+`
-		SELECT n.row_number, ds.id::text, p.full_name, COALESCE(p.phone_number,''), COALESCE(p.address,''), COALESCE(p.village,''), COALESCE(p.district,''), pr.program_type,
+		SELECT n.row_number, n.local_date::text, ds.id::text, p.full_name, COALESCE(p.phone_number,''), COALESCE(p.address,''), COALESCE(p.village,''), COALESCE(p.district,''), pr.program_type,
 		       COALESCE(hl.name,'')
 		FROM numbered n
 		JOIN distribution_slots ds ON ds.id = n.id
@@ -76,7 +103,7 @@ func (r *Repository) ListTrainingParticipants(ctx context.Context, scheduleID, l
 		JOIN program_schedules ps ON ps.id = ds.schedule_id
 		JOIN programs pr ON pr.id = ps.program_id
 		JOIN people p ON p.id = ds.recipient_person_id
-		WHERE n.local_date = $2::date
+		WHERE ($2 = '' OR n.local_date::text = $2)
 		  AND ($3 OR ps.regency_id::text = ANY($4))
 		ORDER BY n.row_number
 	`, scheduleID, localDate, scope.Unrestricted, scope.RegencyIDs)
@@ -87,8 +114,8 @@ func (r *Repository) ListTrainingParticipants(ctx context.Context, scheduleID, l
 	participants := []ActivityParticipant{}
 	for rows.Next() {
 		var rowNumber int
-		var slotID, name, phone, address, village, district, programType, location string
-		if err := rows.Scan(&rowNumber, &slotID, &name, &phone, &address, &village, &district, &programType, &location); err != nil {
+		var day, slotID, name, phone, address, village, district, programType, location string
+		if err := rows.Scan(&rowNumber, &day, &slotID, &name, &phone, &address, &village, &district, &programType, &location); err != nil {
 			return nil, err
 		}
 		occupation := "Petani"
@@ -102,7 +129,7 @@ func (r *Repository) ListTrainingParticipants(ctx context.Context, scheduleID, l
 		if d := strings.TrimSpace(district); d != "" {
 			parts = append(parts, "Kec. "+d)
 		}
-		participants = append(participants, ActivityParticipant{RowNumber: rowNumber, Name: strings.TrimSpace(name), Occupation: occupation, Phone: strings.TrimSpace(phone), Address: strings.Trim(strings.Join(parts, ", "), ", "), SignatureKey: slotID, HandoverLocation: location})
+		participants = append(participants, ActivityParticipant{RowNumber: rowNumber, Name: strings.TrimSpace(name), Occupation: occupation, Phone: strings.TrimSpace(phone), Address: strings.Trim(strings.Join(parts, ", "), ", "), SignatureKey: slotID, HandoverLocation: location, LocalDate: day})
 	}
 	return participants, rows.Err()
 }
