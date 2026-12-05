@@ -209,8 +209,13 @@ func (s *Service) Rows(ctx context.Context, targetID string, reportType ReportTy
 	if err != nil {
 		return nil, err
 	}
+	finished, err := s.repo.finishedRegencies(ctx, target)
+	if err != nil {
+		return nil, err
+	}
 	for i := range rows {
 		rows[i] = decorateRow(target, rows[i])
+		rows[i].DistributionDone = finished[rows[i].RegencyID]
 	}
 	return rows, nil
 }

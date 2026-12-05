@@ -125,6 +125,10 @@ type ReportRow struct {
 	LastError      string     `json:"last_error"`
 	UpdatedAt      time.Time  `json:"updated_at"`
 	Photos         []RowPhoto `json:"photos"`
+	// DistributionDone: every package of the row's Kab/Kota has been handed
+	// over. Sosialisasi and Pendistribusian rows wait for it before going to
+	// the sheet.
+	DistributionDone bool `json:"distribution_done"`
 }
 
 // RowInput is what the browser sends to create or edit a row.

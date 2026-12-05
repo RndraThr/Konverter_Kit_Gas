@@ -122,6 +122,8 @@ export type ReportRow = {
   last_error: string;
   updated_at: string;
   photos: RowPhoto[];
+  /** Every package of the Kab/Kota handed over; Sosialisasi and Pendistribusian rows wait for it. */
+  distribution_done?: boolean;
 };
 
 export type RowInput = {

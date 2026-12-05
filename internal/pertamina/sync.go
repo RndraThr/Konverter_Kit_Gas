@@ -159,6 +159,10 @@ func (s *Service) runSync(ctx context.Context, job claimedJob) (string, error) {
 	counter := &jobCounter{repo: s.repo, jobID: job.ID}
 	plans := map[ReportType][]ReportRow{}
 	skipped, held := 0, 0
+	finished, err := s.repo.finishedRegencies(ctx, target)
+	if err != nil {
+		return "", err
+	}
 	for _, reportType := range types {
 		rows, err := s.repo.listRows(ctx, target.ID, reportType, auth.RegencyScope{Unrestricted: true})
 		if err != nil {
@@ -166,11 +170,12 @@ func (s *Service) runSync(ctx context.Context, job claimedJob) (string, error) {
 		}
 		for _, row := range rows {
 			row = decorateRow(target, row)
+			row.DistributionDone = finished[row.RegencyID]
 			if row.State == StateIncomplete {
 				skipped++
 				continue
 			}
-			if heldUntilComplete(row) {
+			if heldUntilDistributionDone(row) {
 				held++
 				continue
 			}
@@ -201,23 +206,23 @@ func (s *Service) runSync(ctx context.Context, job claimedJob) (string, error) {
 		message += fmt.Sprintf(", %d dilewati (Kab/Kota tidak ada di Master_KabKota)", skipped)
 	}
 	if held > 0 {
-		message += fmt.Sprintf(", %d ditahan sampai lengkap", held)
+		message += fmt.Sprintf(", %d ditahan sampai distribusi Kab/Kota selesai", held)
 	}
 	counter.message = message
 	counter.save(ctx, true)
 	return message, nil
 }
 
-// heldUntilComplete: Sosialisasi and Pendistribusian rows only go to the sheet
-// once complete (BA, number, quantity and both links), so the report lists
-// finished activities only. Pengiriman rows are written with their gaps, which
-// the sheet's Cek Kelengkapan column flags. A row already in the sheet keeps
-// being updated there.
-func heldUntilComplete(row ReportRow) bool {
+// heldUntilDistributionDone: Sosialisasi and Pendistribusian rows go to the
+// sheet only once the distribution of their Kab/Kota is finished, so the report
+// lists finished Kab/Kota. They are written then even with gaps, which the
+// sheet's Cek Kelengkapan column flags. Pengiriman rows are always written. A
+// row already in the sheet keeps being updated there.
+func heldUntilDistributionDone(row ReportRow) bool {
 	if row.ReportType == ReportPengiriman || row.SheetRow != nil {
 		return false
 	}
-	return len(row.Problems) > 0
+	return !row.DistributionDone
 }
 
 func (s *Service) syncSheet(ctx context.Context, job claimedJob, target Target, tabs map[string]int64, sheetsClient sheetsAPI, driveClient driveAPI,
