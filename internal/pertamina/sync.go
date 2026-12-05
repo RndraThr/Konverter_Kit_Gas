@@ -322,6 +322,11 @@ func (s *Service) regionFolder(ctx context.Context, api driveAPI, target Target,
 func (s *Service) copyField(ctx context.Context, job claimedJob, api driveAPI, target Target, row ReportRow, field, folderID, base string) (string, error) {
 	sources := []resolvedSource{}
 	for _, photo := range row.Photos {
+		if photo.Field == field && photo.SourceType == SourceDrive {
+			return photo.StorageKey, nil // already in the Pertamina Drive: its own link
+		}
+	}
+	for _, photo := range row.Photos {
 		if photo.Field != field {
 			continue
 		}

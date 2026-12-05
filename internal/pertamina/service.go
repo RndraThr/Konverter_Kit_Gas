@@ -299,9 +299,6 @@ func (s *Service) CreateRow(ctx context.Context, actor auth.Principal, targetID 
 	if err != nil {
 		return ReportRow{}, err
 	}
-	if err := s.attachRecommended(ctx, actor, id, scope); err != nil {
-		return ReportRow{}, err
-	}
 	_, row, err := s.row(ctx, id, scope)
 	return row, err
 }
@@ -433,6 +430,18 @@ func (s *Service) SetRowPhotos(ctx context.Context, actor auth.Principal, id, fi
 				return ReportRow{}, ErrSourceInvalid
 			}
 			photos = append(photos, upload)
+			continue
+		}
+		if ref.SourceType == SourceDrive {
+			item, err := s.driveItemInRoot(ctx, target, ref.SourceID)
+			if err != nil {
+				return ReportRow{}, err
+			}
+			mime := item.MimeType
+			if item.IsFolder {
+				mime = "inode/directory"
+			}
+			photos = append(photos, RowPhoto{Field: field, SourceType: SourceDrive, SourceID: item.ID, StorageKey: itemLink(item), Filename: item.Name, MimeType: mime, ByteSize: item.Size})
 			continue
 		}
 		if ref.SourceType == SourceFolder {
@@ -689,9 +698,6 @@ func (s *Service) ImportSuggestions(ctx context.Context, actor auth.Principal, t
 			if _, err := s.SetRowPhotos(ctx, actor, rowID, field, merged, scope); err != nil && !errors.Is(err, ErrNotFound) {
 				return count, err
 			}
-		}
-		if err := s.attachRecommended(ctx, actor, rowID, scope); err != nil {
-			return count, err
 		}
 		count++
 	}
@@ -1081,4 +1087,57 @@ func (s *Service) attachRecommended(ctx context.Context, actor auth.Principal, r
 		}
 	}
 	return nil
+}
+
+// driveItemInRoot reads a Drive file or folder and checks that it sits inside
+// the workbook's documentation folders.
+func (s *Service) driveItemInRoot(ctx context.Context, target Target, id string) (DriveItem, error) {
+	clients, err := s.connection.clients(ctx)
+	if err != nil {
+		return DriveItem{}, err
+	}
+	api := realDrive{service: clients.Drive}
+	item, err := api.get(ctx, strings.TrimSpace(id))
+	if err != nil {
+		return DriveItem{}, s.connection.noteGoogleError(ctx, err)
+	}
+	parent := item.ID
+	if !item.IsFolder {
+		if len(item.Parents) == 0 {
+			return DriveItem{}, ErrFolderOutsideRoot
+		}
+		parent = item.Parents[0]
+	}
+	if _, err := s.checkWithinRoot(ctx, api, target, parent); err != nil {
+		return DriveItem{}, err
+	}
+	return item, nil
+}
+
+// DocNumber is a number read from a Dokumen Pendukung scan of a Kab/Kota.
+type DocNumber struct {
+	MediaID  string `json:"media_id"`
+	Kategori string `json:"kategori"`
+	Nomor    string `json:"nomor"`
+	Tanggal  string `json:"tanggal"`
+	Total    *int   `json:"total"`
+	Name     string `json:"name"`
+}
+
+// DocNumbers lists the SJ/DO/LO numbers read from the scans of one Kab/Kota (for the SJ cell's dropdown).
+func (s *Service) DocNumbers(ctx context.Context, targetID, regencyID string, scope auth.RegencyScope) ([]DocNumber, error) {
+	target, err := s.repo.getTarget(ctx, targetID)
+	if err != nil {
+		return nil, err
+	}
+	if !scope.Unrestricted && !contains(scope.RegencyIDs, regencyID) {
+		return nil, ErrRegencyNotInZone
+	}
+	if ok, err := s.repo.regencyInZone(ctx, target, regencyID); err != nil || !ok {
+		if err == nil {
+			err = ErrRegencyNotInZone
+		}
+		return nil, err
+	}
+	return s.repo.docNumbers(ctx, regencyID)
 }

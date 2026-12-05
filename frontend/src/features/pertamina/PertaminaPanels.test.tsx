@@ -70,11 +70,12 @@ test('settings show the redirect URI and save the client and the sheet link', as
   await waitFor(() => expect(apiRequest).toHaveBeenCalledWith('/api/v1/pertamina/targets', expect.objectContaining({ method: 'PUT' })));
 });
 
-test('reports list rows with their state and start a sync of the open sheet', async () => {
+test('reports show the sheet columns and start a sync of the open sheet', async () => {
   const user = userEvent.setup();
   renderWith(<ReportsPanel targetID="target-1" />);
-  expect((await screen.findAllByText('Siap sinkron')).length).toBe(2);
-  expect(screen.getByText('No. Surat Jalan / DO belum diisi')).toBeInTheDocument();
+  expect((await screen.findAllByText('Perlu sinkron')).length).toBe(2);
+  expect(screen.getByText('No. Surat Jalan / DO')).toBeInTheDocument();
+  expect(screen.getByText('Termin')).toBeInTheDocument();
 
   await user.click(screen.getByRole('button', { name: 'Sinkron ke sheet' }));
   await waitFor(() => expect(apiRequest).toHaveBeenCalledWith('/api/v1/pertamina/targets/target-1/sync', expect.objectContaining({
@@ -84,18 +85,42 @@ test('reports list rows with their state and start a sync of the open sheet', as
 
 test('read-only users cannot change anything', async () => {
   renderWith(<ReportsPanel targetID="target-1" />, ['pertamina.view']);
-  expect((await screen.findAllByText('Siap sinkron')).length).toBe(2);
+  expect((await screen.findAllByText('Perlu sinkron')).length).toBe(2);
   expect(screen.getByRole('button', { name: 'Sinkron ke sheet' })).toBeDisabled();
-  expect(screen.getByRole('button', { name: 'Tambah baris' })).toBeDisabled();
+  expect(screen.queryByLabelText('Tambah baris: pilih Kab/Kota')).not.toBeInTheDocument();
 });
 
-test('edits a row inline and saves on Enter', async () => {
+test('edits a cell like a spreadsheet and saves on Enter', async () => {
   const user = userEvent.setup();
   renderWith(<ReportsPanel targetID="target-1" />);
-  const quantities = await screen.findAllByLabelText('Jumlah paket diterima');
-  await user.clear(quantities[0]);
-  await user.type(quantities[0], '200{Enter}');
+  const cell = (await screen.findAllByText('117'))[0].closest('td')!;
+  await user.dblClick(cell);
+  const input = cell.querySelector('input')!;
+  await user.clear(input);
+  await user.type(input, '200{Enter}');
   await waitFor(() => expect(apiRequest).toHaveBeenCalledWith('/api/v1/pertamina/rows/row-1', expect.objectContaining({
     method: 'PATCH', body: JSON.stringify({ regency_id: 'reg-1', event_date: '2026-12-05', document_number: 'SJ/001', quantity: 200, note: '', reporter_name: 'Andi' }),
   })));
+});
+
+test('the SJ dropdown closes on Batal', async () => {
+  const user = userEvent.setup();
+  renderWith(<ReportsPanel targetID="target-1" />);
+  const cell = (await screen.findByText('SJ/001')).closest('td')!;
+  await user.click(cell);
+  await user.click(cell);
+  expect(await screen.findByText('Terbaca dari scan DO/SJ')).toBeInTheDocument();
+  await user.click(screen.getByRole('button', { name: 'Batal' }));
+  await waitFor(() => expect(screen.queryByText('Terbaca dari scan DO/SJ')).not.toBeInTheDocument());
+});
+
+test('the SJ dropdown closes on a click outside the table', async () => {
+  const user = userEvent.setup();
+  renderWith(<div><p>di luar</p><ReportsPanel targetID="target-1" /></div>);
+  const cell = (await screen.findByText('SJ/001')).closest('td')!;
+  await user.click(cell);
+  await user.click(cell);
+  expect(await screen.findByText('Terbaca dari scan DO/SJ')).toBeInTheDocument();
+  await user.click(screen.getByText('di luar'));
+  await waitFor(() => expect(screen.queryByText('Terbaca dari scan DO/SJ')).not.toBeInTheDocument());
 });
