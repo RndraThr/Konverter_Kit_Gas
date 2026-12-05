@@ -22,6 +22,8 @@ export const pertaminaKeys = {
 
 type Data<T> = { data: T };
 
+export type RowSort = 'date' | 'regency';
+
 export function useGoogleStatus() {
   return useQuery({ queryKey: pertaminaKeys.google, queryFn: () => apiRequest<Data<ConnectionStatus>>(`${base}/google`) });
 }
@@ -161,7 +163,7 @@ export function usePertaminaMutations(targetID: string, type?: ReportType) {
       onSuccess: refreshRows,
     }),
     sync: useMutation({
-      mutationFn: (types: ReportType[]) => apiRequest<Data<Job>>(`${base}/targets/${targetID}/sync`, json('POST', { types })),
+      mutationFn: ({ types, sort }: { types: ReportType[]; sort: RowSort }) => apiRequest<Data<Job>>(`${base}/targets/${targetID}/sync`, json('POST', { types, sort })),
       onSuccess: () => { void client.invalidateQueries({ queryKey: pertaminaKeys.jobs(targetID) }); },
     }),
     copy: useMutation({

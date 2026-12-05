@@ -11,9 +11,9 @@ import type { ReportType } from './types';
 import { formatDate, sheetFields } from './types';
 
 const explanations: Record<ReportType, string> = {
-  pendistribusian: 'Satu baris per BA Closing Titik Serah: tanggal, nomor BA, dan total penerima dari BA, serta PDF BA sebagai Foto BAST. Foto penyerahan dipilih sendiri.',
-  pengiriman: 'Satu baris per tanggal BA Pemeriksaan Barang (perkiraan tanggal tiba). No. Surat Jalan/DO, jumlah paket diterima, dan foto perlu dilengkapi.',
-  sosialisasi: 'Satu baris per tanggal pindaian BA Sosialisasi (dipakai sebagai Foto Absensi). Jumlah peserta dan foto surat kegiatan perlu dilengkapi.',
+  pendistribusian: 'Satu baris per titik serah: tanggal penyerahan terakhir dan jumlah penerima selesai dari data distribusi. Nomor BAST dan PDF BA terisi otomatis setelah BA Closing Titik Serah dibuat.',
+  pengiriman: 'Satu baris per Kab/Kota: tanggal dari akhir tahapan material di Monitoring, jumlah = kuota. Isi No. Surat Jalan/DO (lihat scan DO di form baris) dan pecah per SJ bila datang bertahap.',
+  sosialisasi: 'Satu baris per hari sosialisasi di jadwal Monitoring. Pindaian BA Sosialisasi (bila sudah diunggah) menjadi Foto Absensi. Jumlah peserta diisi manual.',
 };
 
 export function SuggestionsDialog({ targetID, type, onClose }: { targetID: string; type: ReportType; onClose: () => void }) {

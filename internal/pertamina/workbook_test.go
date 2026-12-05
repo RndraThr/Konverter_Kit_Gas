@@ -98,3 +98,15 @@ func TestLayouts(t *testing.T) {
 		t.Fatalf("pendistribusian BAST column = %s, want F", col)
 	}
 }
+
+func TestSortRows(t *testing.T) {
+	rows := []ReportRow{{ID: "a", RegencyName: "KAB. TEGAL", EventDate: "2026-11-25"}, {ID: "b", RegencyName: "KAB. BLORA", EventDate: "2026-12-01"}, {ID: "c", RegencyName: "KAB. BLORA", EventDate: "2026-11-20"}}
+	sortRows(rows, "")
+	if rows[0].ID != "c" || rows[1].ID != "a" || rows[2].ID != "b" {
+		t.Fatalf("by date = %v", rows)
+	}
+	sortRows(rows, "regency")
+	if rows[0].ID != "c" || rows[1].ID != "b" || rows[2].ID != "a" {
+		t.Fatalf("by regency = %v", rows)
+	}
+}

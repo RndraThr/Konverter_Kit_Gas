@@ -228,7 +228,7 @@ func scanRow(row pgx.Row) (ReportRow, error) {
 func (r *Repository) listRows(ctx context.Context, targetID string, reportType ReportType, scope auth.RegencyScope) ([]ReportRow, error) {
 	rows, err := r.pool.Query(ctx, rowSelect+`
 		WHERE rr.target_id::text = $1 AND ($2 = '' OR rr.report_type = $2) AND ($3 OR rr.regency_id::text = ANY($4))
-		ORDER BY r.province_name, r.name, rr.event_date, rr.created_at
+		ORDER BY rr.event_date, r.name, rr.created_at
 	`, targetID, string(reportType), scope.Unrestricted, scope.RegencyIDs)
 	if err != nil {
 		return nil, fmt.Errorf("list rows: %w", err)
