@@ -184,18 +184,19 @@ test('day numbers count each phase separately and dates move across months', () 
   expect(addDays('2026-11-30', 2)).toBe('2026-12-02');
 });
 
-test('a kabupaten that reached its target moves to the top of its zone in green, earliest finished first', async () => {
+test('rows keep the schedule order (earliest closing first); only a kabupaten with all data in is green', async () => {
   const saved = overview.rows;
   overview.rows = [
-    row({ schedule_id: 's1', regency_name: 'KAB. BERJALAN', finished_at: null }),
-    row({ schedule_id: 's2', regency_name: 'KAB. SELESAI KEDUA', finished_at: '2026-11-30T09:00:00Z' }),
-    row({ schedule_id: 's3', regency_name: 'KAB. SELESAI PERTAMA', finished_at: '2026-11-28T09:00:00Z' }),
+    // Closes first by schedule but its data is not all in yet: first and still white.
+    row({ schedule_id: 's1', regency_name: 'KAB. TUTUP HARI INI', finished_at: null, days: [{ day: '2026-11-28', phase: 'penutupan' }] }),
+    row({ schedule_id: 's2', regency_name: 'KAB. TUTUP KEDUA', finished_at: '2026-11-27T09:00:00Z', days: [{ day: '2026-11-29', phase: 'penutupan' }] }),
+    row({ schedule_id: 's3', regency_name: 'KAB. TUTUP KETIGA', finished_at: '2026-11-26T09:00:00Z', days: [{ day: '2026-11-30', phase: 'penutupan' }] }),
   ];
   try {
     renderPage('/monitoring-distribusi?tab=jadwal');
     const table = (await screen.findAllByRole('table'))[0];
     const names = Array.from(table.querySelectorAll('tbody tr td:nth-child(3)')).map((td) => td.textContent ?? '').filter((t) => t.startsWith('KAB.'));
-    expect(names).toEqual(['KAB. SELESAI PERTAMASelesai', 'KAB. SELESAI KEDUASelesai', 'KAB. BERJALAN']);
+    expect(names).toEqual(['KAB. TUTUP HARI INI', 'KAB. TUTUP KEDUASelesai', 'KAB. TUTUP KETIGASelesai']);
     expect(table.querySelectorAll('tr[data-done="true"]')).toHaveLength(2);
   } finally {
     overview.rows = saved;
