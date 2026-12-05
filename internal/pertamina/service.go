@@ -701,6 +701,8 @@ func (s *Service) OpenSource(ctx context.Context, sourceType, sourceID string, s
 
 type syncPayload struct {
 	Types []ReportType `json:"types"`
+	// Sort is the order new rows are written in: "date" (default) or "regency".
+	Sort string `json:"sort,omitempty"`
 }
 
 type copyItem struct {
@@ -715,7 +717,7 @@ type copyPayload struct {
 }
 
 // StartSync queues a sheet sync for a workbook.
-func (s *Service) StartSync(ctx context.Context, actor auth.Principal, meta auth.ClientMeta, targetID string, types []ReportType) (Job, error) {
+func (s *Service) StartSync(ctx context.Context, actor auth.Principal, meta auth.ClientMeta, targetID string, types []ReportType, sortBy string) (Job, error) {
 	target, err := s.repo.getTarget(ctx, targetID)
 	if err != nil {
 		return Job{}, err
@@ -728,7 +730,10 @@ func (s *Service) StartSync(ctx context.Context, actor auth.Principal, meta auth
 	} else if !status.Connected {
 		return Job{}, ErrGoogleNotConnected
 	}
-	payload := syncPayload{}
+	payload := syncPayload{Sort: sortBy}
+	if sortBy != "" && sortBy != "date" && sortBy != "regency" {
+		return Job{}, ErrReportTypeInvalid
+	}
 	for _, reportType := range types {
 		if !validReportType(reportType) {
 			return Job{}, ErrReportTypeInvalid

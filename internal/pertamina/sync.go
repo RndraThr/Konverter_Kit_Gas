@@ -183,7 +183,7 @@ func (s *Service) runSync(ctx context.Context, job claimedJob) (string, error) {
 		if len(rows) == 0 {
 			continue
 		}
-		count, err := s.syncSheet(ctx, job, target, verified.Tabs, sheetsClient, driveClient, reportType, rows, counter)
+		count, err := s.syncSheet(ctx, job, target, verified.Tabs, sheetsClient, driveClient, reportType, rows, payload.Sort, counter)
 		written += count
 		if err != nil {
 			return fmt.Sprintf("%d baris ditulis sebelum gagal", written), s.connection.noteGoogleError(ctx, err)
@@ -202,7 +202,7 @@ func (s *Service) runSync(ctx context.Context, job claimedJob) (string, error) {
 }
 
 func (s *Service) syncSheet(ctx context.Context, job claimedJob, target Target, tabs map[string]int64, sheetsClient sheetsAPI, driveClient driveAPI,
-	reportType ReportType, rows []ReportRow, counter *jobCounter) (int, error) {
+	reportType ReportType, rows []ReportRow, sortBy string, counter *jobCounter) (int, error) {
 	layout := layouts[reportType]
 	labels := [2]string{layout.Photo1Label, layout.Photo2Label}
 	counter.message = "Membaca " + layout.Title
@@ -212,12 +212,7 @@ func (s *Service) syncSheet(ctx context.Context, job claimedJob, target Target, 
 		return 0, err
 	}
 	existing := parseSheetRows(layout, values)
-	sort.SliceStable(rows, func(i, j int) bool {
-		if rows[i].RegencyName != rows[j].RegencyName {
-			return rows[i].RegencyName < rows[j].RegencyName
-		}
-		return rows[i].EventDate < rows[j].EventDate
-	})
+	sortRows(rows, sortBy)
 	inputs := make([]placementInput, 0, len(rows))
 	for _, row := range rows {
 		input, err := placementFor(target, row)
@@ -464,4 +459,22 @@ func (s *Service) runCopy(ctx context.Context, job claimedJob) (string, error) {
 	counter.message = message
 	counter.save(ctx, true)
 	return message, nil
+}
+
+// sortRows orders new rows before they are written: by date then Kab/Kota
+// (default, the report reads chronologically) or by Kab/Kota then date.
+func sortRows(rows []ReportRow, sortBy string) {
+	sort.SliceStable(rows, func(i, j int) bool {
+		a, b := rows[i], rows[j]
+		if sortBy == "regency" {
+			if a.RegencyName != b.RegencyName {
+				return a.RegencyName < b.RegencyName
+			}
+			return a.EventDate < b.EventDate
+		}
+		if a.EventDate != b.EventDate {
+			return a.EventDate < b.EventDate
+		}
+		return a.RegencyName < b.RegencyName
+	})
 }

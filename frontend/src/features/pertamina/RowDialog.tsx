@@ -6,9 +6,27 @@ import { Button } from '../../components/ui/button';
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '../../components/ui/dialog';
 import { Label } from '../../components/ui/label';
 import { ApiError } from '../../lib/api';
-import { usePertaminaMutations } from './api';
+import { usePertaminaMutations, useSources } from './api';
 import type { ReportRow, ReportType, RowInput, Target } from './types';
 import { reportTypes, sheetFields } from './types';
+
+/** The Kab/Kota's DO/SJ scans, to read the number while filling the row. */
+function DocumentScans({ targetID, regencyID }: { targetID: string; regencyID: string }) {
+  const scans = useSources(targetID, { regency_id: regencyID, group: 'dokumen_pendukung', date: '', page: 1 }, Boolean(regencyID));
+  const items = (scans.data?.data.items ?? []).filter((item) => /-(DO|LO|SPP|SJ)-/i.test(item.name) || /surat jalan/i.test(item.name));
+  if (!regencyID) return null;
+  return <div className="space-y-2 rounded-xl border bg-muted/30 p-3 sm:col-span-2">
+    <p className="text-sm font-semibold">Scan DO / SJ Kab/Kota ini</p>
+    {scans.isPending ? <p className="text-xs text-muted-foreground">Memuat…</p>
+      : !items.length ? <p className="text-xs text-muted-foreground">Belum ada scan DO/SJ di Dokumen Pendukung. Minta tim lapangan mengunggahnya.</p>
+        : <ul className="flex flex-wrap gap-2">{items.map((item) => <li key={item.source_id}>
+          <a href={item.content_url} target="_blank" rel="noreferrer" className="inline-flex max-w-64 items-center gap-1.5 rounded-full border bg-background px-3 py-1 text-xs hover:border-primary/50 hover:text-primary">
+            <span className="truncate">{item.name.replace(/^[A-Z]{3}-/, '').replace(/-\d{8}-\d{6}(\.\w+)?$/, '').replace(/-/g, ' ')}</span>
+          </a>
+        </li>)}</ul>}
+    <p className="text-xs text-muted-foreground">Klik untuk membuka scan, lalu salin nomor SJ/DO ke kolom di atas.</p>
+  </div>;
+}
 
 export function RowDialog({ target, type, row, onClose }: { target: Target; type: ReportType; row?: ReportRow; onClose: () => void }) {
   const fields = sheetFields[type];
@@ -56,6 +74,7 @@ export function RowDialog({ target, type, row, onClose }: { target: Target; type
         </div>
         <FormField label={fields.date} name="event_date" type="date" min="2026-01-01" max="2027-12-31" value={input.event_date} onChange={(event) => set({ event_date: event.target.value })} required />
         {fields.document ? <FormField label={fields.document} name="document_number" value={input.document_number} maxLength={120} onChange={(event) => set({ document_number: event.target.value })} /> : null}
+        {type === 'pengiriman' ? <DocumentScans targetID={target.id} regencyID={input.regency_id} /> : null}
         <FormField label={fields.quantity} name="quantity" type="number" inputMode="numeric" min={1} max={100000} value={input.quantity ?? ''}
           onChange={(event) => set({ quantity: event.target.value === '' ? null : Math.trunc(Number(event.target.value)) })} />
         <FormField label="Nama pelapor" name="reporter_name" value={input.reporter_name} maxLength={120} hint="Otomatis leader Kab/Kota (Monitoring > Jadwal > Pemeriksa)." onChange={(event) => { setReporterTouched(true); set({ reporter_name: event.target.value }); }} />

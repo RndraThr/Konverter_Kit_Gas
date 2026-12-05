@@ -8,7 +8,7 @@ import { Button } from '../../components/ui/button';
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '../../components/ui/table';
 import { ApiError } from '../../lib/api';
 import { useCan } from '../../lib/permissions';
-import { useJobs, usePertaminaMutations, useRows, useTarget } from './api';
+import { type RowSort, useJobs, usePertaminaMutations, useRows, useTarget } from './api';
 import { JobStatus } from './JobStatus';
 import { Panel, Segmented } from './parts';
 import { PhotoPickerDialog } from './PhotoPickerDialog';
@@ -37,6 +37,23 @@ function PhotoCell({ row, field, link, onPick, canManage }: { row: ReportRow; fi
   </div>;
 }
 
+const sortKey = 'konkit.pertamina.sort';
+
+function savedSort(): RowSort {
+  try {
+    return localStorage.getItem(sortKey) === 'regency' ? 'regency' : 'date';
+  } catch {
+    return 'date';
+  }
+}
+
+function sortRows(rows: ReportRow[], sort: RowSort) {
+  const name = (row: ReportRow) => row.sheet_name || row.regency_name;
+  return [...rows].sort((a, b) => sort === 'regency'
+    ? name(a).localeCompare(name(b)) || a.event_date.localeCompare(b.event_date)
+    : a.event_date.localeCompare(b.event_date) || name(a).localeCompare(name(b)));
+}
+
 function RowsTable({ targetID, type }: { targetID: string; type: ReportType }) {
   const canManage = useCan('pertamina.manage');
   const target = useTarget(targetID);
@@ -47,16 +64,21 @@ function RowsTable({ targetID, type }: { targetID: string; type: ReportType }) {
   const [picking, setPicking] = useState<{ row: ReportRow; field: 'photo_1' | 'photo_2' } | null>(null);
   const [suggesting, setSuggesting] = useState(false);
   const [deleting, setDeleting] = useState<ReportRow | null>(null);
+  const [sort, setSort] = useState<RowSort>(savedSort);
+  const changeSort = (next: RowSort) => {
+    setSort(next);
+    try { localStorage.setItem(sortKey, next); } catch { /* the choice just is not remembered */ }
+  };
   const fields = sheetFields[type];
   const syncing = (jobs.data?.data ?? []).some((job) => job.kind === 'sync_sheet' && jobOpen(job));
 
   if (target.isPending || rows.isPending) return <DataState kind="loading" title="Memuat laporan" description="Membaca baris laporan." />;
   if (target.isError || rows.isError || !target.data) return <DataState kind="error" title="Laporan belum dapat dimuat" description="Periksa koneksi lalu coba lagi." action={{ label: 'Coba lagi', onClick: () => { void target.refetch(); void rows.refetch(); } }} />;
-  const data = rows.data?.data ?? [];
+  const data = sortRows(rows.data?.data ?? [], sort);
   const ready = data.filter((row) => row.state === 'pending' || row.state === 'error').length;
   const incomplete = data.filter((row) => row.state === 'incomplete').length;
 
-  const startSync = () => sync.mutate([type], {
+  const startSync = () => sync.mutate({ types: [type], sort }, {
     onSuccess: () => toast.success('Sinkron dimulai. Progres tampil di bawah.'),
     onError: (error) => toast.error(error instanceof ApiError ? error.message : 'Sinkron belum dapat dimulai.'),
   });
@@ -70,7 +92,10 @@ function RowsTable({ targetID, type }: { targetID: string; type: ReportType }) {
 
   return <div className="space-y-4">
     <div className="flex flex-wrap items-center justify-between gap-3">
-      <p className="text-sm text-muted-foreground">{data.length} baris · {ready} siap sinkron · {incomplete} belum lengkap</p>
+      <div className="flex flex-wrap items-center gap-3">
+        <p className="text-sm text-muted-foreground">{data.length} baris · {ready} siap sinkron · {incomplete} belum lengkap</p>
+        <Segmented label="Urutkan" value={sort} onChange={changeSort} options={[{ value: 'date', label: 'Urut tanggal' }, { value: 'regency', label: 'Urut Kab/Kota' }]} />
+      </div>
       <div className="flex flex-wrap gap-2">
         <Button variant="outline" disabled={!canManage} onClick={() => setSuggesting(true)}><DatabaseZap aria-hidden="true" />Ambil dari sistem</Button>
         <Button variant="outline" disabled={!canManage} onClick={() => setEditing('new')}><Plus aria-hidden="true" />Tambah baris</Button>

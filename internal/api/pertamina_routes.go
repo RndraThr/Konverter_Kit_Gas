@@ -36,7 +36,7 @@ type PertaminaService interface {
 	ImportSuggestions(context.Context, auth.Principal, string, pertamina.ReportType, []string, auth.RegencyScope) (int, error)
 	Sources(context.Context, pertamina.SourceFilter, auth.RegencyScope) (pertamina.SourcePage, error)
 	OpenSource(context.Context, string, string, auth.RegencyScope) (pertamina.SourceContent, error)
-	StartSync(context.Context, auth.Principal, auth.ClientMeta, string, []pertamina.ReportType) (pertamina.Job, error)
+	StartSync(context.Context, auth.Principal, auth.ClientMeta, string, []pertamina.ReportType, string) (pertamina.Job, error)
 	StartCopy(context.Context, auth.Principal, auth.ClientMeta, string, string, []string, []pertamina.PhotoRef, auth.RegencyScope) (pertamina.Job, error)
 	KonkitList(context.Context, string, string, int, auth.RegencyScope) (pertamina.KonkitListing, error)
 	ExpandSelection(context.Context, string, []string, []pertamina.PhotoRef, auth.RegencyScope) ([]pertamina.ExpandedFile, error)
@@ -212,11 +212,12 @@ func (h *Handler) handlePertaminaTarget(w http.ResponseWriter, r *http.Request, 
 	case rest == "sync" && r.Method == http.MethodPost:
 		var input struct {
 			Types []pertamina.ReportType `json:"types"`
+			Sort  string                 `json:"sort"`
 		}
 		if !decodeJSON(w, r, &input) {
 			return
 		}
-		result, err := service.StartSync(ctx, rc.principal, clientMeta(r), id, input.Types)
+		result, err := service.StartSync(ctx, rc.principal, clientMeta(r), id, input.Types, input.Sort)
 		writePertaminaResult(w, result, err)
 	case rest == "jobs" && r.Method == http.MethodGet:
 		result, err := service.Jobs(ctx, id)

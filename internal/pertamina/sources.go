@@ -298,48 +298,72 @@ func contains(values []string, value string) bool {
 
 // ---------- suggestions ----------
 
-// suggestRows builds the "Ambil dari sistem" candidates of one report type.
+// suggestRows builds the "Ambil dari sistem" candidates of one report type from
+// the operational data, so rows can be prepared before every BA exists:
+//
+//   - Pendistribusian: one row per titik serah of the distribution (last
+//     handover day, recipients done). Once the BA Closing Titik Serah exists its
+//     date, number, total and PDF take over.
+//   - Sosialisasi: one row per "sosialisasi" day of the Monitoring schedule (and
+//     per date of an uploaded BA Sosialisasi scan, which becomes Foto Absensi).
+//   - Pengiriman: one row per Kab/Kota: last "material" day of the schedule (or
+//     the BA Pemeriksaan date) and the package quota; the SJ/DO number is typed.
 func (r *Repository) suggestRows(ctx context.Context, target Target, reportType ReportType) ([]Suggestion, error) {
 	var query string
 	switch reportType {
 	case ReportPendistribusian:
-		// One row per BA Closing Titik Serah (current version), the BA's own date, number and total.
 		query = `
-			SELECT DISTINCT ON (a.schedule_id, a.document_type)
-				'closing:' || a.schedule_id::text || ':' || a.document_type, a.regency_id::text, r.name, a.document_date::text,
-				COALESCE(a.snapshot_json->>'document_number', ''), a.recipient_count,
-				COALESCE(a.snapshot_json->>'handover_location', ''), a.id::text
-			FROM bast_aggregate_documents a
-			JOIN regencies r ON r.id = a.regency_id
-			JOIN program_regency_assignments pra ON pra.regency_id = a.regency_id AND pra.program_id = a.program_id
-			WHERE a.program_id::text = $1 AND pra.zone_id::text = $2 AND a.document_type LIKE 'closing_titik_serah:%'
-				AND a.status IN ('active', 'stale')
-			ORDER BY a.schedule_id, a.document_type, a.document_date DESC, a.created_at DESC`
+			WITH done AS (
+				SELECT ps.id AS schedule_id, ps.regency_id, ds.handover_location_id AS location_id,
+					max(COALESCE(ds.distribution_date, (ds.distributed_at AT TIME ZONE 'Asia/Jakarta')::date)) AS last_day, count(*)::int AS recipients
+				FROM distribution_slots ds
+				JOIN program_schedules ps ON ps.id = ds.schedule_id
+				JOIN program_regency_assignments pra ON pra.regency_id = ps.regency_id AND pra.program_id = ps.program_id
+				WHERE ps.program_id::text = $1 AND pra.zone_id::text = $2 AND ds.status = 'completed'
+				GROUP BY ps.id, ps.regency_id, ds.handover_location_id)
+			SELECT 'titik_serah:' || d.schedule_id::text || ':' || COALESCE(d.location_id::text, 'none'), d.regency_id::text, r.name,
+				COALESCE(ba.document_date, d.last_day)::text, COALESCE(ba.snapshot_json->>'document_number', ''),
+				COALESCE(ba.recipient_count, d.recipients), COALESCE(hl.name, ''), COALESCE(ba.id::text, '')
+			FROM done d
+			JOIN regencies r ON r.id = d.regency_id
+			LEFT JOIN bast_handover_locations hl ON hl.id = d.location_id
+			LEFT JOIN LATERAL (
+				SELECT a.id, a.document_date, a.recipient_count, a.snapshot_json FROM bast_aggregate_documents a
+				WHERE a.schedule_id = d.schedule_id AND a.document_type = 'closing_titik_serah:' || d.location_id::text
+					AND a.status IN ('active', 'stale')
+				ORDER BY a.created_at DESC LIMIT 1) ba ON true
+			ORDER BY 4, r.name`
 	case ReportPengiriman:
-		// BA Pemeriksaan Barang dates are the arrival hints; the SJ/DO number is typed by the admin.
 		query = `
-			SELECT 'pemeriksaan:' || a.regency_id::text || ':' || a.document_date::text, a.regency_id::text, r.name, a.document_date::text,
-				'', max(NULLIF(a.snapshot_json->>'total_packages', '')::int),
-				'PO ' || COALESCE(string_agg(DISTINCT NULLIF(a.snapshot_json->>'po_number', ''), ', '), '-'), ''
-			FROM bast_aggregate_documents a
-			JOIN regencies r ON r.id = a.regency_id
-			JOIN program_regency_assignments pra ON pra.regency_id = a.regency_id AND pra.program_id = a.program_id
-			WHERE a.program_id::text = $1 AND pra.zone_id::text = $2 AND a.document_type LIKE 'pemeriksaan:%'
-				AND a.status IN ('active', 'stale')
-			GROUP BY a.regency_id, r.name, a.document_date
-			ORDER BY r.name, a.document_date`
-	case ReportSosialisasi:
-		// The scanned BA Sosialisasi (attendance) gives the date; participants are typed by the admin.
-		query = `
-			SELECT DISTINCT ON (ps.regency_id, u.event_date)
-				'sosialisasi:' || ps.regency_id::text || ':' || u.event_date::text, ps.regency_id::text, r.name, u.event_date::text,
-				'', NULL::int, '', u.id::text
-			FROM bast_rakorda_uploads u
-			JOIN program_schedules ps ON ps.id = u.schedule_id
+			SELECT 'pengiriman:' || ps.id::text, ps.regency_id::text, r.name,
+				COALESCE((SELECT max(d.day) FROM schedule_phase_days d WHERE d.schedule_id = ps.id AND d.phase = 'material'),
+					(SELECT max(a.document_date) FROM bast_aggregate_documents a WHERE a.schedule_id = ps.id
+						AND a.document_type LIKE 'pemeriksaan:%' AND a.status IN ('active', 'stale')))::text,
+				'', NULLIF(ps.slot_quota, 0),
+				COALESCE('PO ' || (SELECT string_agg(DISTINCT NULLIF(a.snapshot_json->>'po_number', ''), ', ') FROM bast_aggregate_documents a
+					WHERE a.schedule_id = ps.id AND a.document_type LIKE 'pemeriksaan:%' AND a.status IN ('active', 'stale')), ''), ''
+			FROM program_schedules ps
 			JOIN regencies r ON r.id = ps.regency_id
 			JOIN program_regency_assignments pra ON pra.regency_id = ps.regency_id AND pra.program_id = ps.program_id
-			WHERE ps.program_id::text = $1 AND pra.zone_id::text = $2 AND u.document_kind = 'sosialisasi'
-			ORDER BY ps.regency_id, u.event_date, u.created_at DESC`
+			WHERE ps.program_id::text = $1 AND pra.zone_id::text = $2 AND ps.status <> 'cancelled'
+			ORDER BY 4, r.name`
+	case ReportSosialisasi:
+		query = `
+			WITH days AS (
+				SELECT ps.regency_id, ps.program_id, d.day FROM schedule_phase_days d JOIN program_schedules ps ON ps.id = d.schedule_id
+				WHERE d.phase = 'sosialisasi' AND ps.status <> 'cancelled'
+				UNION
+				SELECT ps.regency_id, ps.program_id, u.event_date FROM bast_rakorda_uploads u JOIN program_schedules ps ON ps.id = u.schedule_id
+				WHERE u.document_kind = 'sosialisasi')
+			SELECT 'sosialisasi:' || days.regency_id::text || ':' || days.day::text, days.regency_id::text, r.name, days.day::text, '', NULL::int, '',
+				COALESCE((SELECT u.id::text FROM bast_rakorda_uploads u JOIN program_schedules ps ON ps.id = u.schedule_id
+					WHERE ps.regency_id = days.regency_id AND u.document_kind = 'sosialisasi' AND u.event_date = days.day
+					ORDER BY u.created_at DESC LIMIT 1), '')
+			FROM days
+			JOIN regencies r ON r.id = days.regency_id
+			JOIN program_regency_assignments pra ON pra.regency_id = days.regency_id AND pra.program_id = days.program_id
+			WHERE days.program_id::text = $1 AND pra.zone_id::text = $2
+			ORDER BY days.day, r.name`
 	default:
 		return nil, ErrReportTypeInvalid
 	}
@@ -351,23 +375,37 @@ func (r *Repository) suggestRows(ctx context.Context, target Target, reportType 
 	suggestions := []Suggestion{}
 	for rows.Next() {
 		var suggestion Suggestion
+		var date *string
 		var sourceID string
-		if err := rows.Scan(&suggestion.Key, &suggestion.RegencyID, &suggestion.RegencyName, &suggestion.EventDate,
+		if err := rows.Scan(&suggestion.Key, &suggestion.RegencyID, &suggestion.RegencyName, &date,
 			&suggestion.DocumentNumber, &suggestion.Quantity, &suggestion.Note, &sourceID); err != nil {
 			return nil, fmt.Errorf("scan suggestion: %w", err)
 		}
+		if date == nil || *date == "" {
+			continue // no day known yet (e.g. no material days in the schedule)
+		}
+		suggestion.EventDate = *date
 		switch reportType {
 		case ReportPendistribusian:
-			suggestion.Description = "BA Closing Titik Serah"
 			if suggestion.Note != "" {
 				suggestion.Note = "Titik serah: " + suggestion.Note
 			}
-			suggestion.Photo1 = []PhotoRef{{SourceType: SourceAggregate, SourceID: sourceID}}
+			if sourceID != "" {
+				suggestion.Description = "BA Closing Titik Serah"
+				suggestion.Photo1 = []PhotoRef{{SourceType: SourceAggregate, SourceID: sourceID}}
+			} else {
+				suggestion.Description = "Data distribusi (BA Closing Titik Serah belum dibuat)"
+			}
 		case ReportPengiriman:
-			suggestion.Description = "BA Pemeriksaan Barang"
+			suggestion.Note = ""
+			suggestion.Description = "Jadwal material + kuota (isi No. SJ/DO, sesuaikan jumlah per SJ)"
 		case ReportSosialisasi:
-			suggestion.Description = "Pindaian BA Sosialisasi"
-			suggestion.Photo2 = []PhotoRef{{SourceType: SourceRakorda, SourceID: sourceID}}
+			if sourceID != "" {
+				suggestion.Description = "Jadwal sosialisasi + pindaian BA Sosialisasi"
+				suggestion.Photo2 = []PhotoRef{{SourceType: SourceRakorda, SourceID: sourceID}}
+			} else {
+				suggestion.Description = "Jadwal sosialisasi (pindaian BA Sosialisasi belum diunggah)"
+			}
 		}
 		suggestion.Note = truncate(suggestion.Note, 300)
 		suggestion.Photos = append(append([]PhotoRef{}, suggestion.Photo1...), suggestion.Photo2...)

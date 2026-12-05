@@ -79,7 +79,7 @@ test('reports list rows with their state and start a sync of the open sheet', as
 
   await user.click(screen.getByRole('button', { name: 'Sinkron ke sheet' }));
   await waitFor(() => expect(apiRequest).toHaveBeenCalledWith('/api/v1/pertamina/targets/target-1/sync', expect.objectContaining({
-    method: 'POST', body: JSON.stringify({ types: ['pengiriman'] }),
+    method: 'POST', body: JSON.stringify({ types: ['pengiriman'], sort: 'date' }),
   })));
 });
 
