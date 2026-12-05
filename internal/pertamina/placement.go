@@ -17,6 +17,9 @@ type sheetRow struct {
 	Date     float64
 	Document string
 	Used     bool
+	// Blank: only column A (Kab/Kota) holds something, the white block is
+	// empty. Such a row is a slot prepared for that Kab/Kota and may be filled.
+	Blank bool
 }
 
 // parseSheetRows reads values of A6:<block end>; values[i] is sheet row 6+i.
@@ -36,10 +39,12 @@ func parseSheetRows(layout sheetLayout, values [][]any) []sheetRow {
 		}
 		// A row counts as used when column A or any white block cell holds something,
 		// so a half-filled manual row is never overwritten.
-		row.Used = row.Region != ""
-		for column := 4; column < 4+len(layout.Block) && !row.Used; column++ {
-			row.Used = cellString(value, column) != ""
+		filled := false
+		for column := 4; column < 4+len(layout.Block) && !filled; column++ {
+			filled = cellString(value, column) != ""
 		}
+		row.Used = row.Region != "" || filled
+		row.Blank = row.Region != "" && !filled
 		rows = append(rows, row)
 	}
 	return rows
@@ -66,6 +71,15 @@ func documentKey(document string) string {
 	return strings.ToUpper(strings.Join(strings.Fields(document), ""))
 }
 
+func firstBlank(existing []sheetRow, claimed map[int]bool, regionKey string) (sheetRow, bool) {
+	for _, row := range existing {
+		if row.Blank && !claimed[row.Number] && NormalizeRegionName(row.Region) == regionKey {
+			return row, true
+		}
+	}
+	return sheetRow{}, false
+}
+
 // locateExisting finds the sheet row that still holds a record written
 // earlier (used to clear a deleted row); it never proposes a new row.
 func locateExisting(layout sheetLayout, existing []sheetRow, input placementInput) (int, bool) {
@@ -81,7 +95,8 @@ func locateExisting(layout sheetLayout, existing []sheetRow, input placementInpu
 // key (Kab/Kota + document number, + date for Pendistribusian, or Kab/Kota +
 // date for Sosialisasi), else
 // the row of the previous sync when it still holds the same Kab/Kota (the
-// record was edited in Konkit), else the next free row after the last used one. Rows never written by Konkit are
+// record was edited in Konkit), else a row that only names the same Kab/Kota,
+// else the next free row after the last used one. Rows never written by Konkit are
 // only reused when their natural key matches, so manual entries stay intact.
 func planPlacements(layout sheetLayout, existing []sheetRow, inputs []placementInput) ([]placement, error) {
 	_, hasDocument := layout.columnOf(fieldDocument)
@@ -145,6 +160,13 @@ func planPlacements(layout sheetLayout, existing []sheetRow, inputs []placementI
 		input := inputs[i]
 		if row, ok := byNumber[input.LastRow]; ok && input.LastRow > 0 && !claimed[row.Number] &&
 			row.Used && NormalizeRegionName(row.Region) == input.RegionKey {
+			result[i].Row, result[i].Existing = row.Number, true
+			claimed[row.Number] = true
+			continue
+		}
+		// A row that only names this Kab/Kota (typed in advance, or left after
+		// its values were cleared) is filled instead of adding a new row.
+		if row, ok := firstBlank(existing, claimed, input.RegionKey); ok {
 			result[i].Row, result[i].Existing = row.Number, true
 			claimed[row.Number] = true
 			continue
