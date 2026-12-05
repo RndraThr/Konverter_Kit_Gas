@@ -79,7 +79,8 @@ func locateExisting(layout sheetLayout, existing []sheetRow, input placementInpu
 // planPlacements finds the sheet row of every input: the row of the previous
 // sync when it still holds the same record, else a row with the same natural
 // key (Kab/Kota + document number, or Kab/Kota + date for Sosialisasi), else
-// the next free row after the last used one. Rows never written by Konkit are
+// the row of the previous sync when it still holds the same Kab/Kota (the
+// record was edited in Konkit), else the next free row after the last used one. Rows never written by Konkit are
 // only reused when their natural key matches, so manual entries stay intact.
 func planPlacements(layout sheetLayout, existing []sheetRow, inputs []placementInput) ([]placement, error) {
 	_, hasDocument := layout.columnOf(fieldDocument)
@@ -113,7 +114,7 @@ func planPlacements(layout sheetLayout, existing []sheetRow, inputs []placementI
 		}
 		pending = append(pending, i)
 	}
-	next := lastUsed + 1
+	unplaced := []int{}
 	for _, i := range pending {
 		input := inputs[i]
 		found := false
@@ -125,7 +126,21 @@ func planPlacements(layout sheetLayout, existing []sheetRow, inputs []placementI
 				break
 			}
 		}
-		if found {
+		if !found {
+			unplaced = append(unplaced, i)
+		}
+	}
+	// A record edited in Konkit since its last sync (number filled in or changed,
+	// date moved) no longer matches by natural key, and a row without a document
+	// number never does. Its previous row still belongs to it while that row holds
+	// the same Kab/Kota, so it is updated in place instead of appended again.
+	next := lastUsed + 1
+	for _, i := range unplaced {
+		input := inputs[i]
+		if row, ok := byNumber[input.LastRow]; ok && input.LastRow > 0 && !claimed[row.Number] &&
+			row.Used && NormalizeRegionName(row.Region) == input.RegionKey {
+			result[i].Row, result[i].Existing = row.Number, true
+			claimed[row.Number] = true
 			continue
 		}
 		if next > lastDataRow {
