@@ -45,7 +45,7 @@ beforeEach(() => {
     if (url === '/api/v1/pertamina/targets' && init?.method === 'PUT') return { data: { ...target, verified_at: undefined } };
     if (url === '/api/v1/pertamina/targets/target-1') return { data: target };
     if (url.startsWith('/api/v1/pertamina/targets/target-1/rows')) {
-      return { data: [row({}), row({ id: 'row-2', state: 'incomplete', document_number: '', problems: ['No. Surat Jalan / DO belum diisi'] })] };
+      return { data: [row({}), row({ id: 'row-2', state: 'pending', document_number: '', problems: ['No. Surat Jalan / DO belum diisi'] })] };
     }
     if (url === '/api/v1/pertamina/targets/target-1/jobs') return { data: [] };
     if (url === '/api/v1/pertamina/targets/target-1/sync') return { data: { id: 'job-1', kind: 'sync_sheet', status: 'pending' } };
@@ -73,8 +73,7 @@ test('settings show the redirect URI and save the client and the sheet link', as
 test('reports list rows with their state and start a sync of the open sheet', async () => {
   const user = userEvent.setup();
   renderWith(<ReportsPanel targetID="target-1" />);
-  expect(await screen.findByText('Siap sinkron')).toBeInTheDocument();
-  expect(screen.getByText('Belum lengkap')).toBeInTheDocument();
+  expect((await screen.findAllByText('Siap sinkron')).length).toBe(2);
   expect(screen.getByText('No. Surat Jalan / DO belum diisi')).toBeInTheDocument();
 
   await user.click(screen.getByRole('button', { name: 'Sinkron ke sheet' }));
@@ -85,7 +84,18 @@ test('reports list rows with their state and start a sync of the open sheet', as
 
 test('read-only users cannot change anything', async () => {
   renderWith(<ReportsPanel targetID="target-1" />, ['pertamina.view']);
-  expect(await screen.findByText('Siap sinkron')).toBeInTheDocument();
+  expect((await screen.findAllByText('Siap sinkron')).length).toBe(2);
   expect(screen.getByRole('button', { name: 'Sinkron ke sheet' })).toBeDisabled();
   expect(screen.getByRole('button', { name: 'Tambah baris' })).toBeDisabled();
+});
+
+test('edits a row inline and saves on Enter', async () => {
+  const user = userEvent.setup();
+  renderWith(<ReportsPanel targetID="target-1" />);
+  const quantities = await screen.findAllByLabelText('Jumlah paket diterima');
+  await user.clear(quantities[0]);
+  await user.type(quantities[0], '200{Enter}');
+  await waitFor(() => expect(apiRequest).toHaveBeenCalledWith('/api/v1/pertamina/rows/row-1', expect.objectContaining({
+    method: 'PATCH', body: JSON.stringify({ regency_id: 'reg-1', event_date: '2026-12-05', document_number: 'SJ/001', quantity: 200, note: '', reporter_name: 'Andi' }),
+  })));
 });

@@ -94,7 +94,7 @@ type RowPhoto struct {
 
 // Row states shown in the UI.
 const (
-	StateIncomplete = "incomplete" // something required is missing; not synced
+	StateIncomplete = "incomplete" // the Kab/Kota is not in Master_KabKota: the row cannot be written
 	StatePending    = "pending"    // complete, not in the sheet yet or changed since
 	StateSynced     = "synced"     // in the sheet as it is now
 	StateError      = "error"      // the last sync of this row failed
@@ -172,6 +172,10 @@ type SourceItem struct {
 	Date       string `json:"date"`
 	RegencyID  string `json:"regency_id"`
 	ContentURL string `json:"content_url"`
+	// Read from the scan (Surat Jalan / DO / LO / SPP), when known.
+	DocNumber string `json:"doc_number,omitempty"`
+	DocDate   string `json:"doc_date,omitempty"`
+	DocTotal  *int   `json:"doc_total,omitempty"`
 }
 
 // SourceFilter narrows the file browser.

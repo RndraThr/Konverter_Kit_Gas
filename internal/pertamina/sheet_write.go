@@ -13,7 +13,7 @@ type rowValues struct {
 	RegionName string
 	Date       time.Time
 	Document   string
-	Quantity   int
+	Quantity   *int
 	Photo1Link string
 	Photo2Link string
 	Note       string
@@ -71,7 +71,11 @@ func buildRowRequests(sheetID int64, layout sheetLayout, row int, values rowValu
 		case fieldDocument:
 			block = append(block, stringCell(values.Document))
 		case fieldQuantity:
-			block = append(block, numberCell(float64(values.Quantity)))
+			if values.Quantity == nil {
+				block = append(block, &sheets.CellData{})
+			} else {
+				block = append(block, numberCell(float64(*values.Quantity)))
+			}
 		case fieldPhoto1:
 			block = append(block, linkCell(values.Photo1Link))
 		case fieldPhoto2:

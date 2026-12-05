@@ -24,7 +24,7 @@ export const sheetFields: Record<ReportType, {
   pendistribusian: {
     date: 'Tanggal penyerahan', document: 'Nomor BAST', quantity: 'Jumlah paket diserahkan',
     photo1: 'Foto BAST', photo2: 'Foto Penyerahan',
-    photo1Groups: ['ba_closing'], photo2Groups: ['kegiatan_distribusi', 'foto_penyerahan', 'closing_kabupaten'],
+    photo1Groups: ['ba_closing'], photo2Groups: ['foto_penyerahan', 'kegiatan_distribusi', 'closing_kabupaten'],
   },
 };
 
@@ -147,6 +147,9 @@ export type SourceItem = {
   date: string;
   regency_id: string;
   content_url: string;
+  doc_number?: string;
+  doc_date?: string;
+  doc_total?: number;
 };
 
 export type SourcePage = { items: SourceItem[]; page: number; page_size: number; total: number };

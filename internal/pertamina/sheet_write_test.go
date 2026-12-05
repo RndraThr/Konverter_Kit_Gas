@@ -11,7 +11,7 @@ func TestBuildRowRequestsPengiriman(t *testing.T) {
 	layout, _ := LayoutFor(ReportPengiriman)
 	requests := buildRowRequests(0, layout, 7, rowValues{
 		RegionName: "Kab. Bireuen", Date: time.Date(2026, 12, 5, 0, 0, 0, 0, time.UTC), Document: "SJ/LPG-KNV/XII/001",
-		Quantity: 117, Photo1Link: "https://drive.google.com/file/d/A/view", Photo2Link: "https://drive.google.com/drive/folders/B",
+		Quantity: intPtr(117), Photo1Link: "https://drive.google.com/file/d/A/view", Photo2Link: "https://drive.google.com/drive/folders/B",
 		Reporter: "Andi (Konsultan)",
 	})
 	if len(requests) != 2 {
@@ -53,7 +53,7 @@ func TestBuildRowRequestsPengiriman(t *testing.T) {
 
 func TestBuildRowRequestsSosialisasiBlockEndsAtJ(t *testing.T) {
 	layout, _ := LayoutFor(ReportSosialisasi)
-	requests := buildRowRequests(5, layout, 6, rowValues{RegionName: "Kota Langsa", Date: time.Now(), Quantity: 50})
+	requests := buildRowRequests(5, layout, 6, rowValues{RegionName: "Kota Langsa", Date: time.Now(), Quantity: intPtr(50)})
 	if got := requests[1].UpdateCells.Range.EndColumnIndex; got != 10 {
 		t.Fatalf("sosialisasi block end = %d, want 10 (J)", got)
 	}
@@ -62,3 +62,5 @@ func TestBuildRowRequestsSosialisasiBlockEndsAtJ(t *testing.T) {
 		t.Fatalf("clear request = %+v", clear[1].UpdateCells)
 	}
 }
+
+func intPtr(value int) *int { return &value }
