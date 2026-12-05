@@ -1,6 +1,6 @@
 import type { ScheduleRow } from './types';
 
-// Unfinished kabupaten in the order they close: earliest Penutupan first,
+// Kabupaten in the order they close by schedule: earliest Penutupan first,
 // then the earliest start of distribution, the earliest day of any phase,
 // and the name. One without any day goes last.
 const NONE = '9999-12-31';

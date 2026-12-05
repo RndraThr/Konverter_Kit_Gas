@@ -139,8 +139,9 @@ export function CalendarPanel({ overview, canManage }: { overview: Overview; can
   // Where the selection pop-up shows: next to the pointer that made the selection.
   const [menuAt, setMenuAt] = useState<{ x: number; y: number } | null>(null);
 
-  // A kabupaten that reached its target is done: it goes to the top of its
-  // zone, the earliest finished first, in green.
+  // A kabupaten that reached its target (all data in) is done: its row turns
+  // green. Rows keep the schedule order (earliest closing first), so a closing
+  // planned today stays white until every recipient's data is in.
   const finishedOn = useMemo(() => {
     const map: Record<string, string> = {};
     overview.rows.forEach((row) => { if (row.finished_at) map[row.schedule_id] = row.finished_at; });
@@ -153,12 +154,9 @@ export function CalendarPanel({ overview, canManage }: { overview: Overview; can
       const group = groups.find((g) => g.zone === zone);
       if (group) group.rows.push(row); else groups.push({ zone, rows: [row] });
     });
-    groups.forEach((g) => {
-      const done = g.rows.filter((r) => finishedOn[r.schedule_id]).sort((a, b) => finishedOn[a.schedule_id].localeCompare(finishedOn[b.schedule_id]));
-      g.rows = [...done, ...g.rows.filter((r) => !finishedOn[r.schedule_id]).sort(byClosing)];
-    });
+    groups.forEach((g) => { g.rows = [...g.rows].sort(byClosing); });
     return groups;
-  }, [overview.rows, finishedOn]);
+  }, [overview.rows]);
   const order = useMemo(() => zones.flatMap((g) => g.rows), [zones]);
 
   const dates = useMemo(() => Array.from({ length: span }, (_, i) => addDays(from, i)), [from, span]);
@@ -423,7 +421,7 @@ export function CalendarPanel({ overview, canManage }: { overview: Overview; can
                 const changed = draft[row.schedule_id] !== undefined;
                 const done = finishedOn[row.schedule_id];
                 const rowTone = tone.rows;
-                // Numbered top to bottom as shown, finished ones first.
+                // Numbered top to bottom as shown (schedule order).
                 return <tr key={row.schedule_id} className={rowTone} data-done={done ? 'true' : undefined}>
                   <td className={cn(cell, 'sticky left-0 z-5 px-1 text-center tabular-nums', rowTone)}>{i + 1}</td>
                   <td className={cn(cell, 'px-2 whitespace-nowrap')}>{row.province_name}</td>
