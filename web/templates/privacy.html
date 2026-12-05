@@ -59,6 +59,27 @@
       mengubah berkas lain di Google Drive Anda.
     </p>
 
+    <h2>Laporan monitoring ke Pertamina</h2>
+    <p>
+      Fitur Laporan Pertamina dipakai administrator untuk mengisi Google Sheet
+      monitoring program yang dibagikan PT Pertamina dan menyalin foto dokumentasi ke
+      folder Google Drive yang dibagikan Pertamina. Untuk itu administrator menghubungkan
+      satu akun Google perusahaan melalui Google OAuth 2.0 dengan cakupan akses
+      <code>drive</code> dan <code>spreadsheets</code>.
+    </p>
+    <ul>
+      <li>Aplikasi hanya membaca dan menulis sheet monitoring yang didaftarkan administrator,
+        dan hanya mengisi kolom isian laporan (bukan kolom rumus).</li>
+      <li>Aplikasi hanya membuka, membuat folder, dan mengunggah berkas di dalam folder
+        dokumentasi yang tercantum pada sheet tersebut; berkas lain di Google Drive akun itu
+        tidak dibaca, diubah, atau dihapus.</li>
+      <li>Data yang dikirim berupa data laporan program (tanggal, nomor dokumen, jumlah paket,
+        nama pelapor) dan foto/dokumen kegiatan. NIK, nomor KK, dan nama penerima tidak
+        dituliskan ke sheet.</li>
+      <li>Token akses disimpan terenkripsi di server dan dapat dicabut kapan saja dari halaman
+        pengaturan aplikasi atau dari pengaturan keamanan akun Google.</li>
+    </ul>
+
     <h2>Penggunaan dan pembagian data</h2>
     <ul>
       <li>Data digunakan semata-mata untuk keperluan administrasi dan pelaporan program distribusi.</li>

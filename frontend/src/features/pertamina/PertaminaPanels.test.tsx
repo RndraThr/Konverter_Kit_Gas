@@ -1,0 +1,91 @@
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { render, screen, waitFor } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
+import { beforeEach, expect, test, vi } from 'vitest';
+import { apiRequest } from '../../lib/api';
+import { PermissionsProvider } from '../../lib/permissions';
+import { ReportsPanel } from './ReportsPanel';
+import { SettingsPanel } from './SettingsPanel';
+import type { ReportRow, Target } from './types';
+
+vi.mock('../../lib/api', () => ({ apiRequest: vi.fn(), ApiError: class ApiError extends Error {} }));
+
+const status = {
+  client_id: '', has_client_secret: false, connected: false, account_email: '', last_error: '',
+  redirect_uri: 'https://konkit.example/api/v1/pertamina/google/callback',
+};
+
+const target: Target = {
+  id: 'target-1', program_id: 'program-1', zone_id: 'zone-1', zone_name: 'ZONA 1', spreadsheet_id: 'sheet-1',
+  spreadsheet_title: 'Monitoring Zona 1', spreadsheet_url: 'https://docs.google.com/spreadsheets/d/sheet-1/edit',
+  default_reporter_name: 'Andi (Konsultan)', workbook_map: { regions: [], root_folder_id: 'root', activity_folder_ids: {} },
+  verified_at: '2026-12-05T03:00:00Z', verify_error: '',
+  regions: [{ regency_id: 'reg-1', regency_name: 'KAB. BIREUEN', sheet_name: 'Kab. Bireuen', sheet_target: 234, system_target: 234, leader_name: 'BAINOOR', folder_ids: {} }],
+};
+
+const row = (patch: Partial<ReportRow>): ReportRow => ({
+  id: 'row-1', target_id: 'target-1', report_type: 'pengiriman', regency_id: 'reg-1', regency_name: 'KAB. BIREUEN', sheet_name: 'Kab. Bireuen',
+  event_date: '2026-12-05', document_number: 'SJ/001', quantity: 117, note: '', reporter_name: 'Andi', source_ref: '', state: 'pending',
+  problems: [], sheet_row: null, sheet_check: '', photo_1_link: '', photo_2_link: '', last_error: '', updated_at: '2026-12-05T03:00:00Z', photos: [],
+  ...patch,
+});
+
+function renderWith(element: React.ReactNode, permissions = ['pertamina.view', 'pertamina.manage']) {
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } });
+  return render(<QueryClientProvider client={client}><PermissionsProvider permissions={permissions}>{element}</PermissionsProvider></QueryClientProvider>);
+}
+
+beforeEach(() => {
+  vi.clearAllMocks();
+  vi.mocked(apiRequest).mockImplementation(async (path, init) => {
+    const url = String(path);
+    if (url === '/api/v1/pertamina/google' && !init?.method) return { data: status };
+    if (url === '/api/v1/pertamina/google/client') return { data: { ...status, client_id: 'id.apps.googleusercontent.com', has_client_secret: true } };
+    if (url === '/api/v1/pertamina/zones') return { data: [{ zone_id: 'zone-1', zone_name: 'ZONA 1', program_id: 'program-1', program_name: 'KONKIT 2026', regency_count: 23 }] };
+    if (url === '/api/v1/pertamina/targets' && init?.method === 'PUT') return { data: { ...target, verified_at: undefined } };
+    if (url === '/api/v1/pertamina/targets/target-1') return { data: target };
+    if (url.startsWith('/api/v1/pertamina/targets/target-1/rows')) {
+      return { data: [row({}), row({ id: 'row-2', state: 'incomplete', document_number: '', problems: ['No. Surat Jalan / DO belum diisi'] })] };
+    }
+    if (url === '/api/v1/pertamina/targets/target-1/jobs') return { data: [] };
+    if (url === '/api/v1/pertamina/targets/target-1/sync') return { data: { id: 'job-1', kind: 'sync_sheet', status: 'pending' } };
+    return { data: [] };
+  });
+});
+
+test('settings show the redirect URI and save the client and the sheet link', async () => {
+  const user = userEvent.setup();
+  renderWith(<SettingsPanel />);
+  expect(await screen.findByText(status.redirect_uri)).toBeInTheDocument();
+
+  await user.type(screen.getByLabelText('Client ID'), 'id.apps.googleusercontent.com');
+  await user.type(screen.getByLabelText('Client Secret'), 'GOCSPX-secret');
+  await user.click(screen.getByRole('button', { name: 'Simpan client' }));
+  await waitFor(() => expect(apiRequest).toHaveBeenCalledWith('/api/v1/pertamina/google/client', expect.objectContaining({
+    method: 'PUT', body: JSON.stringify({ client_id: 'id.apps.googleusercontent.com', client_secret: 'GOCSPX-secret' }),
+  })));
+
+  await user.type(await screen.findByLabelText('Link Google Sheet monitoring Pertamina'), 'https://docs.google.com/spreadsheets/d/sheet-1/edit');
+  await user.click(screen.getByRole('button', { name: 'Simpan sheet' }));
+  await waitFor(() => expect(apiRequest).toHaveBeenCalledWith('/api/v1/pertamina/targets', expect.objectContaining({ method: 'PUT' })));
+});
+
+test('reports list rows with their state and start a sync of the open sheet', async () => {
+  const user = userEvent.setup();
+  renderWith(<ReportsPanel targetID="target-1" />);
+  expect(await screen.findByText('Siap sinkron')).toBeInTheDocument();
+  expect(screen.getByText('Belum lengkap')).toBeInTheDocument();
+  expect(screen.getByText('No. Surat Jalan / DO belum diisi')).toBeInTheDocument();
+
+  await user.click(screen.getByRole('button', { name: 'Sinkron ke sheet' }));
+  await waitFor(() => expect(apiRequest).toHaveBeenCalledWith('/api/v1/pertamina/targets/target-1/sync', expect.objectContaining({
+    method: 'POST', body: JSON.stringify({ types: ['pengiriman'] }),
+  })));
+});
+
+test('read-only users cannot change anything', async () => {
+  renderWith(<ReportsPanel targetID="target-1" />, ['pertamina.view']);
+  expect(await screen.findByText('Siap sinkron')).toBeInTheDocument();
+  expect(screen.getByRole('button', { name: 'Sinkron ke sheet' })).toBeDisabled();
+  expect(screen.getByRole('button', { name: 'Tambah baris' })).toBeDisabled();
+});

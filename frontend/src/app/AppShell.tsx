@@ -77,6 +77,7 @@ const groups: NavGroup[] = [
   { label: 'Laporan', items: [
     { label: 'Laporan DP3', to: '/laporan', permission: 'distribution.view', icon: <FileText /> },
     { label: 'Laporan Akhir', to: '/laporan-akhir', permission: 'final_report.view', icon: <Presentation /> },
+    { label: 'Laporan Pertamina', to: '/laporan-pertamina', permission: 'pertamina.view', icon: <FileSpreadsheet /> },
   ] },
   { label: 'Administrasi', items: [
     { label: 'Pengguna', to: '/pengguna', permission: 'users.view', icon: <UsersRound /> },

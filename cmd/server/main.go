@@ -33,6 +33,7 @@ import (
 	"konkit/internal/media"
 	"konkit/internal/monitoring"
 	"konkit/internal/notifications"
+	"konkit/internal/pertamina"
 	"konkit/internal/profile"
 	"konkit/internal/programs"
 	"konkit/internal/realtime"
@@ -187,6 +188,15 @@ func run(ctx context.Context, cfg config.Config) error {
 	if err != nil {
 		return err
 	}
+	// Laporan Pertamina: the company's own Google account (OAuth) fills Pertamina's
+	// monitoring workbook and copies photos to Pertamina's Drive folders.
+	pertaminaRepository := pertamina.NewRepository(pool)
+	pertaminaConnection, err := pertamina.NewConnectionService(pertaminaRepository, cfg.BaseURL, string(cfg.SessionSecret))
+	if err != nil {
+		return fmt.Errorf("initialize pertamina google connection: %w", err)
+	}
+	pertaminaService := pertamina.NewService(pertaminaRepository, pertaminaConnection, mediaStorage)
+	go pertaminaService.Run(ctx)
 	apiHandler := apihttp.NewHandler(apihttp.Dependencies{
 		Auth:                  authService,
 		AppReleases:           appReleaseService,
@@ -271,6 +281,7 @@ func run(ctx context.Context, cfg config.Config) error {
 		Sosialisasi:       bastSosialisasiService,
 		Training10:        bastTraining10Service,
 		Training100:       bastTraining100Service,
+		Pertamina:         pertaminaService,
 		SessionSecret:     cfg.SessionSecret,
 		Realtime:          realtimeHub,
 		Uploads:           uploadStore,
