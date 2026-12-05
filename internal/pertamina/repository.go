@@ -300,6 +300,11 @@ func (r *Repository) attachPhotos(ctx context.Context, rows []ReportRow) error {
 	return result.Err()
 }
 
+// handedOver: a nomor bagi whose package was handed over: its recipient is
+// linked and it has a distribution date, whether or not "Selesaikan
+// distribusi" was pressed yet (documents and photos may still be completed later).
+const handedOver = `ds.status IN ('linked', 'completed') AND ds.distribution_date IS NOT NULL`
+
 // finishedRegencies returns the Kab/Kota of the workbook's zone whose
 // distribution is done: every package of the schedule quota handed over.
 func (r *Repository) finishedRegencies(ctx context.Context, target Target) (map[string]bool, error) {
@@ -308,7 +313,7 @@ func (r *Repository) finishedRegencies(ctx context.Context, target Target) (map[
 		FROM program_schedules ps
 		JOIN program_regency_assignments pra ON pra.regency_id = ps.regency_id AND pra.program_id = ps.program_id
 		WHERE ps.program_id::text = $1 AND pra.zone_id::text = $2 AND ps.status <> 'cancelled' AND ps.slot_quota > 0
-			AND (SELECT count(*) FROM distribution_slots ds WHERE ds.schedule_id = ps.id AND ds.status = 'completed') >= ps.slot_quota
+			AND (SELECT count(*) FROM distribution_slots ds WHERE ds.schedule_id = ps.id AND `+handedOver+`) >= ps.slot_quota
 	`, target.ProgramID, target.ZoneID)
 	if err != nil {
 		return nil, fmt.Errorf("finished regencies: %w", err)
