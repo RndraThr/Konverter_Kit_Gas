@@ -197,6 +197,20 @@ func run(ctx context.Context, cfg config.Config) error {
 	}
 	pertaminaService := pertamina.NewService(pertaminaRepository, pertaminaConnection, mediaStorage)
 	go pertaminaService.Run(ctx)
+	// Documents with a content code: pindai lengkap, and the check that makes a
+	// stale BA active again when its content did not change.
+	fullScanDocuments := map[string]bast.FullScanDocument{
+		"dp3":                 {Preview: bastDP3Service.Preview, Code: bast.WetPageCode(bastDP3Service)},
+		"rekap-harian":        {Preview: bastDailyRecapService.Preview, Code: bast.WetPageCode(bastDailyRecapService)},
+		"closing-titik-serah": {Preview: bastClosingService.Preview, Code: bast.WetPageCode(bastClosingService)},
+		"closing-kabupaten":   {Preview: bastClosingKabupatenService.Preview, Code: bast.WetPageCode(bastClosingKabupatenService)},
+		"servis-berkala":      {Preview: bastServisBerkalaService.Preview, Code: bast.WetPageCode(bastServisBerkalaService)},
+		"tkdn":                {Preview: bastTKDNService.Preview, Code: bast.WetPageCode(bastTKDNService)},
+		"ba-perorangan":       {Preview: bastService.SchedulePreview, Code: bastService.ScheduleFingerprint, Dates: bastService.ScheduleDates},
+		"gas-elpiji":          {Preview: bastGasElpijiService.SignaturePreview, Code: bast.WetPageCode(bast.PreviewFunc(bastGasElpijiService.SignaturePreview))},
+		"ba-pemeriksaan":      {Preview: bastPemeriksaanService.SignaturePreview, Code: bast.WetPageCode(bast.PreviewFunc(bastPemeriksaanService.SignaturePreview))},
+	}
+	go bast.NewStaleChecker(bastRepository, fullScanDocuments).Run(ctx, 2*time.Minute)
 	apiHandler := apihttp.NewHandler(apihttp.Dependencies{
 		Auth:                  authService,
 		AppReleases:           appReleaseService,
@@ -239,17 +253,7 @@ func run(ctx context.Context, cfg config.Config) error {
 		}),
 		BASTOverview: bastRepository,
 		BASTHandover: bast.NewHandoverService(bastRepository),
-		BASTFullScan: bastFullScanService(fullScanWorker, bastRepository, map[string]bast.FullScanDocument{
-			"dp3":                 {Preview: bastDP3Service.Preview, Code: bast.WetPageCode(bastDP3Service)},
-			"rekap-harian":        {Preview: bastDailyRecapService.Preview, Code: bast.WetPageCode(bastDailyRecapService)},
-			"closing-titik-serah": {Preview: bastClosingService.Preview, Code: bast.WetPageCode(bastClosingService)},
-			"closing-kabupaten":   {Preview: bastClosingKabupatenService.Preview, Code: bast.WetPageCode(bastClosingKabupatenService)},
-			"servis-berkala":      {Preview: bastServisBerkalaService.Preview, Code: bast.WetPageCode(bastServisBerkalaService)},
-			"tkdn":                {Preview: bastTKDNService.Preview, Code: bast.WetPageCode(bastTKDNService)},
-			"ba-perorangan":       {Preview: bastService.SchedulePreview, Code: bastService.ScheduleFingerprint, Dates: bastService.ScheduleDates},
-			"gas-elpiji":          {Preview: bastGasElpijiService.SignaturePreview, Code: bast.WetPageCode(bast.PreviewFunc(bastGasElpijiService.SignaturePreview))},
-			"ba-pemeriksaan":      {Preview: bastPemeriksaanService.SignaturePreview, Code: bast.WetPageCode(bast.PreviewFunc(bastPemeriksaanService.SignaturePreview))},
-		}),
+		BASTFullScan: bastFullScanService(fullScanWorker, bastRepository, fullScanDocuments),
 		BASTWetSignature: bast.NewWetSignatureService(bastRepository, map[string]bast.WetPreviewer{
 			"dp3":                 bastDP3Service,
 			"rekap-harian":        bastDailyRecapService,
