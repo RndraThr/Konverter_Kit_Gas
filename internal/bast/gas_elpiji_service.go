@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"io"
 	"strings"
+	"time"
 
 	"konkit/internal/auth"
 	"konkit/internal/media"
@@ -127,9 +128,6 @@ func (s *GasElpijiService) Finalize(ctx context.Context, actor auth.Principal, i
 	if err != nil {
 		return AggregateDocument{}, err
 	}
-	if snapshot.Wet.Enabled && !snapshot.Wet.Scanned {
-		return AggregateDocument{}, ErrWetSignatureRequired
-	}
 	wet := snapshot.Wet
 	rendered, err := s.render(ctx, []GasElpijiSnapshot{snapshot}, images)
 	if err != nil {
@@ -167,6 +165,20 @@ func (s *GasElpijiService) SaveDraft(ctx context.Context, actor auth.Principal, 
 	return s.repository.SaveGasElpijiDraft(ctx, actor, input)
 }
 
+// DeleteDraft menghapus draf penerimaan satu tanggal (draf yang salah
+// tanggal, misalnya); penerimaan yang sudah final tidak tersentuh.
+func (s *GasElpijiService) DeleteDraft(ctx context.Context, scheduleID, date string, scope auth.RegencyScope) error {
+	date = strings.TrimSpace(date)
+	if _, err := time.Parse("2006-01-02", date); err != nil {
+		return ErrInvalidInput
+	}
+	ctxData, err := s.repository.GetDP3Context(ctx, strings.TrimSpace(scheduleID), scope)
+	if err != nil {
+		return err
+	}
+	return s.repository.DeleteGasElpijiDraft(ctx, ctxData.ScheduleID, date)
+}
+
 // SignaturePreview merender BA satu tanggal untuk editor tanda tangan dan
 // halaman tanda tangan basah: dari draf, penerimaan final, atau isian kosong.
 func (s *GasElpijiService) SignaturePreview(ctx context.Context, scheduleID, date string, scope auth.RegencyScope) (AggregatePreview, error) {
@@ -197,7 +209,7 @@ func (s *GasElpijiService) MergedPreview(ctx context.Context, scheduleID string,
 	if err != nil {
 		return AggregatePreview{}, err
 	}
-	images, err := s.mergedImages(ctx, ctxData.ScheduleID, &merged, false, scope)
+	images, err := s.mergedImages(ctx, ctxData.ScheduleID, &merged)
 	if err != nil {
 		return AggregatePreview{}, err
 	}
@@ -216,7 +228,7 @@ func (s *GasElpijiService) FinalizeMerged(ctx context.Context, actor auth.Princi
 	if err != nil {
 		return AggregateDocument{}, err
 	}
-	images, err := s.mergedImages(ctx, ctxData.ScheduleID, &merged, true, scope)
+	images, err := s.mergedImages(ctx, ctxData.ScheduleID, &merged)
 	if err != nil {
 		return AggregateDocument{}, err
 	}
@@ -469,20 +481,16 @@ func (s *GasElpijiService) decorate(ctx context.Context, scheduleID string, snap
 }
 
 // mergedImages mengumpulkan gambar tanda tangan digital dan pindaian setiap
-// penerimaan untuk BA gabungan. strict (finalisasi) menolak bila mode tanda
-// tangan basah aktif tetapi ada penerimaan tanpa pindaian, atau pindaiannya
-// sudah diganti; preview menampilkan halaman buatan sistem untuk penerimaan itu.
-func (s *GasElpijiService) mergedImages(ctx context.Context, scheduleID string, merged *GasElpijiMergedSnapshot, strict bool, scope auth.RegencyScope) (map[string][]byte, error) {
+// penerimaan untuk BA gabungan. Penerimaan tanpa pindaian (atau pindaiannya
+// sudah diganti) memakai halaman buatan sistem: tanda tangan basah tidak lagi
+// wajib diunggah (2026-12-08).
+func (s *GasElpijiService) mergedImages(ctx context.Context, scheduleID string, merged *GasElpijiMergedSnapshot) (map[string][]byte, error) {
 	_, markImages, err := loadSignatoryMarks(ctx, s.repository, scheduleID, gasElpijiDocumentKey)
 	if err != nil {
 		return nil, err
 	}
 	images := map[string][]byte{}
 	mergeImages(images, markImages)
-	wetEnabled, err := s.repository.WetSignatureEnabled(ctx, scheduleID, gasElpijiDocumentKey, scope)
-	if err != nil {
-		return nil, err
-	}
 	for i := range merged.Receipts {
 		page := &merged.Receipts[i].Snapshot
 		if page.Wet.Full {
@@ -490,9 +498,6 @@ func (s *GasElpijiService) mergedImages(ctx context.Context, scheduleID string, 
 			continue
 		}
 		if !page.Wet.Scanned {
-			if wetEnabled && strict {
-				return nil, ErrWetSignatureRequired
-			}
 			continue
 		}
 		scan, code, err := s.repository.GetWetScanImage(ctx, scheduleID, gasElpijiDocumentKey, page.DocumentDate)
@@ -500,9 +505,7 @@ func (s *GasElpijiService) mergedImages(ctx context.Context, scheduleID string, 
 			return nil, err
 		}
 		if len(scan) == 0 || code != page.Wet.Code {
-			if strict {
-				return nil, ErrWetSignatureRequired
-			}
+			// A scan replaced since: the receipt's system page is used.
 			page.Wet.Scanned = false
 			continue
 		}

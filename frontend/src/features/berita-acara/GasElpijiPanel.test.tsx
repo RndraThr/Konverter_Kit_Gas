@@ -72,16 +72,15 @@ test('a new delivery date keeps the warehouse and names but needs a fresh count'
   expect(body).toMatchObject({ document_date: '2026-12-12', cylinder_count: 80, warehouse_location: 'SPBE Bangka', remarks: 'Lengkap' })
 })
 
-test('wet signature mode saves the draft, blocks finalizing without a scan, and holds the merge', async () => {
+// Wet signing needs no upload (2026-12-08): finalizing and the merge go on.
+test('wet signature mode saves the draft and does not wait for a scan', async () => {
   mockApi({ receipts: [receipt], drafts: [], total_cylinders: 120, merged: null, merged_current: false }, { enabled: true })
   renderPanel('2026-12-12')
-  expect(await screen.findByText('Tanda tangan basah: unggah halaman bertanda tangan sebelum finalisasi.')).toBeVisible()
-  expect(screen.getByLabelText(/^Nama penerima/)).toHaveAttribute('placeholder', 'ANDI PELAKSANA')
-  expect(screen.getByText(/1 penerimaan belum memakai halaman bertanda tangan basah/)).toBeVisible()
-  expect(screen.getByRole('button', { name: 'Gabungkan & finalisasi' })).toBeDisabled()
+  expect(await screen.findByLabelText(/^Nama penerima/)).toHaveAttribute('placeholder', 'ANDI PELAKSANA')
+  expect(screen.queryByText(/belum memakai halaman bertanda tangan basah/)).not.toBeInTheDocument()
+  expect(screen.getByRole('button', { name: 'Gabungkan & finalisasi' })).toBeEnabled()
 
   fireEvent.change(screen.getByLabelText(/^Jumlah tabung/), { target: { value: '80' } })
-  expect(screen.getByRole('button', { name: 'Finalisasi penerimaan' })).toBeDisabled()
   await waitFor(() => expect(apiRequest).toHaveBeenCalledWith('/api/v1/bast/gas-elpiji/draft', expect.objectContaining({ method: 'PUT' })), { timeout: 3000 })
   const body = JSON.parse(vi.mocked(apiRequest).mock.calls.find(([path]) => path === '/api/v1/bast/gas-elpiji/draft')![1]!.body as string)
   expect(body).toMatchObject({ document_date: '2026-12-12', cylinder_count: 80 })

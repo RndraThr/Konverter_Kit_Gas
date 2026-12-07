@@ -15,7 +15,7 @@ import { PdfPreview } from './PdfPreview';
 import { SignatureSettingsPanel } from './SignatureSettingsPanel';
 import type { AggregateDocument, GasElpijiInput, GasElpijiReceipt, GasElpijiSummary, ScheduleSettings } from './types';
 import { FullScanCard } from './FullScanBar';
-import { useWetSignatureBlocked, useWetSignatureStatus, WetSignatureHint } from './WetSignatureBar';
+import { useWetSignatureBlocked, WetSignatureHint } from './WetSignatureBar';
 import { fullScanKey } from './fullScan';
 import { wetSignatureKey } from './wetScan';
 
@@ -71,7 +71,6 @@ export function GasElpijiPanel({ scheduleID, regencyName, programType, defaultDa
     queryFn: () => apiRequest<DataResponse<ScheduleSettings>>(`/api/v1/bast/schedules/${encodeURIComponent(scheduleID)}/settings`),
     enabled: programType === 'farmer',
   });
-  const wetEnabled = Boolean(useWetSignatureStatus(scheduleID, documentKey, documentDate).data?.data?.enabled);
   const wetBlocked = useWetSignatureBlocked(scheduleID, documentKey, documentDate);
   const receipts = summary.data?.data.receipts ?? [];
   const current = receipts.find((receipt) => receipt.document.document_date === documentDate);
@@ -159,7 +158,6 @@ export function GasElpijiPanel({ scheduleID, regencyName, programType, defaultDa
   const pertaminaDefault = defaults?.pertamina_rep_name?.trim() ?? '';
   const complete = form.warehouse_location.trim() !== '' && form.warehouse_address.trim() !== '' && form.pic.trim() !== '' && input.cylinder_count > 0
     && (form.receiver_name.trim() !== '' || receiverDefault !== '') && (form.pertamina_name.trim() !== '' || pertaminaDefault !== '');
-  const unsignedReceipts = wetEnabled ? receipts.filter((receipt) => !receipt.wet_scanned && !receipt.full_scanned).length : 0;
   const versions = documents.data?.data ?? [];
   const setField = (key: keyof ReceiptForm) => (event: { target: { value: string } }) => {
     setEdited(true);
@@ -231,12 +229,11 @@ export function GasElpijiPanel({ scheduleID, regencyName, programType, defaultDa
             <div className="flex flex-wrap items-center gap-2"><strong className="text-sm">BA Gas LPG gabungan</strong>
               {!merged ? <Badge variant="outline">Belum dibuat</Badge> : mergedCurrent ? <Badge>Terbaru</Badge> : <Badge variant="destructive">Perlu digabung ulang</Badge>}</div>
             <p className="mt-1 text-xs text-muted-foreground">{merged ? `${merged.filename} · ${merged.page_count} halaman · ${formatCount(merged.recipient_count)} tabung` : 'Gabungkan setelah semua penerimaan kabupaten ini final.'}</p>
-            {unsignedReceipts > 0 && <p className="mt-1 text-xs text-amber-700 dark:text-amber-300">Mode tanda tangan basah aktif: {unsignedReceipts} penerimaan belum memakai halaman bertanda tangan basah. Unggah pindaiannya lalu finalisasi ulang penerimaan itu sebelum menggabungkan.</p>}
           </div>
           <div className="flex flex-wrap gap-2">
             <Button variant="outline" disabled={receipts.length === 0} onClick={() => setShowMerged((value) => !value)}>{showMerged ? <EyeOff /> : <Eye />}{showMerged ? 'Tutup preview' : 'Preview gabungan'}</Button>
             {merged && <Button nativeButton={false} render={<a href={`/api/v1/bast/gas-elpiji/documents/${merged.id}/content`} />} variant="outline"><Download />Unduh gabungan</Button>}
-            {canManage && <Button disabled={receipts.length === 0 || mergedCurrent || unsignedReceipts > 0 || finalizeMerged.isPending} onClick={() => finalizeMerged.mutate()}><RefreshCw className={finalizeMerged.isPending ? 'animate-spin' : ''} />{finalizeMerged.isPending ? 'Menggabungkan...' : 'Gabungkan & finalisasi'}</Button>}
+            {canManage && <Button disabled={receipts.length === 0 || mergedCurrent || finalizeMerged.isPending} onClick={() => finalizeMerged.mutate()}><RefreshCw className={finalizeMerged.isPending ? 'animate-spin' : ''} />{finalizeMerged.isPending ? 'Menggabungkan...' : 'Gabungkan & finalisasi'}</Button>}
           </div>
         </div>
         {showMerged && receipts.length > 0 && <PdfPreview blob={mergedPreview.data} isPending={mergedPreview.isPending} isError={mergedPreview.isError} label="BA Gas LPG gabungan" />}
