@@ -196,9 +196,6 @@ func (s *PemeriksaanService) Finalize(ctx context.Context, actor auth.Principal,
 	if err != nil {
 		return nil, err
 	}
-	if wet.Enabled && !wet.Scanned {
-		return nil, ErrWetSignatureRequired
-	}
 	if wet.Full && len(wet.FullPDF) == 0 {
 		return nil, ErrFullScanRequired
 	}

@@ -72,6 +72,26 @@ func (h *Handler) handleBASTGasElpiji(w http.ResponseWriter, r *http.Request, rc
 		}
 		writeData(w, http.StatusOK, result)
 	case "draft":
+		if r.Method == http.MethodDelete {
+			// DELETE /draft?schedule_id=&date=: drop a draft (a wrong date).
+			if !h.authorize(w, r, rc.principal, "bast.manage") {
+				return
+			}
+			scheduleID, ok := requiredScheduleQuery(w, r)
+			if !ok {
+				return
+			}
+			scope, ok := h.regencyScope(w, r, rc.principal)
+			if !ok {
+				return
+			}
+			if err := service.DeleteDraft(r.Context(), scheduleID, r.URL.Query().Get("date"), scope); err != nil {
+				writeServiceError(w, err)
+				return
+			}
+			writeData(w, http.StatusOK, map[string]bool{"deleted": true})
+			return
+		}
 		if !h.gasElpijiGuard(w, r, rc, http.MethodPut, "bast.manage") {
 			return
 		}

@@ -138,9 +138,6 @@ func (s *TKDNService) Finalize(ctx context.Context, actor auth.Principal, schedu
 	if err != nil {
 		return AggregateDocument{}, err
 	}
-	if wet.Enabled && !wet.Scanned {
-		return AggregateDocument{}, ErrWetSignatureRequired
-	}
 	if wet.Full && len(wet.FullPDF) == 0 {
 		return AggregateDocument{}, ErrFullScanRequired
 	}

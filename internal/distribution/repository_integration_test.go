@@ -749,7 +749,7 @@ func TestReopenCompletedSlotRejectsOpenSlot(t *testing.T) {
 	}
 }
 
-func TestReopenCompletedSlotResetsCompletionAndInvalidatesBA(t *testing.T) {
+func TestReopenCompletedSlotResetsCompletionAndKeepsBA(t *testing.T) {
 	pool := distributionIntegrationPool(t)
 	fixture := seedMediaFixture(t, pool)
 	ctx := context.Background()
@@ -809,9 +809,48 @@ func TestReopenCompletedSlotResetsCompletionAndInvalidatesBA(t *testing.T) {
 	if earlierStatus != "active" {
 		t.Fatalf("earlier daily recap status=%s, want active", earlierStatus)
 	}
-	if allocationStatus != "ready" || snapshot != "{}" || individualStatus != "stale" || bundleStatus != "stale" || aggregateStatus != "stale" {
+	// A revision leaves the BA as they are (photos only change nothing in
+	// them); what they print is kept for the comparison at completion.
+	if allocationStatus != "ready" || !strings.Contains(snapshot, `"reopen_ba_fingerprint"`) || !strings.Contains(snapshot, `"reopen_date": "2026-10-07"`) ||
+		individualStatus != "final" || bundleStatus != "active" || aggregateStatus != "active" {
 		t.Fatalf("allocation=%s snapshot=%s individual=%s bundle=%s aggregate=%s", allocationStatus, snapshot, individualStatus, bundleStatus, aggregateStatus)
 	}
+
+	// Completed again with the same data: only a BA finalized while the slot
+	// was open is marked; with changed data the slot's BA are marked too.
+	var during string
+	must(t, pool.QueryRow(ctx, `INSERT INTO bast_aggregate_documents(schedule_id,program_id,regency_id,document_type,document_date,filename,recipient_count,page_count,version,status,checksum,snapshot_json,finalized_at) VALUES($1,$2,$3,'closing_kabupaten','2026-10-08','closing.pdf',1,1,1,'active',$4,'{}',now()+interval '1 minute') RETURNING id::text`, fixture.scheduleID, fixture.programID, fixture.regencyID, strings.Repeat("a", 64)).Scan(&during))
+	t.Cleanup(func() {
+		_, _ = pool.Exec(context.Background(), `DELETE FROM bast_aggregate_documents WHERE id=$1`, during)
+	})
+	var reopenedAt time.Time
+	must(t, pool.QueryRow(ctx, `SELECT reopened_at FROM distribution_slots WHERE id=$1`, fixture.distributionSlotID).Scan(&reopenedAt))
+	date := time.Date(2026, 10, 7, 0, 0, 0, 0, time.UTC)
+	statuses := func() (string, string, string) {
+		var i, a, d string
+		must(t, pool.QueryRow(ctx, `SELECT status FROM bast_individual_documents WHERE id=$1`, individualID).Scan(&i))
+		must(t, pool.QueryRow(ctx, `SELECT status FROM bast_aggregate_documents WHERE id=$1`, aggregateID).Scan(&a))
+		must(t, pool.QueryRow(ctx, `SELECT status FROM bast_aggregate_documents WHERE id=$1`, during).Scan(&d))
+		return i, a, d
+	}
+	tx, err := pool.Begin(ctx)
+	must(t, err)
+	must(t, markBAForCompletion(ctx, tx, fixture.scheduleID, fixture.distributionSlotID, &date, &reopenedAt, true, "2026-10-07"))
+	must(t, tx.Commit(ctx))
+	if i, a, d := statuses(); i != "final" || a != "active" || d != "stale" {
+		t.Fatalf("unchanged completion: individual=%s dp3=%s finalized-while-open=%s", i, a, d)
+	}
+	tx, err = pool.Begin(ctx)
+	must(t, err)
+	must(t, markBAForCompletion(ctx, tx, fixture.scheduleID, fixture.distributionSlotID, &date, &reopenedAt, false, "2026-10-07"))
+	must(t, tx.Commit(ctx))
+	if i, a, _ := statuses(); i != "stale" || a != "stale" {
+		t.Fatalf("changed completion: individual=%s dp3=%s", i, a)
+	}
+	must(t, func() error {
+		_, err := pool.Exec(ctx, `UPDATE bast_individual_documents SET status='final' WHERE id=$1`, individualID)
+		return err
+	}())
 
 	// Reset only the operational rows, then prove the row lock serializes two
 	// officers attempting to reopen the same completed slot.

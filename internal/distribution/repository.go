@@ -1012,32 +1012,20 @@ func (r *Repository) ReopenSlotThen(ctx context.Context, actor auth.Principal, i
 	if _, err := tx.Exec(ctx, `UPDATE package_allocations SET status='ready',updated_at=now() WHERE id=$1`, *allocationID); err != nil {
 		return DistributionSlot{}, fmt.Errorf("reset allocation for revision: %w", err)
 	}
-	if _, err := tx.Exec(ctx, `
-		UPDATE bast_daily_bundles b SET status='stale',updated_at=now()
-		WHERE b.status='active' AND EXISTS (
-			SELECT 1 FROM bast_daily_bundle_items bi
-			JOIN bast_individual_documents d ON d.id=bi.individual_document_id
-			WHERE bi.bundle_id=b.id AND d.distribution_slot_id=$1 AND d.status='final'
-		)
-	`, slotID); err != nil {
-		return DistributionSlot{}, fmt.Errorf("invalidate daily BA bundle: %w", err)
-	}
-	if _, err := tx.Exec(ctx, `UPDATE bast_individual_documents SET status='stale' WHERE distribution_slot_id=$1 AND status='final'`, slotID); err != nil {
-		return DistributionSlot{}, fmt.Errorf("invalidate individual BA: %w", err)
-	}
-	// DP3 dan Rekap Harian: hanya Tanggal distribusi slot dan sesudahnya
-	// (nomor urut berikutnya bergeser). Jenis BA lain tetap seluruhnya.
-	if _, err := tx.Exec(ctx, `UPDATE bast_aggregate_documents SET status='stale',updated_at=now()
-		WHERE schedule_id=$1 AND status='active' AND (document_type NOT IN ('dp3','daily_recap') OR document_date >=
-			COALESCE((SELECT COALESCE(distribution_date, (distributed_at AT TIME ZONE 'Asia/Jakarta')::date) FROM distribution_slots WHERE id=$2), '-infinity'::date))`, input.ScheduleID, slotID); err != nil {
-		return DistributionSlot{}, fmt.Errorf("invalidate aggregate BA: %w", err)
+	// The BA are not marked here: a revision of photos only changes nothing in
+	// them (user, 2026-12-08). What the BA print of this recipient is kept,
+	// and CompleteSlot compares it when the slot is completed again.
+	var fingerprint string
+	if err := tx.QueryRow(ctx, baFingerprintSQL, slotID).Scan(&fingerprint); err != nil {
+		return DistributionSlot{}, fmt.Errorf("fingerprint BA data: %w", err)
 	}
 	if _, err := tx.Exec(ctx, `
-		UPDATE distribution_slots SET status='linked',verification_snapshot_json='{}'::jsonb,
+		UPDATE distribution_slots SET status='linked',
+			verification_snapshot_json=jsonb_build_object('reopen_ba_fingerprint',$5::text,'reopen_date',$6::text),
 			distributed_at=NULL,distributed_by=NULL,completed_at=NULL,needs_recompletion=true,
 			reopened_at=now(),reopened_by=NULLIF($2,'')::uuid,reopened_stage=$3,revision_reason=$4,updated_at=now()
 		WHERE id=$1
-	`, slotID, actor.UserID, input.Stage, input.Reason); err != nil {
+	`, slotID, actor.UserID, input.Stage, input.Reason, fingerprint, distributionDate); err != nil {
 		return DistributionSlot{}, fmt.Errorf("reopen distribution slot: %w", err)
 	}
 	if err := audit.Record(ctx, tx, audit.Event{ActorUserID: actor.UserID, Action: "distribution.slot_reopened", ResourceType: "distribution_slot", ResourceID: slotID, Metadata: map[string]any{"allocation_id": *allocationID, "stage": input.Stage, "reason": input.Reason, "distribution_date": distributionDate}, IPAddress: meta.IPAddress, UserAgent: meta.UserAgent}); err != nil {
@@ -2003,30 +1991,32 @@ func (r *Repository) CompleteSlot(ctx context.Context, actor auth.Principal, inp
 		return DistributionSlot{}, fmt.Errorf("encode equipment verification snapshot: %w", err)
 	}
 
+	// A revised slot completed again with the same BA data (only photos were
+	// fixed): the BA stay as they are, except those finalized while it was
+	// open (they miss this recipient).
+	var reopenedAt *time.Time
+	var oldFingerprint, oldDate, newFingerprint string
+	if err := tx.QueryRow(ctx, `SELECT reopened_at, COALESCE(verification_snapshot_json->>'reopen_ba_fingerprint',''), COALESCE(verification_snapshot_json->>'reopen_date','')
+		FROM distribution_slots WHERE id=$1 AND needs_recompletion`, slotID).Scan(&reopenedAt, &oldFingerprint, &oldDate); err != nil && !errors.Is(err, pgx.ErrNoRows) {
+		return DistributionSlot{}, fmt.Errorf("read revision state: %w", err)
+	}
+	if err := tx.QueryRow(ctx, baFingerprintSQL, slotID).Scan(&newFingerprint); err != nil {
+		return DistributionSlot{}, fmt.Errorf("fingerprint BA data: %w", err)
+	}
+	unchanged := reopenedAt != nil && oldFingerprint != "" && oldFingerprint == newFingerprint
+
 	if _, err := tx.Exec(ctx, `UPDATE package_allocations SET actual_recipient_person_id=$2, status='distributed', updated_at=now() WHERE id=$1`, allocationID, personID); err != nil {
 		return DistributionSlot{}, fmt.Errorf("update package allocation: %w", err)
 	}
 	completedAt := effectiveCompletionTime(input.CompletedAt, time.Now())
-	if _, err := tx.Exec(ctx, `UPDATE distribution_slots SET status='completed', verification_snapshot_json=jsonb_set(verification_snapshot_json,'{equipment}',$3::jsonb,true), distributed_at=$4, distributed_by=$2, completed_at=$4, needs_recompletion=false, updated_at=now() WHERE id=$1`, slotID, actor.UserID, string(equipmentPayload), completedAt); err != nil {
+	if _, err := tx.Exec(ctx, `UPDATE distribution_slots SET status='completed', verification_snapshot_json=jsonb_set(verification_snapshot_json - 'reopen_ba_fingerprint' - 'reopen_date','{equipment}',$3::jsonb,true), distributed_at=$4, distributed_by=$2, completed_at=$4, needs_recompletion=false, updated_at=now() WHERE id=$1`, slotID, actor.UserID, string(equipmentPayload), completedAt); err != nil {
 		return DistributionSlot{}, fmt.Errorf("complete distribution slot: %w", err)
 	}
 	if err := defaultHandoverLocation(ctx, tx, slotID); err != nil {
 		return DistributionSlot{}, err
 	}
-	// BA final yang belum memuat penerima ini perlu dibuat ulang: DP3 dan
-	// Rekap Harian pada Tanggal distribusinya dan sesudahnya (nomor urut
-	// berjalan bergeser), Closing yang merekap seluruh distribusi, dan bundel
-	// BA Perorangan tanggal itu.
-	if _, err := tx.Exec(ctx, `UPDATE bast_aggregate_documents SET status='stale',updated_at=now()
-		WHERE schedule_id=$1 AND status='active'
-		  AND (document_type LIKE 'closing_titik_serah%' OR document_type='closing_kabupaten' OR (document_type IN ('dp3','daily_recap') AND document_date >= $2::date))`, input.ScheduleID, distributionDate); err != nil {
-		return DistributionSlot{}, fmt.Errorf("invalidate aggregate BA: %w", err)
-	}
-	if _, err := tx.Exec(ctx, `UPDATE bast_daily_bundles b SET status='stale',updated_at=now()
-		FROM program_schedules ps
-		WHERE ps.id=$1 AND b.program_id=ps.program_id AND b.regency_id=ps.regency_id
-		  AND b.document_type='individual' AND b.status='active' AND b.local_date=$2::date`, input.ScheduleID, distributionDate); err != nil {
-		return DistributionSlot{}, fmt.Errorf("invalidate daily BA bundle: %w", err)
+	if err := markBAForCompletion(ctx, tx, input.ScheduleID, slotID, distributionDate, reopenedAt, unchanged, oldDate); err != nil {
+		return DistributionSlot{}, err
 	}
 
 	if err := audit.Record(ctx, tx, audit.Event{ActorUserID: actor.UserID, Action: "distribution.slot_completed", ResourceType: "distribution_slot", ResourceID: slotID, Metadata: map[string]any{"allocation_id": allocationID, "person_id": personID}, IPAddress: meta.IPAddress, UserAgent: meta.UserAgent}); err != nil {
@@ -2077,4 +2067,67 @@ func (r *Repository) FindSerialMatches(ctx context.Context, serial, excludeSched
 		matches = append(matches, match)
 	}
 	return matches, rows.Err()
+}
+
+// baFingerprintSQL is what the BA print of one completed slot: the
+// recipient, the equipment, the date, the titik serah and the confirmation
+// answers. A revision that changes none of it (photos only) leaves the BA
+// valid.
+const baFingerprintSQL = `
+	SELECT md5(concat_ws('|', ds.recipient_person_id, p.full_name, p.nik, p.address, p.village, p.district, p.phone_number,
+		(SELECT string_agg(normalized_value, ',' ORDER BY identifier_type) FROM person_sector_identifiers WHERE person_id = p.id),
+		ds.machine_option_code, ds.machine_serial_number, ds.converter_option_code, ds.converter_serial_number,
+		ds.hose_option_code, ds.hose_serial_number, ds.distribution_date, ds.handover_location_id,
+		ds.ktp_farmer, ds.ktp_occupation, ds.represented, ds.representative_relation, ds.representative_name,
+		ds.land_owner, ds.land_owner_relation, ds.name_differs, ds.ktp_name, ds.registered_name, ds.substitute,
+		(SELECT md5(image_png) FROM distribution_slot_signatures WHERE distribution_slot_id = ds.id)))
+	FROM distribution_slots ds LEFT JOIN people p ON p.id = ds.recipient_person_id
+	WHERE ds.id = $1`
+
+// markBAForCompletion marks the BA that do not hold the completed slot as it
+// is now. A first completion, or a revision that changed the BA data: DP3 and
+// Rekap Harian from its date on (running numbers shift), the closings, the
+// other aggregate BA (after a revision), the day's BA Perorangan bundle and
+// its own BA Perorangan. A revision of photos only: just the BA finalized
+// while the slot was open, which miss this recipient.
+func markBAForCompletion(ctx context.Context, tx pgx.Tx, scheduleID, slotID string, date *time.Time, reopenedAt *time.Time, unchanged bool, oldDate string) error {
+	if unchanged {
+		if _, err := tx.Exec(ctx, `UPDATE bast_aggregate_documents SET status='stale',updated_at=now()
+			WHERE schedule_id=$1 AND status='active' AND finalized_at > $3
+			  AND (document_type LIKE 'closing_titik_serah%' OR document_type='closing_kabupaten' OR (document_type IN ('dp3','daily_recap') AND document_date >= $2::date))`,
+			scheduleID, date, reopenedAt); err != nil {
+			return fmt.Errorf("invalidate aggregate BA: %w", err)
+		}
+		if _, err := tx.Exec(ctx, `UPDATE bast_daily_bundles b SET status='stale',updated_at=now()
+			FROM program_schedules ps
+			WHERE ps.id=$1 AND b.program_id=ps.program_id AND b.regency_id=ps.regency_id
+			  AND b.document_type='individual' AND b.status='active' AND b.local_date=$2::date AND b.created_at > $3`,
+			scheduleID, date, reopenedAt); err != nil {
+			return fmt.Errorf("invalidate daily BA bundle: %w", err)
+		}
+		return nil
+	}
+	revised := reopenedAt != nil
+	// After a revision the old date counts too (the date may have moved).
+	from := date
+	if old, err := time.Parse("2006-01-02", oldDate); err == nil && (from == nil || old.Before(*from)) {
+		from = &old
+	}
+	if _, err := tx.Exec(ctx, `UPDATE bast_aggregate_documents SET status='stale',updated_at=now()
+		WHERE schedule_id=$1 AND status='active'
+		  AND (document_type LIKE 'closing_titik_serah%' OR document_type='closing_kabupaten'
+		    OR (document_type IN ('dp3','daily_recap') AND document_date >= $2::date)
+		    OR ($3 AND document_type NOT IN ('dp3','daily_recap')))`, scheduleID, from, revised); err != nil {
+		return fmt.Errorf("invalidate aggregate BA: %w", err)
+	}
+	if _, err := tx.Exec(ctx, `UPDATE bast_daily_bundles b SET status='stale',updated_at=now()
+		FROM program_schedules ps
+		WHERE ps.id=$1 AND b.program_id=ps.program_id AND b.regency_id=ps.regency_id
+		  AND b.document_type='individual' AND b.status='active' AND (b.local_date=$2::date OR b.local_date=$3::date)`, scheduleID, date, from); err != nil {
+		return fmt.Errorf("invalidate daily BA bundle: %w", err)
+	}
+	if _, err := tx.Exec(ctx, `UPDATE bast_individual_documents SET status='stale' WHERE distribution_slot_id=$1 AND status='final'`, slotID); err != nil {
+		return fmt.Errorf("invalidate individual BA: %w", err)
+	}
+	return nil
 }

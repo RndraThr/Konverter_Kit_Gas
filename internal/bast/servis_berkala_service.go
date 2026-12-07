@@ -118,9 +118,6 @@ func (s *ServisBerkalaService) Finalize(ctx context.Context, actor auth.Principa
 	if err != nil {
 		return AggregateDocument{}, err
 	}
-	if wet.Enabled && !wet.Scanned {
-		return AggregateDocument{}, ErrWetSignatureRequired
-	}
 	if wet.Full && len(wet.FullPDF) == 0 {
 		return AggregateDocument{}, ErrFullScanRequired
 	}

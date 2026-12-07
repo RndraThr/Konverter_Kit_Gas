@@ -34,27 +34,26 @@ test('renders nothing while wet-signature mode is off', async () => {
   expect(container).toBeEmptyDOMElement()
 })
 
-test('asks for the signed page with the document code before finalizing', async () => {
-  renderBar()
-  expect(await screen.findByText('Kode ABCD1234')).toBeVisible()
-  expect(screen.getByText('Belum diunggah')).toBeVisible()
-  expect(screen.getByRole('button', { name: 'Cetak halaman tanda tangan' })).toBeEnabled()
-  expect(screen.getByRole('button', { name: 'Pindai' })).toBeVisible();
-  expect(screen.getByText('Unggah berkas')).toBeVisible()
+// The upload of the signed page is hidden (2026-12-08): the BA is printed
+// with the signatory names and signed on paper.
+test('shows nothing to upload while there is no scan', async () => {
+  const { container } = renderBar()
+  await waitFor(() => expect(apiRequest).toHaveBeenCalledWith('/api/v1/bast/wet-signature?schedule_id=schedule-1&document=dp3&date=2026-10-12'))
+  expect(container).toBeEmptyDOMElement()
 })
 
-test('flags a scan made for older content', async () => {
+test('an earlier scan can still be seen and deleted', async () => {
   status = { ...status, scan: { uploaded_at: '2026-10-12T01:00:00Z', valid: false } }
   renderBar()
   expect(await screen.findByText('Perlu ditandatangani ulang')).toBeVisible()
-  expect(screen.getByText('Unggah ulang')).toBeVisible()
+  expect(screen.getByRole('button', { name: 'Lihat' })).toBeVisible()
+  expect(screen.getByRole('button', { name: 'Hapus' })).toBeVisible()
+  expect(screen.queryByText('Unggah ulang')).not.toBeInTheDocument()
+  expect(screen.queryByRole('button', { name: 'Cetak halaman tanda tangan' })).not.toBeInTheDocument()
 })
 
-test('finalize stays blocked until a matching scan exists', async () => {
+test('finalizing never waits for a wet-signature scan', async () => {
   const blocked = renderHook(() => useWetSignatureBlocked('schedule-1', 'dp3', '2026-10-12'), { wrapper })
-  await waitFor(() => expect(blocked.result.current).toBe(true))
-
-  status = { ...status, scan: { uploaded_at: '2026-10-12T01:00:00Z', valid: true } }
-  const ready = renderHook(() => useWetSignatureBlocked('schedule-1', 'dp3', '2026-10-12'), { wrapper })
-  await waitFor(() => expect(ready.result.current).toBe(false))
+  await waitFor(() => expect(apiRequest).toHaveBeenCalled())
+  expect(blocked.result.current).toBe(false)
 })

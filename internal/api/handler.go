@@ -267,6 +267,7 @@ type GasElpijiService interface {
 	MergedDocuments(context.Context, string, auth.RegencyScope) ([]bast.AggregateDocument, error)
 	Cancel(context.Context, auth.Principal, string, auth.RegencyScope, auth.ClientMeta) error
 	SaveDraft(context.Context, auth.Principal, bast.GasElpijiInput, auth.RegencyScope) error
+	DeleteDraft(context.Context, string, string, auth.RegencyScope) error
 	Open(context.Context, string, auth.RegencyScope) (bast.AggregateContent, error)
 }
 

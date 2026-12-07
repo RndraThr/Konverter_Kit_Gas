@@ -1,14 +1,14 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { Eye, FileUp, Printer, ScanLine, Trash2 } from 'lucide-react';
-import { lazy, Suspense, useId, useState } from 'react';
+import { Eye, Trash2 } from 'lucide-react';
+import { lazy, Suspense, useState } from 'react';
 import { toast } from 'sonner';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
-import { apiBlobRequest, ApiError, apiRequest } from '@/lib/api';
+import { ApiError, apiRequest } from '@/lib/api';
 import { useCan } from '@/lib/permissions';
 import { useFullScanStatus } from './FullScanBar';
 import { wetScanFileToPNGBase64, wetSignatureKey, wetSignaturePath, type WetSignatureStatus } from './wetScan';
-import { HEIC_ACCEPT, toUploadableImage } from '../../lib/heic';
+import { toUploadableImage } from '../../lib/heic';
 
 type DataResponse<T> = { data: T };
 
@@ -32,7 +32,10 @@ export function useWetSignatureBlocked(scheduleID: string, document: string, dat
   const full = useFullScanStatus(scheduleID, document, date).data?.data;
   // Pindaian lengkap yang cocok menggantikan halaman tanda tangan basah.
   if (full?.scan) return !full.scan.valid;
-  return Boolean(status?.enabled && !status.scan?.valid);
+  // Tanda tangan basah tidak lagi wajib diunggah: BA dicetak dengan nama
+  // penandatangan dan ditandatangani di kertas (2026-12-08).
+  void status;
+  return false;
 }
 
 type Props = { scheduleID: string; document: string; date: string; label: string };
@@ -46,8 +49,6 @@ type Props = { scheduleID: string; document: string; date: string; label: string
 export function WetSignatureBar({ scheduleID, document, date, label }: Props) {
   const canManage = useCan('bast.manage');
   const queryClient = useQueryClient();
-  const inputID = useId();
-  const [printing, setPrinting] = useState(false);
   const [scanning, setScanning] = useState(false);
   const status = useWetSignatureStatus(scheduleID, document, date);
 
@@ -68,26 +69,10 @@ export function WetSignatureBar({ scheduleID, document, date, label }: Props) {
   });
 
   const data = status.data?.data;
-  if (!data?.enabled) return null;
+  // Unggah halaman tanda tangan disembunyikan (2026-12-08): hanya pindaian
+  // yang sudah ada yang tampil, untuk dilihat atau dihapus.
+  if (!data?.enabled || !data.scan) return null;
 
-  // Tab dibuka lebih dulu (masih dalam klik pengguna) agar tidak diblokir
-  // pemblokir pop-up, lalu diarahkan ke PDF setelah selesai dibuat.
-  const openPDF = async (suffix: string) => {
-    const tab = window.open('', '_blank');
-    setPrinting(true);
-    try {
-      const blob = await apiBlobRequest(wetSignaturePath(scheduleID, document, date, suffix));
-      const url = URL.createObjectURL(blob);
-      if (tab) tab.location.href = url;
-      else window.location.assign(url);
-      window.setTimeout(() => URL.revokeObjectURL(url), 60_000);
-    } catch (error) {
-      tab?.close();
-      toast.error(errorMessage(error));
-    } finally {
-      setPrinting(false);
-    }
-  };
   const viewScan = () => window.open(`${wetSignaturePath(scheduleID, document, date, 'scan')}&v=${encodeURIComponent(data.scan?.uploaded_at ?? '')}`, '_blank', 'noopener');
 
   const scan = data.scan;
@@ -102,21 +87,13 @@ export function WetSignatureBar({ scheduleID, document, date, label }: Props) {
         {scan && !scan.valid && <Badge variant="destructive">Perlu ditandatangani ulang</Badge>}
       </div>
       <div className="flex flex-wrap items-center gap-2">
-        <Button type="button" size="sm" variant="outline" disabled={printing} onClick={() => void openPDF('page')}><Printer aria-hidden="true" />{printing ? 'Menyiapkan...' : 'Cetak halaman tanda tangan'}</Button>
-        {canManage && <>
-          <Button type="button" size="sm" disabled={busy} onClick={() => setScanning(true)}><ScanLine aria-hidden="true" />{scan ? 'Pindai ulang' : 'Pindai'}</Button>
-          <Button type="button" size="sm" variant="outline" disabled={busy} nativeButton={false} render={<label htmlFor={inputID} />}><FileUp aria-hidden="true" />{upload.isPending ? 'Mengunggah...' : scan ? 'Unggah ulang' : 'Unggah berkas'}</Button>
-          <input id={inputID} type="file" accept={`application/pdf,image/png,image/jpeg,${HEIC_ACCEPT}`} className="sr-only" disabled={busy} onChange={(event) => { const file = event.target.files?.[0]; event.target.value = ''; if (file) upload.mutate(file); }} />
-        </>}
         {scan && <Button type="button" size="sm" variant="ghost" onClick={viewScan}><Eye aria-hidden="true" />Lihat</Button>}
         {scan && canManage && <Button type="button" size="sm" variant="ghost" disabled={busy} onClick={() => remove.mutate()}><Trash2 aria-hidden="true" />Hapus</Button>}
       </div>
     </div>
-    <p className="text-xs text-muted-foreground">{scan && !scan.valid
-      ? `Isi ${label} berubah setelah halaman dipindai. Cetak ulang halaman tanda tangan, tandatangani, lalu unggah lagi.`
-      : scan
-        ? `Halaman pindaian menggantikan halaman tanda tangan di preview dan PDF final ${label}.`
-        : `Cetak halaman tanda tangan, tandatangani dan stempel basah, lalu pindai dengan kamera atau unggah berkasnya (PDF/JPG/PNG). Finalisasi menunggu halaman ini.`}</p>
+    <p className="text-xs text-muted-foreground">{!scan.valid
+      ? `Isi ${label} berubah setelah halaman dipindai: pindaian ini tidak dipakai lagi. Hapus bila tidak diperlukan.`
+      : `Halaman pindaian menggantikan halaman tanda tangan di preview dan PDF final ${label}.`}</p>
     {scanning && <Suspense fallback={null}>
       <DocumentScanner
         title={`Pindai halaman tanda tangan ${label}`}
@@ -148,11 +125,10 @@ export function WetSignatureHint({ scheduleID, document, date, open, onOpen }: H
   const full = useFullScanStatus(scheduleID, document, date).data?.data;
   // Panel Penandatangan terbuka: langkahnya sudah tampil di sana.
   if (open) return null;
-  const fullPending = Boolean(full?.scan && !full.scan.valid);
-  if (!fullPending && (full?.scan || !data?.enabled || data.scan?.valid)) return null;
-  const text = fullPending
-    ? 'Isi dokumen berubah setelah dipindai lengkap: pindai ulang BA terbaru, atau hapus pindaian agar BA dibuat sistem.'
-    : data?.scan ? 'Isi dokumen berubah: halaman tanda tangan basah perlu ditandatangani dan diunggah ulang.' : 'Tanda tangan basah: unggah halaman bertanda tangan sebelum finalisasi.';
+  void data;
+  // Hanya pindaian lengkap lama yang tidak cocok lagi yang menahan finalisasi.
+  if (!(full?.scan && !full.scan.valid)) return null;
+  const text = 'Isi dokumen berubah setelah dipindai lengkap: hapus pindaian agar BA dibuat sistem.';
   return <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-amber-300/60 bg-amber-50 px-3 py-2 text-sm text-amber-950 dark:bg-amber-950/20 dark:text-amber-100">
     <span>{text}</span>
     <Button type="button" size="sm" variant="outline" onClick={onOpen}>Buka penandatangan</Button>
