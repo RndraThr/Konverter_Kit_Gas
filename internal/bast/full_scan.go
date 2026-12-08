@@ -286,7 +286,20 @@ func (r *Repository) DeleteFullScan(ctx context.Context, actor auth.Principal, s
 	if _, err := tx.Exec(ctx, `DELETE FROM bast_full_scans WHERE schedule_id::text=$1 AND document_key=$2 AND document_date=$3::date`, scheduleID, documentKey, date); err != nil {
 		return fmt.Errorf("delete full scan: %w", err)
 	}
-	if err := audit.Record(ctx, tx, audit.Event{ActorUserID: actor.UserID, Action: "bast.full_scan_deleted", ResourceType: "bast_full_scan", ResourceID: scheduleID, Metadata: map[string]any{"document_key": documentKey, "document_date": date}, IPAddress: meta.IPAddress, UserAgent: meta.UserAgent}); err != nil {
+	cancelled := int64(0)
+	if cancelFinalFrom(ctx) {
+		exact, prefix := scanAggregateTypes(documentKey)
+		if exact != "" || prefix != "" {
+			tag, err := tx.Exec(ctx, `UPDATE bast_aggregate_documents SET status='superseded', updated_at=now()
+				WHERE schedule_id::text=$1 AND document_date=$2::date AND status IN ('active','stale')
+				AND (document_type=$3 OR ($4 <> '' AND document_type LIKE $4 || '%'))`, scheduleID, date, exact, prefix)
+			if err != nil {
+				return fmt.Errorf("cancel final with full scan: %w", err)
+			}
+			cancelled = tag.RowsAffected()
+		}
+	}
+	if err := audit.Record(ctx, tx, audit.Event{ActorUserID: actor.UserID, Action: "bast.full_scan_deleted", ResourceType: "bast_full_scan", ResourceID: scheduleID, Metadata: map[string]any{"document_key": documentKey, "document_date": date, "finals_cancelled": cancelled}, IPAddress: meta.IPAddress, UserAgent: meta.UserAgent}); err != nil {
 		return err
 	}
 	if err := tx.Commit(ctx); err != nil {
@@ -606,4 +619,44 @@ func (s *FullScanService) scanKey(ctx context.Context, documentKey, scheduleID s
 		return "", err
 	}
 	return closingWetKey(location.ID), nil
+}
+
+type cancelFinalKey struct{}
+
+// WithCancelFinal makes deleting a full scan also cancel the final made from
+// it: uploading is finalizing (user, 2026-12-08), so deleting the scan takes
+// the BA back to not final, like deleting a Training sheet.
+func WithCancelFinal(ctx context.Context) context.Context {
+	return context.WithValue(ctx, cancelFinalKey{}, true)
+}
+
+func cancelFinalFrom(ctx context.Context) bool {
+	value, _ := ctx.Value(cancelFinalKey{}).(bool)
+	return value
+}
+
+// scanAggregateTypes maps a full-scan key to the aggregate document type of
+// its final: one exact type, or a prefix (Pemeriksaan forms). BA Perorangan
+// bundles are not aggregates and are left alone.
+func scanAggregateTypes(documentKey string) (exact, prefix string) {
+	if location, found := strings.CutPrefix(documentKey, "closing-titik-serah@"); found {
+		return "closing_titik_serah:" + location, ""
+	}
+	switch documentKey {
+	case "dp3":
+		return "dp3", ""
+	case "rekap-harian":
+		return "daily_recap", ""
+	case "closing-kabupaten":
+		return "closing_kabupaten", ""
+	case "servis-berkala":
+		return "servis_berkala", ""
+	case "tkdn":
+		return "tkdn", ""
+	case "gas-elpiji":
+		return AggregateDocumentGasElpiji, ""
+	case "ba-pemeriksaan":
+		return "", "pemeriksaan:"
+	}
+	return "", ""
 }

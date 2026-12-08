@@ -189,7 +189,12 @@ func (h *Handler) handleBASTFullScanFile(w http.ResponseWriter, r *http.Request,
 		if !h.authorize(w, r, rc.principal, "bast.manage") {
 			return
 		}
-		if err := service.Delete(r.Context(), rc.principal, document, scheduleID, date, scope, clientMeta(r)); err != nil {
+		deleteCtx := r.Context()
+		// ?final=cancel: the final made from the scan goes with it.
+		if r.URL.Query().Get("final") == "cancel" {
+			deleteCtx = bast.WithCancelFinal(deleteCtx)
+		}
+		if err := service.Delete(deleteCtx, rc.principal, document, scheduleID, date, scope, clientMeta(r)); err != nil {
 			writeServiceError(w, err)
 			return
 		}

@@ -266,3 +266,18 @@ func TestFullScanStatusDoesNotRenderTheBAWhenTheScanMatches(t *testing.T) {
 		t.Fatalf("status=%+v renders=%d", status, renders)
 	}
 }
+
+func TestScanAggregateTypes(t *testing.T) {
+	cases := map[string][2]string{
+		"tkdn":                     {"tkdn", ""},
+		"rekap-harian":             {"daily_recap", ""},
+		"closing-titik-serah@loc1": {"closing_titik_serah:loc1", ""},
+		"ba-pemeriksaan":           {"", "pemeriksaan:"},
+		"ba-perorangan":            {"", ""},
+	}
+	for key, want := range cases {
+		if exact, prefix := scanAggregateTypes(key); exact != want[0] || prefix != want[1] {
+			t.Errorf("%s: %q %q", key, exact, prefix)
+		}
+	}
+}
