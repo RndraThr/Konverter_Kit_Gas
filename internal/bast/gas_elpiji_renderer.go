@@ -173,11 +173,11 @@ func renderGasElpijiSignatures(pdf *fpdf.Fpdf, snapshot GasElpijiSnapshot) {
 	company := textnorm.DisplayTitle(snapshot.ReceiverCompany)
 	width := minFloat(maxFloat(gasElpijiSignColumnMM, pdf.GetStringWidth(company)+2*activitySignaturePadXMM+0.5), (pageWidthMM-2*marginMM)/2)
 	usable := width - 2*activitySignaturePadXMM
-	receiver := wrapWords(pdf, strings.TrimSpace("Nama : "+textnorm.DisplayTitle(snapshot.ReceiverName)), usable)
+	receiver := wrapWords(pdf, strings.TrimSpace("Nama : "+signatoryName(snapshot.ReceiverName)), usable)
 	if company != "" {
 		receiver = append(append(receiver, ""), wrapWords(pdf, company, usable)...)
 	}
-	names := [][]string{receiver, wrapWords(pdf, strings.TrimSpace("Nama : "+textnorm.DisplayTitle(snapshot.PertaminaName)), usable)}
+	names := [][]string{receiver, wrapWords(pdf, strings.TrimSpace("Nama : "+signatoryName(snapshot.PertaminaName)), usable)}
 	lineHeight := activitySignatureLineHeight()
 	nameHeight := tightCellHeight(names) + 1
 	// Isian yang sangat panjang dapat mendorong tabel tanda tangan melewati

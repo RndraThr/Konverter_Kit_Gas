@@ -141,13 +141,13 @@ func TestRenderClosingTitikSerahPrintsTitleCaseNamesAndMachinesAsTyped(t *testin
 		t.Fatal(err)
 	}
 	content := decodedPDFStreams(t, rendered.PDF)
-	for _, want := range []string{"Kabupaten Wajo", "Sulawesi Selatan", "Lapangan Desa", "Pompa Tani", "Budi Santoso", "Andi Saputra"} {
+	for _, want := range []string{"Kabupaten Wajo", "Sulawesi Selatan", "Lapangan Desa", "Pompa Tani", "BUDI SANTOSO", "ANDI SAPUTRA"} {
 		if !strings.Contains(content, want) {
 			t.Fatalf("rendered closing titik serah is missing %q", want)
 		}
 	}
-	if strings.Contains(content, "POMPA TANI") || strings.Contains(content, "BUDI SANTOSO") {
-		t.Fatal("rendered closing titik serah should title-case names and print machine values as typed")
+	if strings.Contains(content, "POMPA TANI") || strings.Contains(content, "Budi Santoso") {
+		t.Fatal("rendered closing titik serah should print signatory names as stored and machine values as typed")
 	}
 }
 

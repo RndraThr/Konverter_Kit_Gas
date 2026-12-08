@@ -78,7 +78,7 @@ func RenderDP3(snapshot DP3Snapshot, logoBytes map[string][]byte) (RenderedAggre
 	// Tanda tangan di halaman terakhir tersendiri, paling atas, seperti
 	// Sosialisasi; kop dan keterangan dokumen tidak diulang.
 	signature := layoutSignatures(pdf, dp3LandscapeWidthMM-2*marginMM, []string{"DINAS PERTANIAN DAERAH", "PELAKSANA PEMASANGAN\nDAN PENDISTRIBUSIAN", "KONSULTAN\nPENGAWAS"}, []string{
-		textnorm.DisplayTitle(snapshot.Signatories.AgricultureOfficeName), textnorm.DisplayTitle(snapshot.Signatories.InstallerName), textnorm.DisplayTitle(snapshot.Signatories.SupervisorName),
+		signatoryName(snapshot.Signatories.AgricultureOfficeName), signatoryName(snapshot.Signatories.InstallerName), signatoryName(snapshot.Signatories.SupervisorName),
 	}, snapshot.Signatories.AgricultureOfficeNIP).withMarks(signatureDocuments["dp3"], snapshot.SignatureMarks)
 	// Tanda tangan basah: halaman pindaian menggantikan halaman tanda tangan.
 	if snapshot.Wet.Scanned {

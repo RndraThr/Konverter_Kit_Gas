@@ -50,8 +50,8 @@ func RenderDailyRecap(snapshot DailyRecapSnapshot, logoBytes map[string][]byte) 
 	signatories := snapshot.Signatories
 	inline := signatories.Inline
 	names := []string{
-		textnorm.DisplayTitle(signatories.AgricultureOfficeName), textnorm.DisplayTitle(signatories.InstallerName),
-		textnorm.DisplayTitle(signatories.SupervisorName), textnorm.DisplayTitle(signatories.PertaminaRepName),
+		signatoryName(signatories.AgricultureOfficeName), signatoryName(signatories.InstallerName),
+		signatoryName(signatories.SupervisorName), signatoryName(signatories.PertaminaRepName),
 	}
 	room := signatureRoom(inline, formalSignatureLayout(pdf, closingSignatureHeaders, names, signatories.AgricultureOfficeNIP).height())
 	// Cetak halaman tanda tangan saja: isi dokumen dilewati (kecuali tanda

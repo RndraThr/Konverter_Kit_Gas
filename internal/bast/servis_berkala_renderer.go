@@ -132,14 +132,14 @@ func renderServisSignatures(pdf *fpdf.Fpdf, snapshot ServisBerkalaSnapshot) {
 		splitCellLines(pdf, "DINAS YANG MEMBIDANGI\nPERTANIAN DAERAH", usable),
 	}
 	pdf.SetFont(activityFont, "", activitySignaturePt)
-	installer := wrapWords(pdf, strings.TrimSpace("Nama : "+textnorm.DisplayTitle(snapshot.Signatories.InstallerName)), usable)
+	installer := wrapWords(pdf, strings.TrimSpace("Nama : "+signatoryName(snapshot.Signatories.InstallerName)), usable)
 	// Baris nama perusahaan pelaksana (di bawah nama) ditulis rata tengah seperti
 	// referensi; baris sebelum indeks ini rata kiri.
 	centerFrom := []int{len(installer), -1}
 	if company != "" {
 		installer = append(installer, wrapWords(pdf, company, usable)...)
 	}
-	dinas := append(wrapWords(pdf, strings.TrimSpace("Nama : "+textnorm.DisplayTitle(snapshot.Signatories.AgricultureOfficeName)), usable), strings.TrimSpace("NIP : "+snapshot.Signatories.AgricultureOfficeNIP))
+	dinas := append(wrapWords(pdf, strings.TrimSpace("Nama : "+signatoryName(snapshot.Signatories.AgricultureOfficeName)), usable), strings.TrimSpace("NIP : "+snapshot.Signatories.AgricultureOfficeNIP))
 	names := [][]string{installer, dinas}
 
 	headHeight, nameHeight := tightCellHeight(headers), tightCellHeight(names)
