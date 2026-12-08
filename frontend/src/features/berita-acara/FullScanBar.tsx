@@ -125,7 +125,7 @@ export function FullScanCard({ scheduleID, document, date, label }: Props) {
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div className="min-w-0">
             <CardTitle className="flex items-center gap-2 text-base"><ScanLine className="size-4 text-primary" aria-hidden="true" />Pindai lengkap</CardTitle>
-            <p className="mt-1 text-sm text-muted-foreground">Untuk BA yang ditandatangani dan diparaf di kertas: cetak, lalu pindai semua {pages > 0 ? `${pages} ` : ''}halamannya atau unggah PDF-nya (hingga 500 MB, tanpa dikompres). Pindaian menjadi PDF final {label}.</p>
+            <p className="mt-1 text-sm text-muted-foreground">Untuk BA yang ditandatangani dan diparaf di kertas: cetak, lalu pindai semua {pages > 0 ? `${pages} ` : ''}halamannya atau unggah PDF-nya (hingga 500 MB, tanpa dikompres). Setelah pindaian selesai diproses, {label} otomatis difinalisasi dengan pindaian itu.</p>
           </div>
           <div className="flex flex-wrap items-center gap-2">
               <Button variant="outline" disabled={printing} onClick={() => void openPDF('print')}><Printer aria-hidden="true" />{printing ? 'Menyiapkan...' : 'Cetak untuk TTD basah'}</Button>

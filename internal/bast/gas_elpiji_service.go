@@ -254,6 +254,21 @@ func (s *GasElpijiService) MergedDocuments(ctx context.Context, scheduleID strin
 	return s.repository.ListAggregates(ctx, ctxData.ScheduleID, AggregateDocumentGasElpijiMerged, ctxData.StartDate, scope)
 }
 
+// FinalizeDraft finalizes a date from its saved draft: used once the signed
+// scan of that date is stored (uploading is finalizing).
+func (s *GasElpijiService) FinalizeDraft(ctx context.Context, actor auth.Principal, scheduleID, date string, scope auth.RegencyScope, meta auth.ClientMeta) (AggregateDocument, error) {
+	drafts, err := s.repository.ListGasElpijiDrafts(ctx, strings.TrimSpace(scheduleID))
+	if err != nil {
+		return AggregateDocument{}, err
+	}
+	for _, draft := range drafts {
+		if draft.DocumentDate == date {
+			return s.Finalize(ctx, actor, draft, scope, meta)
+		}
+	}
+	return AggregateDocument{}, ErrNotFound
+}
+
 // Cancel membatalkan penerimaan yang salah input; berkasnya dihapus dari
 // penyimpanan dan penerimaan itu tidak lagi ikut digabung.
 func (s *GasElpijiService) Cancel(ctx context.Context, actor auth.Principal, id string, scope auth.RegencyScope, meta auth.ClientMeta) error {

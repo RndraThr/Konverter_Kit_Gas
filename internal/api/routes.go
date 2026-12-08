@@ -631,6 +631,10 @@ func writeServiceError(w http.ResponseWriter, err error) {
 		writeError(w, http.StatusBadRequest, "signatory_image_invalid", "Gambar harus PNG dengan ukuran maksimal 2 MB")
 	case errors.Is(err, bast.ErrWetScanInvalid):
 		writeError(w, http.StatusBadRequest, "wet_scan_invalid", "Berkas pindaian harus gambar (PNG/JPG) atau PDF dengan ukuran maksimal 8 MB")
+	case errors.Is(err, bast.ErrScanProcessing):
+		writeError(w, http.StatusConflict, "scan_processing", "Pindaian sedang diproses. BA otomatis final setelah selesai, tidak perlu finalisasi lagi.")
+	case errors.Is(err, bast.ErrSignedScanRequired):
+		writeError(w, http.StatusConflict, "signed_scan_required", "Unggah BA bertanda tangan dulu sebelum finalisasi")
 	case errors.Is(err, bast.ErrFullScanRequired):
 		writeError(w, http.StatusConflict, "full_scan_required", "Pindaian BA lengkap dibuat untuk isi lama. Pindai ulang BA terbaru, atau hapus pindaian agar BA dibuat sistem.")
 	case errors.Is(err, bast.ErrFullScanInvalid):

@@ -12,6 +12,7 @@ import { useCan } from '@/lib/permissions';
 import type { ProgramType } from '../programs/types';
 import { PdfPreview } from './PdfPreview';
 import { SignatureSettingsPanel } from './SignatureSettingsPanel';
+import { CancelFinalButton } from './CancelFinalButton';
 import { FullScanCard } from './FullScanBar';
 import { useWetSignatureBlocked, WetSignatureHint } from './WetSignatureBar';
 import { incompletePreviewNote, previewBlockingStatus } from './previewStatus';
@@ -133,7 +134,7 @@ export function DP3Panel({ scheduleID, regencyName, programType }: Props) {
 
             {activeDoc && <div className="grid gap-3 rounded-lg border p-4 sm:grid-cols-[1fr_auto] sm:items-center">
               <div><div className="flex items-center gap-2"><FileCheck2 className="size-4 text-emerald-600" /><strong className="text-sm">{activeDoc.filename}</strong></div><p className="mt-1 text-xs text-muted-foreground">Versi {activeDoc.version} · {activeDoc.page_count} halaman · {activeDoc.recipient_count} penerima</p></div>
-              <Button nativeButton={false} render={<a href={`/api/v1/bast/dp3/documents/${activeDoc.id}/content`} />} variant="outline"><Download />Unduh PDF</Button>
+              <div className="flex flex-wrap gap-2"><Button nativeButton={false} render={<a href={`/api/v1/bast/dp3/documents/${activeDoc.id}/content`} />} variant="outline"><Download />Unduh PDF</Button><CancelFinalButton id={activeDoc.id} label="DP3" /></div>
             </div>}
 
             {historicalDocs.length > 0 && <div className="grid gap-2 rounded-lg border p-3">
