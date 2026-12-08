@@ -383,6 +383,10 @@ type activitySignatureLayout struct {
 	// nipPt adalah ukuran huruf baris NIP (baris terakhir kolom Dinas); sama
 	// dengan nama kecuali NIP luar biasa panjang sehingga perlu diperkecil.
 	nipPt float64
+	// namePt adalah ukuran huruf nama: diperkecil (sampai signatureNameMinPt)
+	// bila nama yang dicetak apa adanya, sering huruf kapital, butuh lebih
+	// banyak baris daripada versi huruf judulnya.
+	namePt float64
 	// roles dan marks: pihak per kolom dan tanda tangan digital/stempel yang
 	// dicetak di ruang tanda tangannya.
 	roles []string
@@ -404,7 +408,7 @@ func layoutActivitySignatures(pdf *fpdf.Fpdf, signatories closingSignatories, he
 }
 
 func closingSignatureNames(signatories closingSignatories) []string {
-	return []string{textnorm.DisplayTitle(signatories.AgricultureOfficeName), textnorm.DisplayTitle(signatories.InstallerName), textnorm.DisplayTitle(signatories.SupervisorName), textnorm.DisplayTitle(signatories.PertaminaRepName)}
+	return []string{signatoryName(signatories.AgricultureOfficeName), signatoryName(signatories.InstallerName), signatoryName(signatories.SupervisorName), signatoryName(signatories.PertaminaRepName)}
 }
 
 // layoutSignatures menyusun kolom tanda tangan sama lebar sepanjang
@@ -415,11 +419,35 @@ func layoutSignatures(pdf *fpdf.Fpdf, tableWidth float64, headers, names []strin
 	column := tableWidth / float64(len(headers))
 	usable := column - 2*activitySignaturePadXMM
 	nip := strings.TrimSpace("NIP : " + strings.TrimSpace(agricultureNIP))
-	layout := activitySignatureLayout{nipPt: fitFontSize(pdf, nip, usable, activitySignatureNamePt, 7)}
+	// Names are printed as typed (signatoryName); long capitalized names are
+	// set a little smaller so they keep to two lines and the table keeps its
+	// height (an inline TKDN stays on one page).
+	// The lines each name took in title case (as printed before) are the
+	// limit, so the table is never taller than it was.
+	pdf.SetFont(activityFont, "", activitySignatureNamePt)
+	limits := make([]int, len(headers))
+	for i := range headers {
+		limits[i] = len(wrapWords(pdf, strings.TrimSpace("Nama : "+textnorm.DisplayTitle(names[i])), usable))
+	}
+	namePt := activitySignatureNamePt
+	for ; namePt > signatureNameMinPt; namePt -= 0.5 {
+		pdf.SetFont(activityFont, "", namePt)
+		fits := true
+		for i := range headers {
+			if len(wrapWords(pdf, strings.TrimSpace("Nama : "+strings.TrimSpace(names[i])), usable)) > limits[i] {
+				fits = false
+				break
+			}
+		}
+		if fits {
+			break
+		}
+	}
+	layout := activitySignatureLayout{nipPt: fitFontSize(pdf, nip, usable, activitySignatureNamePt, 7), namePt: namePt}
 	for i := range headers {
 		layout.widths = append(layout.widths, column)
 		layout.headers = append(layout.headers, splitCellLines(pdf, headers[i], usable))
-		pdf.SetFont(activityFont, "", activitySignatureNamePt)
+		pdf.SetFont(activityFont, "", namePt)
 		lines := wrapWords(pdf, strings.TrimSpace("Nama : "+strings.TrimSpace(names[i])), usable)
 		if i == 0 {
 			lines = append(lines, nip)
@@ -427,6 +455,18 @@ func layoutSignatures(pdf *fpdf.Fpdf, tableWidth float64, headers, names []strin
 		layout.names = append(layout.names, lines)
 	}
 	return layout
+}
+
+// signatureNameMinPt is the smallest size a long name is set in.
+const signatureNameMinPt = 7.0
+
+// nameSize is the size of the names (the full size for a layout made
+// without layoutSignatures).
+func (layout activitySignatureLayout) nameSize() float64 {
+	if layout.namePt > 0 {
+		return layout.namePt
+	}
+	return activitySignatureNamePt
 }
 
 // fitFontSize mengembalikan ukuran terbesar (dari maxPt turun 0,5 pt, minimal
@@ -514,7 +554,7 @@ func tightCellHeightAt(columns [][]string, lineHeight float64) float64 {
 }
 
 func (layout activitySignatureLayout) height() float64 {
-	return tightCellHeight(layout.headers) + activitySignatureSpace + tightCellHeightAt(layout.names, signatureLineHeight(activitySignatureNamePt))
+	return tightCellHeight(layout.headers) + activitySignatureSpace + tightCellHeightAt(layout.names, signatureLineHeight(layout.nameSize()))
 }
 
 func renderActivitySignatures(pdf *fpdf.Fpdf, layout activitySignatureLayout) {
@@ -528,7 +568,7 @@ func renderActivitySignatures(pdf *fpdf.Fpdf, layout activitySignatureLayout) {
 // renderSignaturesAt menggambar tabel tanda tangan mulai dari tepi kiri left
 // pada posisi Y saat ini.
 func renderSignaturesAt(pdf *fpdf.Fpdf, layout activitySignatureLayout, left float64) {
-	nameLine := signatureLineHeight(activitySignatureNamePt)
+	nameLine := signatureLineHeight(layout.nameSize())
 	headHeight, nameHeight := tightCellHeight(layout.headers), tightCellHeightAt(layout.names, nameLine)
 	lineHeight := activitySignatureLineHeight()
 
@@ -548,7 +588,7 @@ func renderSignaturesAt(pdf *fpdf.Fpdf, layout activitySignatureLayout, left flo
 		nameTop := y + headHeight + activitySignatureSpace
 		pdf.Rect(x, nameTop, width, nameHeight, "")
 		for j, text := range layout.names[i] {
-			size := activitySignatureNamePt
+			size := layout.nameSize()
 			if i == 0 && j == len(layout.names[i])-1 {
 				size = layout.nipPt
 			}

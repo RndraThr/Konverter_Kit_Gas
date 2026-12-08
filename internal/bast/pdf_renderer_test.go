@@ -111,12 +111,12 @@ func TestRenderPetaniBundlePrintsTitleCaseNamesAndItemsAsTyped(t *testing.T) {
 		t.Fatal(err)
 	}
 	content := decodedPDFStreams(t, result.PDF)
-	for _, want := range []string{"Nama Lama", "Jalan Melati", "Pompa Tani", "Tabung Lama", "Buah", "Andi Saputra"} {
+	for _, want := range []string{"Nama Lama", "Jalan Melati", "Pompa Tani", "Tabung Lama", "Buah", "ANDI SAPUTRA"} {
 		if !strings.Contains(content, want) {
 			t.Fatalf("rendered PDF is missing %q", want)
 		}
 	}
-	for _, unwanted := range []string{"NAMA LAMA", "JALAN MELATI", "POMPA TANI", "TABUNG LAMA", "ANDI SAPUTRA"} {
+	for _, unwanted := range []string{"NAMA LAMA", "JALAN MELATI", "POMPA TANI", "TABUNG LAMA", "Andi Saputra"} {
 		if strings.Contains(content, unwanted) {
 			t.Fatalf("rendered PDF should title-case names and print items as typed, found %q", unwanted)
 		}

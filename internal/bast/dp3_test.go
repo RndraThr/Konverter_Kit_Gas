@@ -150,7 +150,7 @@ func TestRenderDP3PrintsTitleCaseNamesAndMachinesAsTyped(t *testing.T) {
 		t.Fatal(err)
 	}
 	content := decodedPDFStreams(t, rendered.PDF)
-	for _, want := range []string{"Kabupaten Wajo", "Lapangan Desa", "Konsultan Jaya", "Siti Aminah", "Jalan Sawah", "Desa Baru", "Pompa Tani", "Budi Santoso", "Andi Saputra"} {
+	for _, want := range []string{"Kabupaten Wajo", "Lapangan Desa", "Konsultan Jaya", "Siti Aminah", "Jalan Sawah", "Desa Baru", "Pompa Tani", "BUDI SANTOSO", "ANDI SAPUTRA"} {
 		if !strings.Contains(content, want) {
 			t.Fatalf("rendered DP3 is missing %q", want)
 		}

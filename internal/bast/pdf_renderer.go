@@ -526,7 +526,7 @@ func renderDeclarationAndSignatures(pdf *fpdf.Fpdf, signatures SignatureSnapshot
 	drawSignature(pdf, marginMM, signatureTop, widths[0], signatureBoxMM, signatures.ReceiverSignatureKey)
 	drawSignatoryMarkScaled(pdf, SignatoryInstaller, signatures.Marks[SignatoryInstaller], marginMM+widths[0], signatureTop, widths[1], signatureBoxMM, peroranganMarkScale)
 	drawSignatoryMarkScaled(pdf, SignatorySupervisor, signatures.Marks[SignatorySupervisor], marginMM+widths[0]+widths[1], signatureTop, widths[2], signatureBoxMM, peroranganMarkScale)
-	renderFixedRow(pdf, widths, []string{textnorm.DisplayTitle(signatures.ReceiverName), textnorm.DisplayTitle(signatures.ExecutorName), textnorm.DisplayTitle(signatures.SupervisorName)}, nil, signatureNameMM, true)
+	renderFixedRow(pdf, widths, []string{textnorm.DisplayTitle(signatures.ReceiverName), signatoryName(signatures.ExecutorName), signatoryName(signatures.SupervisorName)}, nil, signatureNameMM, true)
 }
 
 // formatIndonesianDate mencetak "Selasa, 10 Desember 2024" (huruf judul, KBBI).

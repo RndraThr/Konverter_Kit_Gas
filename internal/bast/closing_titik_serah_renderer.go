@@ -79,7 +79,7 @@ func RenderClosingTitikSerah(snapshot ClosingTitikSerahSnapshot, logoBytes map[s
 }
 
 func closingSignatoryNames(signatories closingSignatories) []string {
-	return []string{textnorm.DisplayTitle(signatories.AgricultureOfficeName), textnorm.DisplayTitle(signatories.InstallerName), textnorm.DisplayTitle(signatories.SupervisorName), textnorm.DisplayTitle(signatories.PertaminaRepName)}
+	return []string{signatoryName(signatories.AgricultureOfficeName), signatoryName(signatories.InstallerName), signatoryName(signatories.SupervisorName), signatoryName(signatories.PertaminaRepName)}
 }
 
 // closingNarrative menyusun paragraf pembuka Closing sesuai EYD: huruf
