@@ -68,6 +68,43 @@ describe('resizeImage', () => {
   })
 })
 
+describe('resizeImage on a blank draw (Safari on iPhone)', () => {
+  function mockBlankCanvas(blankDraws: number) {
+    let draws = 0
+    const drawImage = vi.fn(() => { draws += 1 })
+    const getImageData = vi.fn(() => ({ data: draws <= blankDraws ? [0, 0, 0, 255] : [120, 110, 100, 255] }))
+    vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue({ drawImage, getImageData } as unknown as CanvasRenderingContext2D)
+    const toBlob = vi.spyOn(HTMLCanvasElement.prototype, 'toBlob').mockImplementation((cb: BlobCallback, type?: string) => cb(new Blob(['ok'], { type: type ?? 'image/png' })))
+    return { drawImage, toBlob }
+  }
+
+  function mockImageElement(width: number, height: number) {
+    Object.defineProperty(HTMLImageElement.prototype, 'decode', { configurable: true, value: vi.fn().mockResolvedValue(undefined) })
+    vi.spyOn(HTMLImageElement.prototype, 'naturalWidth', 'get').mockReturnValue(width)
+    vi.spyOn(HTMLImageElement.prototype, 'naturalHeight', 'get').mockReturnValue(height)
+    vi.stubGlobal('URL', { ...URL, createObjectURL: vi.fn(() => 'blob:x'), revokeObjectURL: vi.fn() })
+  }
+
+  it('draws again from an <img> when the bitmap came out black', async () => {
+    const { drawImage, toBlob } = mockBlankCanvas(1)
+    mockBitmap(4000, 3000)
+    mockImageElement(4000, 3000)
+    const file = await resizeImage(new Blob(['a'], { type: 'image/jpeg' }), 'standar')
+    expect(drawImage).toHaveBeenCalledTimes(2)
+    expect(toBlob).toHaveBeenCalledTimes(1)
+    expect(await file.text()).toBe('ok')
+  })
+
+  it('keeps the original JPEG rather than a black one', async () => {
+    const { toBlob } = mockBlankCanvas(2)
+    mockBitmap(4000, 3000)
+    mockImageElement(4000, 3000)
+    const file = await resizeImage(new Blob(['asli'], { type: 'image/jpeg' }), 'standar')
+    expect(toBlob).not.toHaveBeenCalled()
+    expect(await file.text()).toBe('asli')
+  })
+})
+
 describe('downscaleLogo', () => {
   it('caps the longest side at 512 and returns a PNG data URL', async () => {
     const { sizes } = mockCanvas()
