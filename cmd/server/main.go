@@ -9,6 +9,7 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
+	"strings"
 	"syscall"
 	"time"
 
@@ -210,6 +211,33 @@ func run(ctx context.Context, cfg config.Config) error {
 		"gas-elpiji":          {Preview: bastGasElpijiService.SignaturePreview, Code: bast.WetPageCode(bast.PreviewFunc(bastGasElpijiService.SignaturePreview))},
 		"ba-pemeriksaan":      {Preview: bastPemeriksaanService.SignaturePreview, Code: bast.WetPageCode(bast.PreviewFunc(bastPemeriksaanService.SignaturePreview))},
 	}
+	// A BA is final only with its signed scan (stamps are always wet).
+	bast.RequireSignedScan = true
+	// Uploading the signed scan is finalizing: the worker finalizes each date
+	// once its scan is stored (user, 2026-12-08).
+	fullScanWorker.SetFinalizer(func(ctx context.Context, actor auth.Principal, scheduleID, documentKey, date string) error {
+		scope := auth.RegencyScope{Unrestricted: true}
+		meta := auth.ClientMeta{UserAgent: "pindaian-otomatis"}
+		base, location, _ := strings.Cut(documentKey, "@")
+		var err error
+		switch base {
+		case "dp3":
+			_, err = bastDP3Service.Finalize(ctx, actor, scheduleID, date, scope, meta)
+		case "rekap-harian":
+			_, err = bastDailyRecapService.Finalize(ctx, actor, scheduleID, date, scope, meta)
+		case "closing-titik-serah":
+			_, err = bastClosingService.Finalize(bast.WithHandoverLocation(ctx, location), actor, scheduleID, date, scope, meta)
+		case "closing-kabupaten":
+			_, err = bastClosingKabupatenService.Finalize(ctx, actor, scheduleID, date, scope, meta)
+		case "servis-berkala":
+			_, err = bastServisBerkalaService.Finalize(ctx, actor, scheduleID, date, scope, meta)
+		case "tkdn":
+			_, err = bastTKDNService.Finalize(ctx, actor, scheduleID, date, scope, meta)
+		case "gas-elpiji":
+			_, err = bastGasElpijiService.FinalizeDraft(ctx, actor, scheduleID, date, scope, meta)
+		}
+		return err
+	})
 	go bast.NewStaleChecker(bastRepository, fullScanDocuments).Run(ctx, 2*time.Minute)
 	apiHandler := apihttp.NewHandler(apihttp.Dependencies{
 		Auth:                  authService,

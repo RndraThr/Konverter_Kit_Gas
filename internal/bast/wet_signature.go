@@ -61,6 +61,8 @@ type WetSignature struct {
 	// isi saat ini (kosong bila belum diunggah atau isinya berubah).
 	Full    bool   `json:"full,omitempty"`
 	FullPDF []byte `json:"-"`
+	// Processing: no scan stored yet, but one is being processed.
+	Processing bool `json:"-"`
 }
 
 // wetPageRequest menandai permintaan "cetak halaman tanda tangan": Preview BA

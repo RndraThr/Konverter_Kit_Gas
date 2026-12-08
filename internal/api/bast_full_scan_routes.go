@@ -23,6 +23,7 @@ type BASTFullScanService interface {
 	Page(context.Context, string, string, string, int, auth.RegencyScope) ([]byte, error)
 	Preview(context.Context, string, string, string, auth.RegencyScope) (bast.ScanPreview, error)
 	Thumb(context.Context, string, string, string, int, auth.RegencyScope) ([]byte, error)
+	CancelFinal(context.Context, auth.Principal, string, auth.RegencyScope, auth.ClientMeta) error
 }
 
 // handleBASTFullScan melayani /api/v1/bast/full-scan
@@ -37,7 +38,8 @@ type BASTFullScanService interface {
 //	PUT  scan    unggah multipart: "file" (PDF) atau beberapa "page" (JPG/PNG,
 //	             dijilid jadi satu PDF) (bast.manage); date=all untuk satu PDF
 //	             berisi semua tanggal (BA Perorangan). Dipecah di latar belakang.
-//	DELETE scan  hapus pindaian (bast.manage)
+//	DELETE scan  hapus pindaian (bast.manage); &final=cancel ikut membatalkan final
+//	DELETE final ?id= batalkan BA final mana pun dan pindaian tanggalnya (bast.manage)
 func (h *Handler) handleBASTFullScan(w http.ResponseWriter, r *http.Request, rc requestContext, suffix string) {
 	service := h.deps.BASTFullScan
 	if service == nil {
@@ -51,6 +53,19 @@ func (h *Handler) handleBASTFullScan(w http.ResponseWriter, r *http.Request, rc 
 	query := r.URL.Query()
 	scheduleID, document, date := strings.TrimSpace(query.Get("schedule_id")), strings.TrimSpace(query.Get("document")), strings.TrimSpace(query.Get("date"))
 	switch suffix {
+	case "final":
+		if r.Method != http.MethodDelete {
+			methodNotAllowed(w, http.MethodDelete)
+			return
+		}
+		if !h.authorize(w, r, rc.principal, "bast.manage") {
+			return
+		}
+		if err := service.CancelFinal(r.Context(), rc.principal, strings.TrimSpace(query.Get("id")), scope, clientMeta(r)); err != nil {
+			writeServiceError(w, err)
+			return
+		}
+		writeData(w, http.StatusOK, map[string]bool{"cancelled": true})
 	case "":
 		if r.Method != http.MethodGet {
 			methodNotAllowed(w, http.MethodGet)

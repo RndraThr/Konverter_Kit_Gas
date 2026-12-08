@@ -381,6 +381,17 @@ type FullScanWorker struct {
 	// indexer memetakan halaman satu tanggal ke penerimanya (BA Perorangan),
 	// dijalankan sekali setelah tanggal itu tersimpan.
 	indexer func(ctx context.Context, scheduleID, documentKey, date string) error
+	// finalizer finalizes the BA of a date as soon as its signed scan is
+	// stored: uploading is finalizing (user, 2026-12-08).
+	finalizer ScanFinalizer
+}
+
+// ScanFinalizer finalizes the BA of one date with the scan just stored.
+type ScanFinalizer func(ctx context.Context, actor auth.Principal, scheduleID, documentKey, date string) error
+
+// SetFinalizer: finalize each date once its scan is stored.
+func (w *FullScanWorker) SetFinalizer(finalizer ScanFinalizer) {
+	w.finalizer = finalizer
 }
 
 // SetIndexer: pemetaan halaman ke penerima setelah pindaian tersimpan.
@@ -511,12 +522,25 @@ func (w *FullScanWorker) process(ctx context.Context, job *fullScanJob) error {
 		offset += count
 		w.repository.progressFullScanJob(ctx, job.ID, done)
 		w.index(ctx, job.ScheduleID, job.DocumentKey, date)
+		w.finalize(ctx, job, date)
 	}
 	// Unggahan beberapa tanggal sudah tersimpan per tanggal.
 	if len(job.Dates) > 1 {
 		w.repository.deleteStored(ctx, []string{job.SourceKey})
 	}
 	return nil
+}
+
+// finalize runs the finalizer for a date; a failure only logs, the BA can
+// still be finalized by hand.
+func (w *FullScanWorker) finalize(ctx context.Context, job *fullScanJob, date string) {
+	if w.finalizer == nil {
+		return
+	}
+	actor := auth.Principal{UserID: job.UploadedBy}
+	if err := w.finalizer(ctx, actor, job.ScheduleID, job.DocumentKey, date); err != nil {
+		log.Printf("full_scan_finalize schedule=%s document=%s date=%s err=%v", job.ScheduleID, job.DocumentKey, date, err)
+	}
 }
 
 // index memetakan halaman satu tanggal ke penerima, sekali saja: gagal atau

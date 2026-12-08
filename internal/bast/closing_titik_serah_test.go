@@ -170,3 +170,14 @@ func segmentsText(segments []textSegment) string {
 	}
 	return b.String()
 }
+
+func TestClosingNumberStaysAtVersionTwo(t *testing.T) {
+	ctx := DP3Context{RegencyCode: "GRB"}
+	rows := []ClosingRow{{Count: 160}}
+	if got := buildClosingTitikSerahSnapshot(ctx, ScheduleSettings{}, nil, "2026-12-03", 2, rows).DocumentNumber; got != "001/160/GRB/KKT/CTS/XII/2026" {
+		t.Fatalf("titik serah v2 number %q", got)
+	}
+	if got := buildClosingKabupatenSnapshot(ctx, ScheduleSettings{}, nil, "2026-12-03", 3, []ClosingKabupatenRow{{Count: 160}}).DocumentNumber; got != "001/160/GRB/KKT/CK/XII/2026" {
+		t.Fatalf("kabupaten v3 number %q", got)
+	}
+}

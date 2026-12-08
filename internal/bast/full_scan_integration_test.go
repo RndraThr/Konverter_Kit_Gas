@@ -2,6 +2,7 @@ package bast
 
 import (
 	"context"
+	"errors"
 	"testing"
 
 	"konkit/internal/auth"
@@ -170,5 +171,42 @@ func TestIntegrationDeleteFullScanCancelsItsFinal(t *testing.T) {
 	// Only the TKDN of that date goes back to not final.
 	if status(tkdn) != "superseded" || status(dp3) != "active" {
 		t.Fatalf("tkdn=%s dp3=%s", status(tkdn), status(dp3))
+	}
+}
+
+func TestIntegrationCancelFinalDeletesItsScan(t *testing.T) {
+	pool := bastIntegrationPool(t)
+	ctx := context.Background()
+	repository := NewRepository(pool)
+	var scheduleID string
+	if err := pool.QueryRow(ctx, `SELECT id::text FROM program_schedules ORDER BY created_at LIMIT 1`).Scan(&scheduleID); err != nil {
+		t.Fatal(err)
+	}
+	date := "2026-10-09"
+	scope := auth.RegencyScope{Unrestricted: true}
+	meta := auth.ClientMeta{UserAgent: "full-scan-integration-test"}
+	t.Cleanup(func() {
+		_, _ = pool.Exec(context.Background(), `DELETE FROM bast_full_scans WHERE schedule_id=$1`, scheduleID)
+		_, _ = pool.Exec(context.Background(), `DELETE FROM bast_aggregate_documents WHERE schedule_id=$1 AND document_date=$2::date`, scheduleID, date)
+	})
+	var id string
+	if err := pool.QueryRow(ctx, `INSERT INTO bast_aggregate_documents (schedule_id, program_id, regency_id, document_type, document_date, filename, recipient_count, page_count, version, status, checksum, snapshot_json)
+		SELECT ps.id, ps.program_id, ps.regency_id, 'closing_kabupaten', $2::date, 'x.pdf', 1, 1, 1, 'active', repeat('a', 64), '{}'::jsonb FROM program_schedules ps WHERE ps.id::text=$1 RETURNING id::text`, scheduleID, date).Scan(&id); err != nil {
+		t.Fatal(err)
+	}
+	if err := repository.PutFullScan(ctx, auth.Principal{}, scheduleID, "closing-kabupaten", date, "CODE1234", 2, []byte("%PDF-1.4 scan"), scope, meta); err != nil {
+		t.Fatal(err)
+	}
+	if err := repository.CancelFinal(ctx, auth.Principal{}, id, scope, meta); err != nil {
+		t.Fatal(err)
+	}
+	var status string
+	_ = pool.QueryRow(ctx, `SELECT status FROM bast_aggregate_documents WHERE id::text=$1`, id).Scan(&status)
+	if exists, _, _, _ := repository.ResolveFullScan(ctx, scheduleID, "closing-kabupaten", date); status != "superseded" || exists {
+		t.Fatalf("status=%s scan still there=%v", status, exists)
+	}
+	// Cancelled once: a second cancel finds nothing.
+	if err := repository.CancelFinal(ctx, auth.Principal{}, id, scope, meta); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("second cancel err=%v", err)
 	}
 }

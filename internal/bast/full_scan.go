@@ -46,6 +46,11 @@ var (
 	// ErrFullScanRequired: pindaian lengkap BA ini dibuat untuk isi lama;
 	// perlu dipindai ulang atau dihapus sebelum finalisasi.
 	ErrFullScanRequired = errors.New("full document scan does not match the document")
+	// ErrSignedScanRequired: a BA is final only with its signed scan.
+	ErrSignedScanRequired = errors.New("upload the signed scan before finalizing")
+	// ErrScanProcessing: the scan is uploaded but not stored yet; the BA is
+	// finalized by itself once it is.
+	ErrScanProcessing = errors.New("signed scan is still being processed")
 	// ErrFullScanInvalid: berkas bukan PDF yang dapat dibaca atau terlalu besar.
 	ErrFullScanInvalid = errors.New("full document scan must be a readable PDF up to 500 MB")
 )
@@ -90,6 +95,22 @@ func fullScanPreview(wet WetSignature, pdf []byte, pages int) ([]byte, int) {
 	return wet.FullPDF, pages
 }
 
+// RequireSignedScan makes finalizing a BA without its signed scan fail. On in
+// the server (cmd/server); tests that finalize system BA leave it off.
+var RequireSignedScan = false
+
+type scanJobChecker interface {
+	ScanJobPending(ctx context.Context, scheduleID, documentKey, date string) bool
+}
+
+// ScanJobPending: an uploaded scan of the date is still waiting or being
+// processed.
+func (r *Repository) ScanJobPending(ctx context.Context, scheduleID, documentKey, date string) bool {
+	var pending bool
+	_ = r.pool.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM bast_full_scan_jobs WHERE schedule_id::text=$1 AND document_key=$2 AND $3::date = ANY(dates) AND status IN ('pending','processing'))`, scheduleID, documentKey, date).Scan(&pending)
+	return pending
+}
+
 type fullScanLoader interface {
 	ResolveFullScan(ctx context.Context, scheduleID, documentKey, date string) (exists bool, pdf []byte, code string, err error)
 }
@@ -104,8 +125,14 @@ func loadFullScan(ctx context.Context, repository any, scheduleID, documentKey, 
 		return WetSignature{}, false, nil
 	}
 	exists, pdf, scanCode, err := loader.ResolveFullScan(ctx, scheduleID, documentKey, date)
-	if err != nil || !exists {
+	if err != nil {
 		return WetSignature{}, false, err
+	}
+	if !exists {
+		if pending, ok := repository.(scanJobChecker); ok && pending.ScanJobPending(ctx, scheduleID, documentKey, date) {
+			return WetSignature{Processing: true}, false, nil
+		}
+		return WetSignature{}, false, nil
 	}
 	wet := WetSignature{Full: true, Code: code}
 	if len(pdf) > 0 && scanCode == code && !systemRender(ctx) {
@@ -118,6 +145,14 @@ func loadFullScan(ctx context.Context, repository any, scheduleID, documentKey, 
 // pindai lengkap aktif (wajib ada), selain itu PDF buatan sistem.
 func fullScanFinalPDF(wet WetSignature, rendered []byte) ([]byte, error) {
 	if !wet.Full {
+		// Stamps are always wet: the signed scan is the final, also in digital
+		// mode, on the app (any version) and the website (user, 2026-12-08).
+		if wet.Processing {
+			return nil, ErrScanProcessing
+		}
+		if RequireSignedScan {
+			return nil, ErrSignedScanRequired
+		}
 		return rendered, nil
 	}
 	if len(wet.FullPDF) == 0 {
@@ -659,4 +694,80 @@ func scanAggregateTypes(documentKey string) (exact, prefix string) {
 		return "", "pemeriksaan:"
 	}
 	return "", ""
+}
+
+// scanKeyOfAggregate is the full-scan key of a final's BA; empty for finals
+// whose scan is shared or kept apart (Pemeriksaan forms, merged Gas LPG).
+func scanKeyOfAggregate(documentType string) string {
+	if location, found := strings.CutPrefix(documentType, "closing_titik_serah:"); found {
+		return "closing-titik-serah@" + location
+	}
+	switch documentType {
+	case "dp3":
+		return "dp3"
+	case "daily_recap":
+		return "rekap-harian"
+	case "closing_kabupaten":
+		return "closing-kabupaten"
+	case "servis_berkala":
+		return "servis-berkala"
+	case "tkdn":
+		return "tkdn"
+	case AggregateDocumentGasElpiji:
+		return "gas-elpiji"
+	}
+	return ""
+}
+
+// CancelFinal cancels a final BA (status superseded, kept in the history) and
+// deletes the signed scan of its date, so the BA can be uploaded again. Any
+// coordinator may do it (bast.manage, user 2026-12-08).
+func (r *Repository) CancelFinal(ctx context.Context, actor auth.Principal, id string, scope auth.RegencyScope, meta auth.ClientMeta) error {
+	tx, err := r.pool.Begin(ctx)
+	if err != nil {
+		return fmt.Errorf("begin cancel final: %w", err)
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+	var scheduleID, documentType, date string
+	err = tx.QueryRow(ctx, `UPDATE bast_aggregate_documents d SET status='superseded', updated_at=now()
+		FROM program_schedules ps
+		WHERE ps.id=d.schedule_id AND d.id::text=$1 AND d.status IN ('active','stale') AND d.document_type <> $2
+		AND ($3 OR ps.regency_id::text=ANY($4))
+		RETURNING d.schedule_id::text, d.document_type, d.document_date::text`, strings.TrimSpace(id), AggregateDocumentGasElpijiMerged, scope.Unrestricted, scope.RegencyIDs).Scan(&scheduleID, &documentType, &date)
+	if err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return ErrNotFound
+		}
+		return fmt.Errorf("cancel final: %w", err)
+	}
+	var stored []string
+	if key := scanKeyOfAggregate(documentType); key != "" {
+		if stored, err = storedScanKeys(ctx, tx, scheduleID, key, date); err != nil {
+			return err
+		}
+		if _, err := tx.Exec(ctx, `DELETE FROM bast_full_scans WHERE schedule_id::text=$1 AND document_key=$2 AND document_date=$3::date`, scheduleID, key, date); err != nil {
+			return fmt.Errorf("delete scan of cancelled final: %w", err)
+		}
+	}
+	if err := audit.Record(ctx, tx, audit.Event{ActorUserID: actor.UserID, Action: "bast.final_cancelled", ResourceType: "bast_aggregate_document", ResourceID: strings.TrimSpace(id), Metadata: map[string]any{"schedule_id": scheduleID, "document_type": documentType, "document_date": date}, IPAddress: meta.IPAddress, UserAgent: meta.UserAgent}); err != nil {
+		return err
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return err
+	}
+	r.deleteStored(ctx, stored)
+	return nil
+}
+
+type finalCanceller interface {
+	CancelFinal(ctx context.Context, actor auth.Principal, id string, scope auth.RegencyScope, meta auth.ClientMeta) error
+}
+
+// CancelFinal: see Repository.CancelFinal.
+func (s *FullScanService) CancelFinal(ctx context.Context, actor auth.Principal, id string, scope auth.RegencyScope, meta auth.ClientMeta) error {
+	canceller, ok := s.repository.(finalCanceller)
+	if !ok || strings.TrimSpace(id) == "" {
+		return ErrInvalidInput
+	}
+	return canceller.CancelFinal(ctx, actor, id, scope, meta)
 }

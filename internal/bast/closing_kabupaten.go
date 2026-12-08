@@ -46,10 +46,12 @@ func buildClosingKabupatenSnapshot(ctx DP3Context, settings ScheduleSettings, lo
 	for _, row := range rows {
 		total += row.Count
 	}
+	// The number is always 001: a BA printed again keeps its number; the
+	// version is only in the file name (user, 2026-12-08).
 	return ClosingKabupatenSnapshot{
 		DocumentType:          AggregateDocumentClosingKabupaten,
 		DocumentDate:          documentDate,
-		DocumentNumber:        formatClosingKabupatenDocumentNumber(ctx.RegencyCode, documentDate, total, version),
+		DocumentNumber:        formatClosingKabupatenDocumentNumber(ctx.RegencyCode, documentDate, total, 1),
 		RegencyName:           ctx.RegencyName,
 		RegencyCode:           ctx.RegencyCode,
 		ProvinceName:          ctx.ProvinceName,

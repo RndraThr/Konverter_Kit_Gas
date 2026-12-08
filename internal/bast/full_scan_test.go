@@ -281,3 +281,14 @@ func TestScanAggregateTypes(t *testing.T) {
 		}
 	}
 }
+
+func TestFinalNeedsSignedScan(t *testing.T) {
+	RequireSignedScan = true
+	defer func() { RequireSignedScan = false }()
+	if _, err := fullScanFinalPDF(WetSignature{}, []byte("system")); !errors.Is(err, ErrSignedScanRequired) {
+		t.Fatalf("no scan: err=%v", err)
+	}
+	if pdf, err := fullScanFinalPDF(WetSignature{Full: true, FullPDF: []byte("scan")}, []byte("system")); err != nil || string(pdf) != "scan" {
+		t.Fatalf("scan: %q %v", pdf, err)
+	}
+}

@@ -54,10 +54,12 @@ func buildClosingTitikSerahSnapshot(ctx DP3Context, settings ScheduleSettings, l
 	for _, row := range rows {
 		total += row.Count
 	}
+	// The number is always 001: a BA printed again keeps its number; the
+	// version is only in the file name (user, 2026-12-08).
 	return ClosingTitikSerahSnapshot{
 		DocumentType:          AggregateDocumentClosingTitikSerah,
 		DocumentDate:          documentDate,
-		DocumentNumber:        formatClosingDocumentNumber(ctx.RegencyCode, documentDate, total, version),
+		DocumentNumber:        formatClosingDocumentNumber(ctx.RegencyCode, documentDate, total, 1),
 		RegencyName:           ctx.RegencyName,
 		RegencyCode:           ctx.RegencyCode,
 		ProvinceName:          ctx.ProvinceName,
