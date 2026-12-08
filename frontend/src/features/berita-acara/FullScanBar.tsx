@@ -1,6 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { ChevronLeft, ChevronRight, Download, Eye, ScanLine, Trash2 } from 'lucide-react';
-import { lazy, Suspense, useEffect, useRef, useState } from 'react';
+import { ChevronLeft, ChevronRight, Download, Eye, FileStack, FileUp, Printer, ScanLine, Trash2 } from 'lucide-react';
+import { lazy, Suspense, useEffect, useId, useRef, useState } from 'react';
 import { toast } from 'sonner';
 import { DataState } from '@/components/DataState';
 import { Badge } from '@/components/ui/badge';
@@ -47,7 +47,9 @@ type Props = { scheduleID: string; document: string; date: string; label: string
 export function FullScanCard({ scheduleID, document, date, label }: Props) {
   const canManage = useCan('bast.manage');
   const queryClient = useQueryClient();
-  const [, setPrinting] = useState(false);
+  const inputID = useId();
+  const allInputID = useId();
+  const [printing, setPrinting] = useState(false);
   const [scanning, setScanning] = useState(false);
   const [viewing, setViewing] = useState(false);
   const [sent, setSent] = useState<number | null>(null);
@@ -84,9 +86,7 @@ export function FullScanCard({ scheduleID, document, date, label }: Props) {
   }, [busyNow, queryClient]);
 
   const data = status.data?.data;
-  // Unggah pindaian disembunyikan (2026-12-08): kartu hanya tampil bila sudah
-  // ada pindaian (atau masih diproses), untuk dilihat atau dihapus.
-  if (!data?.supported || (!data.scan && !busyNow && data.processing?.status !== 'failed')) return null;
+  if (!data?.supported) return null;
 
   // Tab dibuka lebih dulu (masih dalam klik pengguna) agar tidak diblokir
   // pemblokir pop-up, lalu diarahkan ke PDF setelah selesai dibuat.
@@ -106,12 +106,19 @@ export function FullScanCard({ scheduleID, document, date, label }: Props) {
       setPrinting(false);
     }
   };
-
+  const uploadPDF = (file: File, allDates = false) => {
+    const form = new FormData();
+    form.append('file', file, file.name);
+    upload.mutate({ form, allDates });
+  };
 
   const scan = data.scan;
   const processing = data.processing;
   const busy = upload.isPending || remove.isPending || busyNow;
   const pages = data.page_count ?? 0;
+  const pickFile = (id: string, allDates: boolean) => (
+    <input id={id} type="file" accept="application/pdf" className="sr-only" disabled={busy} onChange={(event) => { const file = event.target.files?.[0]; event.target.value = ''; if (file) uploadPDF(file, allDates); }} />
+  );
   return <>
     <Card>
       <CardHeader className="border-b">
@@ -119,6 +126,18 @@ export function FullScanCard({ scheduleID, document, date, label }: Props) {
           <div className="min-w-0">
             <CardTitle className="flex items-center gap-2 text-base"><ScanLine className="size-4 text-primary" aria-hidden="true" />Pindai lengkap</CardTitle>
             <p className="mt-1 text-sm text-muted-foreground">Untuk BA yang ditandatangani dan diparaf di kertas: cetak, lalu pindai semua {pages > 0 ? `${pages} ` : ''}halamannya atau unggah PDF-nya (hingga 500 MB, tanpa dikompres). Pindaian menjadi PDF final {label}.</p>
+          </div>
+          <div className="flex flex-wrap items-center gap-2">
+              <Button variant="outline" disabled={printing} onClick={() => void openPDF('print')}><Printer aria-hidden="true" />{printing ? 'Menyiapkan...' : 'Cetak untuk TTD basah'}</Button>
+              {canManage && <>
+                {pickFile(inputID, false)}
+                <Button variant="outline" disabled={busy} nativeButton={false} render={<label htmlFor={inputID} />}><FileUp aria-hidden="true" />Unggah PDF</Button>
+                {data.multi_date && <>
+                  {pickFile(allInputID, true)}
+                  <Button variant="outline" disabled={busy} nativeButton={false} render={<label htmlFor={allInputID} />}><FileStack aria-hidden="true" />Unggah PDF semua tanggal</Button>
+                </>}
+                <Button disabled={busy} onClick={() => setScanning(true)}><ScanLine aria-hidden="true" />{scan ? 'Pindai ulang' : 'Pindai'}</Button>
+              </>}
           </div>
         </div>
       </CardHeader>
@@ -139,7 +158,7 @@ export function FullScanCard({ scheduleID, document, date, label }: Props) {
                 {scan.valid ? <Badge className="bg-emerald-600 text-white">Dipakai sebagai PDF final</Badge> : <Badge variant="destructive">Perlu dipindai ulang</Badge>}
               </span>
               <span className="text-xs text-muted-foreground">{scan.page_count} halaman{scan.byte_size ? ` · ${formatSize(scan.byte_size)}` : ''} · {new Intl.DateTimeFormat('id-ID', { dateStyle: 'medium', timeStyle: 'short' }).format(new Date(scan.uploaded_at))}{data.code ? ` · Kode ${data.code}` : ''}</span>
-              {!scan.valid && <span className="block text-xs text-destructive">Isi {label} berubah setelah dipindai. Hapus pindaian agar BA dibuat sistem.</span>}
+              {!scan.valid && <span className="block text-xs text-destructive">Isi {label} berubah setelah dipindai. Cetak ulang dan pindai lagi, atau hapus pindaian agar BA dibuat sistem.</span>}
             </div>
             <div className="flex gap-1">
               <Button variant="ghost" size="sm" onClick={() => setViewing(true)}><Eye aria-hidden="true" />Lihat</Button>
