@@ -290,6 +290,21 @@ func TestUploadMediaEnforcesTypeSizeAndSlotRequirements(t *testing.T) {
 	}
 }
 
+// A slot that holds two photos where one is allowed (one sent twice) still
+// takes the replacement of a marked photo; a new photo is still refused.
+func TestUploadMediaReplacesInAnOverfullSlot(t *testing.T) {
+	slot := configuredMediaSlot()
+	slot.AcceptedFiles = 2
+	service := NewService(&mediaRepositoryStub{slot: slot}, &storageStub{})
+	jpeg := append([]byte{0xff, 0xd8, 0xff, 0xe0, 0x00, 0x10, 'J', 'F', 'I', 'F', 0x00}, bytes.Repeat([]byte{0}, 32)...)
+	if _, err := service.UploadMedia(context.Background(), auth.Principal{}, UploadMediaInput{SlotID: "slot-1", OriginalFilename: "proof.jpg", Source: "camera", Data: bytes.NewReader(jpeg)}, auth.ClientMeta{}, auth.RegencyScope{Unrestricted: true}); !errors.Is(err, ErrMediaLimitReached) {
+		t.Fatalf("new photo err=%v", err)
+	}
+	if _, err := service.UploadMedia(context.Background(), auth.Principal{}, UploadMediaInput{SlotID: "slot-1", OriginalFilename: "proof.jpg", Source: "camera", Data: bytes.NewReader(jpeg), ReplaceMediaID: "media-1"}, auth.ClientMeta{}, auth.RegencyScope{Unrestricted: true}); err != nil {
+		t.Fatalf("replacement err=%v", err)
+	}
+}
+
 func TestDeleteMediaRestoresMetadataWhenStorageDeleteFails(t *testing.T) {
 	storage := &storageStub{deleteErr: errors.New("disk unavailable")}
 	repository := &mediaRepositoryStub{media: MediaFile{ID: "media-1", StorageKey: "opaque-key", Status: "accepted"}}

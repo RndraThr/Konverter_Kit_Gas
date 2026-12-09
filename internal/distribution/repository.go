@@ -95,7 +95,7 @@ func (r *Repository) SaveMedia(ctx context.Context, actor auth.Principal, input 
 		return MediaFile{}, fmt.Errorf("begin media metadata: %w", err)
 	}
 	defer func() { _ = tx.Rollback(ctx) }()
-	if input.MaxFiles > 0 {
+	if input.MaxFiles > 0 && input.ReplaceMediaID == "" {
 		var accepted int
 		if _, err := tx.Exec(ctx, `SELECT 1 FROM documentation_slots WHERE id = $1 FOR UPDATE`, input.SlotID); err != nil {
 			return MediaFile{}, fmt.Errorf("lock documentation slot: %w", err)
