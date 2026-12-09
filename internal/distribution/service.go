@@ -633,7 +633,7 @@ func (s *Service) UploadMedia(ctx context.Context, actor auth.Principal, input U
 		_ = s.storage.Delete(context.Background(), storageKey)
 		return MediaFile{}, ErrMediaTooLarge
 	}
-	stored, err := s.mediaRepository.SaveMedia(ctx, actor, MediaFileInput{SlotID: slot.ID, StorageKey: storageKey, OriginalFilename: visibleFilename, MimeType: detected.MimeType, Checksum: checksum, Source: input.Source, ByteSize: size, StorageState: storageState, CapturedAt: &capturedAt, Latitude: input.Latitude, Longitude: input.Longitude, ReplaceMediaID: input.ReplaceMediaID, Completed: completed}, meta)
+	stored, err := s.mediaRepository.SaveMedia(ctx, actor, MediaFileInput{SlotID: slot.ID, StorageKey: storageKey, OriginalFilename: visibleFilename, MimeType: detected.MimeType, Checksum: checksum, Source: input.Source, ByteSize: size, StorageState: storageState, CapturedAt: &capturedAt, Latitude: input.Latitude, Longitude: input.Longitude, ReplaceMediaID: input.ReplaceMediaID, Completed: completed, MaxFiles: slot.MaxFiles}, meta)
 	if err != nil {
 		_ = s.storage.Delete(context.Background(), storageKey)
 		return MediaFile{}, err
