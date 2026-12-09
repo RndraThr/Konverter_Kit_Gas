@@ -552,12 +552,16 @@ func (s *Service) UploadMedia(ctx context.Context, actor auth.Principal, input U
 	if (slot.InputSource != "both" && slot.InputSource != input.Source) || (input.Source != "camera" && input.Source != "gallery") {
 		return MediaFile{}, ErrMediaSourceInvalid
 	}
+	// Replacing never adds a photo, so it is not held by the limit: a slot that
+	// already holds too many (one sent twice) can still have its marked photo
+	// replaced (2026-12-09).
+	if input.ReplaceMediaID == "" && slot.AcceptedFiles >= slot.MaxFiles {
+		return MediaFile{}, ErrMediaLimitReached
+	}
+	// Number of the new file in its name (a replacement takes the old one's place).
 	accepted := slot.AcceptedFiles
 	if input.ReplaceMediaID != "" {
-		accepted-- // the replaced photo leaves
-	}
-	if accepted >= slot.MaxFiles {
-		return MediaFile{}, ErrMediaLimitReached
+		accepted = min(accepted-1, slot.MaxFiles-1)
 	}
 	if slot.RequireLocation && (input.Latitude == nil || input.Longitude == nil) {
 		return MediaFile{}, ErrMediaLocationRequired
@@ -629,7 +633,7 @@ func (s *Service) UploadMedia(ctx context.Context, actor auth.Principal, input U
 		_ = s.storage.Delete(context.Background(), storageKey)
 		return MediaFile{}, ErrMediaTooLarge
 	}
-	stored, err := s.mediaRepository.SaveMedia(ctx, actor, MediaFileInput{SlotID: slot.ID, StorageKey: storageKey, OriginalFilename: visibleFilename, MimeType: detected.MimeType, Checksum: checksum, Source: input.Source, ByteSize: size, StorageState: storageState, CapturedAt: &capturedAt, Latitude: input.Latitude, Longitude: input.Longitude, ReplaceMediaID: input.ReplaceMediaID, Completed: completed}, meta)
+	stored, err := s.mediaRepository.SaveMedia(ctx, actor, MediaFileInput{SlotID: slot.ID, StorageKey: storageKey, OriginalFilename: visibleFilename, MimeType: detected.MimeType, Checksum: checksum, Source: input.Source, ByteSize: size, StorageState: storageState, CapturedAt: &capturedAt, Latitude: input.Latitude, Longitude: input.Longitude, ReplaceMediaID: input.ReplaceMediaID, Completed: completed, MaxFiles: slot.MaxFiles}, meta)
 	if err != nil {
 		_ = s.storage.Delete(context.Background(), storageKey)
 		return MediaFile{}, err
