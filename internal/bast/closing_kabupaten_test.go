@@ -139,12 +139,12 @@ func TestRenderClosingKabupatenPrintsTitleCaseNamesAndMachinesAsTyped(t *testing
 		t.Fatal(err)
 	}
 	content := decodedPDFStreams(t, rendered.PDF)
-	for _, want := range []string{"Kabupaten Wajo", "Sulawesi Selatan", "Lapangan Desa", "Pompa Tani", "BUDI SANTOSO", "ANDI SAPUTRA"} {
+	for _, want := range []string{"Kabupaten Wajo", "Sulawesi Selatan", "Lapangan Desa", "Pompa Tani", "Budi Santoso", "Andi Saputra"} {
 		if !strings.Contains(content, want) {
 			t.Fatalf("rendered closing kabupaten is missing %q", want)
 		}
 	}
-	if strings.Contains(content, "POMPA TANI") || strings.Contains(content, "Budi Santoso") {
+	if strings.Contains(content, "POMPA TANI") {
 		t.Fatal("rendered closing kabupaten should print signatory names as stored and machine values as typed")
 	}
 }

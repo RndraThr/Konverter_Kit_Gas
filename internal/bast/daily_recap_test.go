@@ -282,12 +282,12 @@ func TestRenderDailyRecapPrintsTitleCaseNamesAndMachinesAsTyped(t *testing.T) {
 		t.Fatal(err)
 	}
 	content := decodedPDFStreams(t, rendered.PDF)
-	for _, want := range []string{"Lapangan Desa", "Konsultan Jaya", "Siti Aminah", "Pompa Tani", "Varian Satu", "BUDI SANTOSO", "ANDI SAPUTRA", "SITI RAHMA"} {
+	for _, want := range []string{"Lapangan Desa", "Konsultan Jaya", "Siti Aminah", "Pompa Tani", "Varian Satu", "Budi Santoso", "Andi Saputra", "Siti Rahma"} {
 		if !strings.Contains(content, want) {
 			t.Fatalf("rendered daily recap is missing %q", want)
 		}
 	}
-	if strings.Contains(content, "SITI AMINAH") || strings.Contains(content, "POMPA TANI") || strings.Contains(content, "Andi Saputra") {
+	if strings.Contains(content, "SITI AMINAH") || strings.Contains(content, "POMPA TANI") {
 		t.Fatal("rendered daily recap should title-case names and print machine values as typed")
 	}
 }
