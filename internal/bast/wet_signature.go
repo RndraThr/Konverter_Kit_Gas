@@ -82,6 +82,19 @@ func withWetPage(ctx context.Context) (context.Context, *wetPageRequest) {
 	return context.WithValue(ctx, wetPageKey{}, request), request
 }
 
+type templateKey struct{}
+
+// WithTemplate marks a preview as the template: the BA made from the data,
+// without the signed scan (full or signature page) of the date.
+func WithTemplate(ctx context.Context) context.Context {
+	return context.WithValue(ctx, templateKey{}, true)
+}
+
+func templateFrom(ctx context.Context) bool {
+	template, _ := ctx.Value(templateKey{}).(bool)
+	return template
+}
+
 func wetPageFrom(ctx context.Context) *wetPageRequest {
 	request, _ := ctx.Value(wetPageKey{}).(*wetPageRequest)
 	return request
@@ -143,8 +156,11 @@ func loadWetSignature(ctx context.Context, repository any, scheduleID, documentK
 		request.code, request.inline = code, inline
 		return WetSignature{Enabled: true, Code: code, PageOnly: true}, nil, nil
 	}
-	if full, ok, err := loadFullScan(ctx, repository, scheduleID, documentKey, date, code); err != nil || ok {
-		return full, nil, err
+	template := templateFrom(ctx)
+	if !template {
+		if full, ok, err := loadFullScan(ctx, repository, scheduleID, documentKey, date, code); err != nil || ok {
+			return full, nil, err
+		}
 	}
 	if inline {
 		return WetSignature{}, nil, nil
@@ -158,7 +174,7 @@ func loadWetSignature(ctx context.Context, repository any, scheduleID, documentK
 		return WetSignature{}, nil, err
 	}
 	wet := WetSignature{Enabled: true, Code: code}
-	if len(scan) > 0 && scanCode == code {
+	if len(scan) > 0 && scanCode == code && !template {
 		wet.Scanned = true
 		return wet, map[string][]byte{wetScanImageKey: scan}, nil
 	}
