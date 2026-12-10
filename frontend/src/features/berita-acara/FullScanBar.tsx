@@ -173,9 +173,7 @@ export function FullScanCard({ scheduleID, document, date, label }: Props) {
       <DocumentScanner
         title={`Pindai ${label}`}
         description={`Pindai semua ${pages > 0 ? `${pages} ` : ''}halaman ${label} yang sudah ditandatangani, berurutan.`}
-        maxPages={pages > 0 ? pages : undefined}
         onSubmit={async (blobs) => {
-          if (pages > 0 && blobs.length !== pages) throw new ApiError(400, 'full_scan_page_count', `Baru ${blobs.length} dari ${pages} halaman. Pindai semua halaman BA.`);
           const form = new FormData();
           blobs.forEach((blob, index) => form.append('page', blob, `page-${index + 1}.jpg`));
           await upload.mutateAsync({ form, allDates: false });

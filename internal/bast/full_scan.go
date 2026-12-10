@@ -523,7 +523,13 @@ func (s *FullScanService) Upload(ctx context.Context, actor auth.Principal, docu
 		job.Codes = append(job.Codes, code)
 	}
 	if got != want {
-		return &FullScanPageError{Want: want, Got: got}
+		// One date: the scan is used as uploaded, whatever its page count
+		// (field teams add or drop pages; user, 2026-12-10). Several dates
+		// still need the exact count, to cut the PDF per date.
+		if len(dates) > 1 {
+			return &FullScanPageError{Want: want, Got: got}
+		}
+		job.DatePages[0] = got
 	}
 	if job.DocumentKey, err = s.scanKey(ctx, documentKey, scheduleID, scope); err != nil {
 		return err

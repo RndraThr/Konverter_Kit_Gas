@@ -416,11 +416,13 @@ func pemeriksaanScanFor(all, chosen []PemeriksaanSnapshot, wet WetSignature, log
 	if err != nil {
 		return RenderedAggregate{}, err
 	}
-	if total != next-1 {
-		return RenderedAggregate{}, &FullScanPageError{Want: next - 1, Got: total}
-	}
+	// Every form: the scan is used as uploaded, whatever its page count.
 	if len(chosen) == len(all) {
 		return RenderedAggregate{PDF: wet.FullPDF, PageCount: total}, nil
+	}
+	// Some forms: their pages are cut out, which needs the printed count.
+	if total != next-1 {
+		return RenderedAggregate{}, &FullScanPageError{Want: next - 1, Got: total}
 	}
 	parts := make([][]byte, 0, len(chosen))
 	for _, form := range chosen {

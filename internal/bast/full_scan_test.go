@@ -68,7 +68,7 @@ func scanUpload(data []byte) FullScanUpload {
 	return FullScanUpload{Filename: "scan.pdf", Size: int64(len(data)), Source: bytes.NewReader(data)}
 }
 
-func TestFullScanUploadNeedsTheSamePageCount(t *testing.T) {
+func TestFullScanUploadOfOneDateTakesAnyPageCount(t *testing.T) {
 	code := "AAAA1111"
 	repo := &fullScanRepositoryStub{}
 	service := NewFullScanService(repo, map[string]FullScanDocument{"dp3": {
@@ -79,9 +79,12 @@ func TestFullScanUploadNeedsTheSamePageCount(t *testing.T) {
 	}})
 	ctx, scope := context.Background(), auth.RegencyScope{Unrestricted: true}
 
-	var pages *FullScanPageError
-	if err := service.Upload(ctx, auth.Principal{}, "dp3", "schedule-1", "2026-11-05", scanUpload(pdfWithPages(t, 2)), scope, auth.ClientMeta{}); !errors.As(err, &pages) || pages.Want != 3 || pages.Got != 2 {
-		t.Fatalf("err=%v", err)
+	// Fewer pages than printed: kept as uploaded.
+	if err := service.Upload(ctx, auth.Principal{}, "dp3", "schedule-1", "2026-11-05", scanUpload(pdfWithPages(t, 2)), scope, auth.ClientMeta{}); err != nil {
+		t.Fatal(err)
+	}
+	if job := repo.jobs[len(repo.jobs)-1]; job.DatePages[0] != 2 || job.TotalPages != 2 {
+		t.Fatalf("job=%+v", job)
 	}
 	if err := service.Upload(ctx, auth.Principal{}, "dp3", "schedule-1", "2026-11-05", scanUpload([]byte("not a pdf")), scope, auth.ClientMeta{}); !errors.Is(err, ErrFullScanInvalid) {
 		t.Fatalf("err=%v", err)
