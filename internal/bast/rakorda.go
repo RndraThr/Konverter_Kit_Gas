@@ -69,11 +69,11 @@ func buildRakordaSnapshot(spec rakordaDocumentSpec, ctx DP3Context, settings Sch
 		Participants: participants,
 		Logos:        sortedLogos,
 		Signatories: closingSignatories{
-			AgricultureOfficeName: textnorm.BusinessUpper(settings.AgricultureOfficeName),
+			AgricultureOfficeName: signatoryName(settings.AgricultureOfficeName),
 			AgricultureOfficeNIP:  strings.TrimSpace(settings.AgricultureOfficeNIP),
-			InstallerName:         textnorm.BusinessUpper(settings.InstallerName),
-			SupervisorName:        textnorm.BusinessUpper(settings.SupervisorName),
-			PertaminaRepName:      textnorm.BusinessUpper(settings.PertaminaRepName),
+			InstallerName:         signatoryName(settings.InstallerName),
+			SupervisorName:        signatoryName(settings.SupervisorName),
+			PertaminaRepName:      signatoryName(settings.PertaminaRepName),
 			Inline:                settings.SignaturesInline,
 		},
 	}, nil

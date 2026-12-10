@@ -235,11 +235,11 @@ func buildPemeriksaanSnapshot(ctx DP3Context, settings ScheduleSettings, form Pe
 		Form:          form,
 		Logos:         sortedLogos,
 		Signatories: closingSignatories{
-			AgricultureOfficeName: textnorm.BusinessUpper(settings.AgricultureOfficeName),
+			AgricultureOfficeName: signatoryName(settings.AgricultureOfficeName),
 			AgricultureOfficeNIP:  strings.TrimSpace(settings.AgricultureOfficeNIP),
-			InstallerName:         textnorm.BusinessUpper(settings.InstallerName),
-			SupervisorName:        textnorm.BusinessUpper(settings.SupervisorName),
-			PertaminaRepName:      textnorm.BusinessUpper(settings.PertaminaRepName),
+			InstallerName:         signatoryName(settings.InstallerName),
+			SupervisorName:        signatoryName(settings.SupervisorName),
+			PertaminaRepName:      signatoryName(settings.PertaminaRepName),
 			Inline:                settings.SignaturesInline,
 		},
 	}
