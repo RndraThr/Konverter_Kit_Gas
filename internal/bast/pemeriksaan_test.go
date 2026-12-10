@@ -148,4 +148,8 @@ func TestPemeriksaanFullScanIsCutPerForm(t *testing.T) {
 	if _, err := pemeriksaanScanFor(snapshots, snapshots[:1], short, logo); !errors.As(err, &pages) {
 		t.Fatalf("err=%v", err)
 	}
+	// Every form: taken whole whatever its page count.
+	if whole, err := pemeriksaanScanFor(snapshots, snapshots, short, logo); err != nil || whole.PageCount != 3 {
+		t.Fatalf("whole pages=%d err=%v", whole.PageCount, err)
+	}
 }
