@@ -57,7 +57,7 @@ func TestSignatoryServiceValidatesInput(t *testing.T) {
 	if _, err := service.SaveRules(ctx, actor, "schedule-1", "dp3", true, SignatureRules{SignatoryInstaller: {Signature: true, Stamp: true}}, WetMode{}, scope, meta); err != nil || !repository.override || !repository.saved[SignatoryInstaller].Stamp {
 		t.Fatalf("save rules err=%v override=%v rules=%v", err, repository.override, repository.saved)
 	}
-	if err := service.SaveName(ctx, actor, "schedule-1", SignatoryAgricultureOffice, "  ir.  haryanto ", " 1972 ", scope, meta); err != nil || repository.name != "IR. HARYANTO" || repository.nip != "1972" {
+	if err := service.SaveName(ctx, actor, "schedule-1", SignatoryAgricultureOffice, "  ir.  haryanto ", " 1972 ", scope, meta); err != nil || repository.name != "ir. haryanto" || repository.nip != "1972" {
 		t.Fatalf("save name err=%v name=%q nip=%q", err, repository.name, repository.nip)
 	}
 	if err := service.PutAsset(ctx, actor, "schedule-1", SignatoryInstaller, SignatoryKindStamp, []byte("not a png"), scope, meta); !errors.Is(err, ErrSignatoryImageInvalid) {

@@ -118,9 +118,9 @@ func buildServisBerkalaSnapshot(ctx DP3Context, settings ScheduleSettings, logos
 		ConsultantCompanyName: settings.Consultant(),
 		Logos:                 sortedLogos,
 		Signatories: closingSignatories{
-			AgricultureOfficeName: textnorm.BusinessUpper(settings.AgricultureOfficeName),
+			AgricultureOfficeName: signatoryName(settings.AgricultureOfficeName),
 			AgricultureOfficeNIP:  strings.TrimSpace(settings.AgricultureOfficeNIP),
-			InstallerName:         textnorm.BusinessUpper(settings.InstallerName),
+			InstallerName:         signatoryName(settings.InstallerName),
 		},
 	}
 }

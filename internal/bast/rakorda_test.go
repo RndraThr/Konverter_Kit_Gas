@@ -48,7 +48,7 @@ func TestBuildSosialisasiSnapshotUsesItsOwnSettingsAndSignatories(t *testing.T) 
 	if snapshot.Location != "BALAI DESA TEMPE" || snapshot.RowCount != 51 {
 		t.Fatalf("snapshot=%+v", snapshot)
 	}
-	if snapshot.Signatories.AgricultureOfficeName != "IR. HARYANTO" || snapshot.Signatories.AgricultureOfficeNIP != "197203151998031004" || snapshot.Signatories.PertaminaRepName != "RINA" {
+	if snapshot.Signatories.AgricultureOfficeName != "ir. haryanto" || snapshot.Signatories.AgricultureOfficeNIP != "197203151998031004" || snapshot.Signatories.PertaminaRepName != "rina" {
 		t.Fatalf("signatories=%+v", snapshot.Signatories)
 	}
 

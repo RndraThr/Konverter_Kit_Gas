@@ -11,7 +11,6 @@ import (
 
 	"konkit/internal/auth"
 	"konkit/internal/ink"
-	"konkit/internal/textnorm"
 )
 
 // ErrSignatoryImageInvalid: berkas bukan PNG atau terlalu besar.
@@ -77,7 +76,7 @@ func (s *SignatoryService) SaveName(ctx context.Context, actor auth.Principal, s
 	if strings.TrimSpace(scheduleID) == "" || !validSignatoryRole(role) {
 		return ErrInvalidInput
 	}
-	return s.repository.SaveSignatoryName(ctx, actor, strings.TrimSpace(scheduleID), role, textnorm.BusinessUpper(strings.Join(strings.Fields(name), " ")), strings.TrimSpace(nip), scope, meta)
+	return s.repository.SaveSignatoryName(ctx, actor, strings.TrimSpace(scheduleID), role, strings.Join(strings.Fields(name), " "), strings.TrimSpace(nip), scope, meta)
 }
 
 func (s *SignatoryService) PutAsset(ctx context.Context, actor auth.Principal, scheduleID, role, kind string, image []byte, scope auth.RegencyScope, meta auth.ClientMeta) error {

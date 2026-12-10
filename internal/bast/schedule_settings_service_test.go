@@ -46,7 +46,7 @@ func TestScheduleSettingsPutTrimsAndPersists(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if result.ScheduleID != "sched-1" || stub.upsertInput.HandoverLocation != "LOKASI SERAH" || stub.upsertInput.ConsultantCompanyName != "KONSULTAN JAYA" || stub.upsertInput.AgricultureOfficeName != "DINAS PERTANIAN" || stub.upsertInput.InstallerName != "BUDI" || stub.upsertInput.SupervisorName != "ANDI" || stub.upsertInput.PertaminaRepName != "SITI" || stub.upsertInput.AgricultureOfficeNIP != "19800101" {
+	if result.ScheduleID != "sched-1" || stub.upsertInput.HandoverLocation != "LOKASI SERAH" || stub.upsertInput.ConsultantCompanyName != "KONSULTAN JAYA" || stub.upsertInput.AgricultureOfficeName != "dinas pertanian" || stub.upsertInput.InstallerName != "budi" || stub.upsertInput.SupervisorName != "andi" || stub.upsertInput.PertaminaRepName != "siti" || stub.upsertInput.AgricultureOfficeNIP != "19800101" {
 		t.Fatalf("result=%+v input=%+v", result, stub.upsertInput)
 	}
 }
