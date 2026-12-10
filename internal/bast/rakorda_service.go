@@ -38,6 +38,8 @@ type rakordaDocumentSpec struct {
 	render   func(RakordaSnapshot, map[string][]byte) (RenderedAggregate, error)
 	// participants: Training memakai penerima distribusi per tanggal, bukan lembar kosong.
 	participants participantMode
+	// recap: the Training 10% recap of every distribution, one per schedule.
+	recap bool
 }
 
 var rakordaSpec = rakordaDocumentSpec{
@@ -90,6 +92,19 @@ func NewSosialisasiService(repository rakordaRepository, storage media.Storage) 
 	return &RakordaService{spec: sosialisasiSpec, repository: repository, storage: storage}
 }
 
+// training10RecapSpec is the Training 10% recap (see PreviewRecap), its own
+// archive so its signed scan is final apart from the per-date sheets.
+var training10RecapSpec = func() rakordaDocumentSpec {
+	spec := training10Spec
+	spec.kind = RakordaKindTraining10Recap
+	spec.recap = true
+	return spec
+}()
+
+func NewTraining10RecapService(repository rakordaRepository, storage media.Storage) *RakordaService {
+	return &RakordaService{spec: training10RecapSpec, repository: repository, storage: storage}
+}
+
 func NewTraining10Service(repository rakordaRepository, storage media.Storage) *RakordaService {
 	return &RakordaService{spec: training10Spec, repository: repository, storage: storage}
 }
@@ -99,6 +114,9 @@ func NewTraining100Service(repository rakordaRepository, storage media.Storage) 
 }
 
 func (s *RakordaService) Preview(ctx context.Context, scheduleID, documentDate string, scope auth.RegencyScope) (AggregatePreview, error) {
+	if s.spec.recap {
+		return s.PreviewRecap(ctx, scheduleID, scope)
+	}
 	return s.preview(ctx, s.spec, scheduleID, documentDate, false, scope)
 }
 
@@ -116,6 +134,9 @@ func (s *RakordaService) PreviewRecap(ctx context.Context, scheduleID string, sc
 // location from the schedule settings), like Sosialisasi, for any date: a
 // Training held before distribution is signed fully by hand and uploaded.
 func (s *RakordaService) PreviewBlank(ctx context.Context, scheduleID, documentDate string, scope auth.RegencyScope) (AggregatePreview, error) {
+	if s.spec.recap {
+		return AggregatePreview{}, ErrNotFound
+	}
 	spec := s.spec
 	spec.participants = participantsNone
 	return s.preview(ctx, spec, scheduleID, documentDate, false, scope)
@@ -193,11 +214,7 @@ func (s *RakordaService) preview(ctx context.Context, spec rakordaDocumentSpec, 
 	if err != nil {
 		return AggregatePreview{}, err
 	}
-	label := spec.label
-	if recap {
-		label += " REKAP"
-	}
-	filename := fmt.Sprintf("%s-%s-%s.pdf", safeFilenamePart(label), safeFilenamePart(ctxData.RegencyName), documentDate)
+	filename := fmt.Sprintf("%s-%s-%s.pdf", safeFilenamePart(spec.labelFor(recap)), safeFilenamePart(ctxData.RegencyName), documentDate)
 	return AggregatePreview{PDF: rendered.PDF, Filename: filename, RecipientCount: len(snapshot.Participants), PageCount: rendered.PageCount}, nil
 }
 
@@ -215,6 +232,9 @@ func (s *RakordaService) Dates(ctx context.Context, scheduleID string, scope aut
 	if err != nil {
 		return nil, err
 	}
+	if s.spec.recap {
+		return recapDates(rows), nil
+	}
 	dates := make([]TrainingDate, 0, len(rows))
 	for _, row := range rows {
 		count := row.RecipientCount
@@ -224,6 +244,30 @@ func (s *RakordaService) Dates(ctx context.Context, scheduleID string, scope aut
 		dates = append(dates, TrainingDate{LocalDate: row.LocalDate, RecipientCount: row.RecipientCount, ParticipantCount: count, HandoverLocation: row.HandoverLocations})
 	}
 	return dates, nil
+}
+
+// recapDates is the recap's one "date": the last distribution date, with the
+// total of every distribution and its 10%.
+func recapDates(rows []dailyRecapDateRow) []TrainingDate {
+	if len(rows) == 0 {
+		return []TrainingDate{}
+	}
+	last, total := rows[0], 0
+	for _, row := range rows {
+		total += row.RecipientCount
+		if row.LocalDate > last.LocalDate {
+			last = row
+		}
+	}
+	return []TrainingDate{{LocalDate: last.LocalDate, RecipientCount: total, ParticipantCount: tenPercentCount(total), HandoverLocation: last.HandoverLocations}}
+}
+
+// labelFor is the printed and archived name of the document.
+func (spec rakordaDocumentSpec) labelFor(recap bool) string {
+	if recap || spec.recap {
+		return spec.label + " REKAP"
+	}
+	return spec.label
 }
 
 func (s *RakordaService) Upload(ctx context.Context, actor auth.Principal, input RakordaUploadInput, scope auth.RegencyScope, meta auth.ClientMeta) (RakordaUpload, error) {
@@ -249,7 +293,7 @@ func (s *RakordaService) Upload(ctx context.Context, actor auth.Principal, input
 	if err != nil {
 		return RakordaUpload{}, err
 	}
-	visibleFilename := formatRakordaUploadFilename(s.spec.label, ctxData.RegencyName, input.EventDate, mimeType)
+	visibleFilename := formatRakordaUploadFilename(s.spec.labelFor(false), ctxData.RegencyName, input.EventDate, mimeType)
 	storageKey, size, _, err := media.PutNamed(ctx, s.storage, uuid.NewString(), visibleFilename, folder, bytes.NewReader(input.Data))
 	if err != nil {
 		return RakordaUpload{}, err
@@ -318,7 +362,7 @@ func rakordaSignatureDocument(kind RakordaKind) string {
 	switch kind {
 	case RakordaKindSosialisasi:
 		return "sosialisasi"
-	case RakordaKindTraining10:
+	case RakordaKindTraining10, RakordaKindTraining10Recap:
 		return "training-10"
 	case RakordaKindTraining100:
 		return "training-100"

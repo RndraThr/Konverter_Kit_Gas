@@ -16,6 +16,9 @@ const (
 	RakordaKindSosialisasi RakordaKind = "sosialisasi"
 	RakordaKindTraining10  RakordaKind = "training_10"
 	RakordaKindTraining100 RakordaKind = "training_100"
+	// RakordaKindTraining10Recap: the signed Training 10% recap of every
+	// distribution, archived apart from the per-date sheets.
+	RakordaKindTraining10Recap RakordaKind = "training_10_recap"
 )
 
 type RakordaUpload struct {

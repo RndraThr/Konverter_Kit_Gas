@@ -54,7 +54,9 @@ test('previews the recap of every distribution, dated on the last day', async ()
   expect(recap).toHaveAttribute('aria-pressed', 'true')
   expect(await screen.findByText(/BA Training 10% rekap · tertanggal Sabtu, 05 Desember 2026/)).toBeVisible()
   await waitFor(() => expect(apiBlobRequest).toHaveBeenCalledWith('/api/v1/bast/training-10/preview', expect.objectContaining({ body: JSON.stringify({ schedule_id: 'schedule-1', date: '2026-12-05', recap: true }) })))
-  expect(screen.queryByText(/Arsip/)).not.toBeInTheDocument()
+  // The recap has its own archive: its signed scan is final apart from the dates.
+  expect(screen.getByText('Arsip daftar hadir terisi')).toBeVisible()
+  await waitFor(() => expect(apiRequest).toHaveBeenCalledWith('/api/v1/bast/training-10-recap/uploads?schedule_id=schedule-1&date=2026-12-05'))
 })
 
 test('prints a blank manual sheet for any date, also before any distribution', async () => {

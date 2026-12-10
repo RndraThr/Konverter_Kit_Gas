@@ -360,3 +360,25 @@ func TestTrainingRecapTakesTenPercentOfAllFromTheLastDateFirst(t *testing.T) {
 		t.Fatalf("empty=%v", got)
 	}
 }
+
+// The recap archive lists one date: the last distribution date, with the
+// total of every distribution and its 10%.
+func TestTraining10RecapDatesIsTheLastDateWithTheTotal(t *testing.T) {
+	got := recapDates([]dailyRecapDateRow{
+		{LocalDate: "2026-12-01", RecipientCount: 40, HandoverLocations: "BALAI A"},
+		{LocalDate: "2026-12-03", RecipientCount: 25, HandoverLocations: "BALAI C"},
+		{LocalDate: "2026-12-02", RecipientCount: 30, HandoverLocations: "BALAI B"},
+	})
+	if len(got) != 1 || got[0].LocalDate != "2026-12-03" || got[0].RecipientCount != 95 || got[0].ParticipantCount != 10 || got[0].HandoverLocation != "BALAI C" {
+		t.Fatalf("recap dates=%+v", got)
+	}
+	if got := recapDates(nil); got == nil || len(got) != 0 {
+		t.Fatalf("no distribution=%+v", got)
+	}
+	if training10RecapSpec.labelFor(false) != "BA TRAINING 10% REKAP" || training10Spec.labelFor(false) != "BA TRAINING 10%" || training10Spec.labelFor(true) != "BA TRAINING 10% REKAP" {
+		t.Fatal("recap label")
+	}
+	if rakordaSignatureDocument(RakordaKindTraining10Recap) != "training-10" {
+		t.Fatal("recap signatories follow Training 10%")
+	}
+}

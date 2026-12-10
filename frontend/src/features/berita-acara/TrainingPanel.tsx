@@ -84,7 +84,9 @@ export function TrainingPanel({ config, scheduleID, regencyName, programType }: 
     enabled: enabled && ready,
   });
   // Once the signed sheets are uploaded, they are the preview (blank sheet on request).
-  const archive = useArchiveView(config.apiPath, scheduleID, selectedDate);
+  // The recap has its own archive (its signed scan is final apart from the dates).
+  const archivePath = recap ? `${config.apiPath}-recap` : config.apiPath;
+  const archive = useArchiveView(archivePath, scheduleID, selectedDate);
   const saveLocation = useMutation({
     mutationFn: async () => {
       const current = settings.data?.data;
@@ -165,7 +167,7 @@ export function TrainingPanel({ config, scheduleID, regencyName, programType }: 
 
       <div className="grid min-w-0 gap-4">
         <Card>
-          <CardHeader className="border-b"><div className="flex flex-wrap items-center justify-between gap-3"><div><CardTitle>{recap ? 'Rekap semua pembagian' : ready ? formatLocalDate(selectedDate) : config.documentTitle}</CardTitle><p className="mt-1 text-sm text-muted-foreground">{config.documentTitle}{manual ? ' manual' : recap ? ` rekap · tertanggal ${formatLocalDate(selectedDate)}` : ''} · {regencyName}{recap ? '' : ` · disimpan ke ${config.folder}`}</p></div><Badge variant="outline">{manual ? 'Daftar kosong' : `${recap ? recapCount : selected?.participant_count ?? 0} peserta`}</Badge></div></CardHeader>
+          <CardHeader className="border-b"><div className="flex flex-wrap items-center justify-between gap-3"><div><CardTitle>{recap ? 'Rekap semua pembagian' : ready ? formatLocalDate(selectedDate) : config.documentTitle}</CardTitle><p className="mt-1 text-sm text-muted-foreground">{config.documentTitle}{manual ? ' manual' : recap ? ` rekap · tertanggal ${formatLocalDate(selectedDate)}` : ''} · {regencyName} · disimpan ke {config.folder}</p></div><Badge variant="outline">{manual ? 'Daftar kosong' : `${recap ? recapCount : selected?.participant_count ?? 0} peserta`}</Badge></div></CardHeader>
           <CardContent className="grid gap-4 pt-5">
             <div className="flex flex-wrap items-end gap-2">
               <div className="grid min-w-64 flex-1 gap-1.5 sm:max-w-md">
@@ -185,14 +187,14 @@ export function TrainingPanel({ config, scheduleID, regencyName, programType }: 
             </div>
             {!recap && !selected?.handover_location && !savedLocation.trim() && <p className="rounded-md bg-muted px-3 py-2 text-xs text-muted-foreground">Lokasi belum diisi: dicetak kosong.</p>}
             {selectedDate !== '' && !recap && <WetSignatureHint scheduleID={scheduleID} document={config.apiPath} date={selectedDate} open={showSignatures} onOpen={() => setShowSignatures(true)} />}
-            {ready && !recap && archive.latest && <ArchiveViewSwitch shown={archive.shown} count={archive.count} onChange={archive.setView} />}
-            {ready && (!recap && archive.shown === 'uploaded' && archive.latest
-              ? <UploadedPreview apiPath={config.apiPath} upload={archive.latest} label={config.documentTitle} />
+            {ready && archive.latest && <ArchiveViewSwitch shown={archive.shown} count={archive.count} onChange={archive.setView} />}
+            {ready && (archive.shown === 'uploaded' && archive.latest
+              ? <UploadedPreview apiPath={archivePath} upload={archive.latest} label={config.documentTitle} />
               : <PdfPreview blob={preview.data} isPending={preview.isPending} isError={preview.isError} label={config.documentTitle} />)}
           </CardContent>
         </Card>
 
-        {!recap && <RakordaArchive apiPath={config.apiPath} name={config.name} scheduleID={scheduleID} date={selectedDate} />}
+        <RakordaArchive key={archivePath} apiPath={archivePath} name={recap ? `${config.name} rekap` : config.name} scheduleID={scheduleID} date={selectedDate} />
       </div>
     </div>
   </div>;

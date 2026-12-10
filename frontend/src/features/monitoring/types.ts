@@ -158,6 +158,7 @@ export const baTypes: { code: string; label: string; short: string }[] = [
   { code: 'pemeriksaan', label: 'BA Pemeriksaan', short: 'Periksa' },
   { code: 'sosialisasi', label: 'Sosialisasi', short: 'Sosialisasi' },
   { code: 'training-10', label: 'Training 10%', short: 'Tr 10%' },
+  { code: 'training-10-recap', label: 'Training 10% Rekap', short: 'Tr 10% Rkp' },
   { code: 'dp3', label: 'DP3', short: 'DP3' },
   { code: 'daily-recap', label: 'Rekap Harian', short: 'Rekap' },
   { code: 'training-100', label: 'Training 100%', short: 'Tr 100%' },
