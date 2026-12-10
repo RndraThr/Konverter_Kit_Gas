@@ -156,6 +156,7 @@ func run(ctx context.Context, cfg config.Config) error {
 	bastSosialisasiService := bast.NewSosialisasiService(bastRepository, mediaStorage)
 	bastTraining10Service := bast.NewTraining10Service(bastRepository, mediaStorage)
 	bastTraining100Service := bast.NewTraining100Service(bastRepository, mediaStorage)
+	bastTraining10RecapService := bast.NewTraining10RecapService(bastRepository, mediaStorage)
 	activityService := activities.NewService(activities.NewRepository(pool), mediaStorage, programService, videoLimiter)
 	// Training photos from distribution -> Training 100% / 10% documentation.
 	go activities.NewTrainingPhotoWorker(activityService).Run(ctx)
@@ -313,6 +314,7 @@ func run(ctx context.Context, cfg config.Config) error {
 		Sosialisasi:       bastSosialisasiService,
 		Training10:        bastTraining10Service,
 		Training100:       bastTraining100Service,
+		Training10Recap:   bastTraining10RecapService,
 		Pertamina:         pertaminaService,
 		SessionSecret:     cfg.SessionSecret,
 		Realtime:          realtimeHub,

@@ -62,6 +62,8 @@ var overviewArchives = map[string]string{
 	"sosialisasi":  "sosialisasi",
 	"training-10":  "training_10",
 	"training-100": "training_100",
+	// The recap of every distribution, archived on its last date.
+	"training-10-recap": "training_10_recap",
 }
 
 // overviewWetKeys memetakan jenis BA ke kunci dokumen tanda tangan basah.

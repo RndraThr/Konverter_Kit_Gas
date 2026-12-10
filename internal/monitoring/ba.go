@@ -35,6 +35,7 @@ var baTypes = []struct{ code, label, wetKey, archiveKind string }{
 	{"pemeriksaan", "BA Pemeriksaan", "ba-pemeriksaan", ""},
 	{"sosialisasi", "Sosialisasi", "sosialisasi", "sosialisasi"},
 	{"training-10", "Training 10%", "training-10", "training_10"},
+	{"training-10-recap", "Training 10% Rekap", "", "training_10_recap"},
 	{"dp3", "DP3", "dp3", ""},
 	{"daily-recap", "Rekap Harian", "rekap-harian", ""},
 	{"training-100", "Training 100%", "training-100", "training_100"},

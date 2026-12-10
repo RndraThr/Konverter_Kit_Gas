@@ -346,6 +346,7 @@ type Dependencies struct {
 	Sosialisasi         RakordaService
 	Training10          RakordaService
 	Training100         RakordaService
+	Training10Recap     RakordaService
 	// Pertamina fills Pertamina's monitoring Google Sheet and copies photos to its Drive (nil: unavailable).
 	Pertamina     PertaminaService
 	SessionSecret []byte
@@ -592,6 +593,8 @@ func (h *Handler) routeProtected(w http.ResponseWriter, r *http.Request, rc requ
 		h.handleBASTRakorda(w, r, rc, h.deps.Sosialisasi, strings.TrimPrefix(path, "bast/sosialisasi/"))
 	case strings.HasPrefix(path, "bast/training-10/"):
 		h.handleBASTRakorda(w, r, rc, h.deps.Training10, strings.TrimPrefix(path, "bast/training-10/"))
+	case strings.HasPrefix(path, "bast/training-10-recap/"):
+		h.handleBASTRakorda(w, r, rc, h.deps.Training10Recap, strings.TrimPrefix(path, "bast/training-10-recap/"))
 	case strings.HasPrefix(path, "bast/training-100/"):
 		h.handleBASTRakorda(w, r, rc, h.deps.Training100, strings.TrimPrefix(path, "bast/training-100/"))
 	case path == "bast/full-scan" || strings.HasPrefix(path, "bast/full-scan/"):
