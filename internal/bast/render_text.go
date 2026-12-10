@@ -1,7 +1,8 @@
 package bast
 
-// Nama orang, alamat, lokasi, dan nama penandatangan dikapitalkan di sini lalu
-// dicetak huruf judul (textnorm.DisplayTitle); nomor seri tetap kapital. Data
+// Nama orang, alamat, dan lokasi dikapitalkan di sini lalu dicetak huruf
+// judul (textnorm.DisplayTitle); nomor seri tetap kapital. Nama penandatangan
+// dicetak apa adanya, seperti diketik (gelar ditulis baku). Data
 // barang (merek, tipe, daya, BBM, nama komponen, satuan) dicetak apa adanya
 // dari Template Paket, yang sudah ditulis sesuai EYD.
 
@@ -23,8 +24,6 @@ func uppercaseRecipientDocument(document RecipientDocument) RecipientDocument {
 	snapshot.Equipment.HoseSerial = renderBusinessText(snapshot.Equipment.HoseSerial)
 	snapshot.Equipment.ConverterSerial = renderBusinessText(snapshot.Equipment.ConverterSerial)
 	snapshot.Signatures.ReceiverName = renderBusinessText(snapshot.Signatures.ReceiverName)
-	snapshot.Signatures.ExecutorName = renderBusinessText(snapshot.Signatures.ExecutorName)
-	snapshot.Signatures.SupervisorName = renderBusinessText(snapshot.Signatures.SupervisorName)
 	document.Snapshot = snapshot
 	return document
 }
@@ -33,9 +32,6 @@ func uppercaseDP3Snapshot(snapshot DP3Snapshot) DP3Snapshot {
 	snapshot.RegencyName = renderBusinessText(snapshot.RegencyName)
 	snapshot.HandoverLocation = renderBusinessText(snapshot.HandoverLocation)
 	snapshot.ConsultantCompanyName = renderBusinessText(snapshot.ConsultantCompanyName)
-	snapshot.Signatories.AgricultureOfficeName = renderBusinessText(snapshot.Signatories.AgricultureOfficeName)
-	snapshot.Signatories.InstallerName = renderBusinessText(snapshot.Signatories.InstallerName)
-	snapshot.Signatories.SupervisorName = renderBusinessText(snapshot.Signatories.SupervisorName)
 	snapshot.Recipients = append([]dp3RecipientSnapshot(nil), snapshot.Recipients...)
 	for index := range snapshot.Recipients {
 		recipient := &snapshot.Recipients[index]
@@ -52,10 +48,6 @@ func uppercaseDailyRecapSnapshot(snapshot DailyRecapSnapshot) DailyRecapSnapshot
 	snapshot.RegencyName = renderBusinessText(snapshot.RegencyName)
 	snapshot.HandoverLocation = renderBusinessText(snapshot.HandoverLocation)
 	snapshot.ConsultantCompanyName = renderBusinessText(snapshot.ConsultantCompanyName)
-	snapshot.Signatories.AgricultureOfficeName = renderBusinessText(snapshot.Signatories.AgricultureOfficeName)
-	snapshot.Signatories.InstallerName = renderBusinessText(snapshot.Signatories.InstallerName)
-	snapshot.Signatories.SupervisorName = renderBusinessText(snapshot.Signatories.SupervisorName)
-	snapshot.Signatories.PertaminaRepName = renderBusinessText(snapshot.Signatories.PertaminaRepName)
 	snapshot.Recipients = append([]dailyRecapRecipientSnapshot(nil), snapshot.Recipients...)
 	for index := range snapshot.Recipients {
 		recipient := &snapshot.Recipients[index]
@@ -70,10 +62,6 @@ func uppercaseClosingKabupatenSnapshot(snapshot ClosingKabupatenSnapshot) Closin
 	snapshot.RegencyName = renderBusinessText(snapshot.RegencyName)
 	snapshot.ProvinceName = renderBusinessText(snapshot.ProvinceName)
 	snapshot.ConsultantCompanyName = renderBusinessText(snapshot.ConsultantCompanyName)
-	snapshot.Signatories.AgricultureOfficeName = renderBusinessText(snapshot.Signatories.AgricultureOfficeName)
-	snapshot.Signatories.InstallerName = renderBusinessText(snapshot.Signatories.InstallerName)
-	snapshot.Signatories.SupervisorName = renderBusinessText(snapshot.Signatories.SupervisorName)
-	snapshot.Signatories.PertaminaRepName = renderBusinessText(snapshot.Signatories.PertaminaRepName)
 	snapshot.Rows = append([]ClosingKabupatenRow(nil), snapshot.Rows...)
 	for index := range snapshot.Rows {
 		snapshot.Rows[index].Location = renderBusinessText(snapshot.Rows[index].Location)
@@ -86,9 +74,5 @@ func uppercaseClosingSnapshot(snapshot ClosingTitikSerahSnapshot) ClosingTitikSe
 	snapshot.ProvinceName = renderBusinessText(snapshot.ProvinceName)
 	snapshot.HandoverLocation = renderBusinessText(snapshot.HandoverLocation)
 	snapshot.ConsultantCompanyName = renderBusinessText(snapshot.ConsultantCompanyName)
-	snapshot.Signatories.AgricultureOfficeName = renderBusinessText(snapshot.Signatories.AgricultureOfficeName)
-	snapshot.Signatories.InstallerName = renderBusinessText(snapshot.Signatories.InstallerName)
-	snapshot.Signatories.SupervisorName = renderBusinessText(snapshot.Signatories.SupervisorName)
-	snapshot.Signatories.PertaminaRepName = renderBusinessText(snapshot.Signatories.PertaminaRepName)
 	return snapshot
 }
