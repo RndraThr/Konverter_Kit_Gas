@@ -421,6 +421,11 @@ func (h *Handler) authenticate(w http.ResponseWriter, r *http.Request) (requestC
 
 func (h *Handler) routeProtected(w http.ResponseWriter, r *http.Request, rc requestContext) {
 	path := strings.Trim(strings.TrimPrefix(r.URL.Path, "/api/v1/"), "/")
+	// ?template=1 on a BA preview: the BA made from the data, never the
+	// signed scan of a final BA (the app's "Template" view).
+	if strings.HasPrefix(path, "bast/") && strings.HasSuffix(path, "/preview") && r.URL.Query().Get("template") == "1" {
+		r = r.WithContext(bast.WithTemplate(r.Context()))
+	}
 	// Titik serah terpilih (BA Serah Terima per lokasi) ikut ke Preview,
 	// tanda tangan basah, dan tata letak tanda tangan.
 	if location := strings.TrimSpace(r.URL.Query().Get("location_id")); location != "" && strings.HasPrefix(path, "bast/") {
