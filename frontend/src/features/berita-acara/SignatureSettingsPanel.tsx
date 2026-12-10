@@ -10,7 +10,6 @@ import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { ApiError, apiRequest } from '@/lib/api';
 import { useCan } from '@/lib/permissions';
-import { uppercaseBusinessText } from '@/lib/text';
 import { InlineSignatureCanvas } from './InlineSignatureCanvas';
 import { SignatureTableEditor, type EditorDrawing, type EditorItem, type EditorSelection } from './SignatureTableEditor';
 import { WetSignatureBar } from './WetSignatureBar';
@@ -267,7 +266,7 @@ export function SignatureSettingsPanel({ scheduleID, document, documentLabel, da
               <span className="text-sm font-semibold">{signatoryHeadings[card.role]}</span>
               <div className="grid gap-1">
                 <Label htmlFor={`${switchID}-${card.role}-name`}>Nama</Label>
-                <Input id={`${switchID}-${card.role}-name`} value={draft.name} disabled={!canManage} onChange={(event) => updateDraft(card.role, { name: uppercaseBusinessText(event.target.value) })} />
+                <Input id={`${switchID}-${card.role}-name`} value={draft.name} disabled={!canManage} onChange={(event) => updateDraft(card.role, { name: event.target.value })} />
               </div>
               {card.role === 'agriculture_office' && <div className="grid gap-1">
                 <Label htmlFor={`${switchID}-${card.role}-nip`}>NIP</Label>
@@ -394,7 +393,7 @@ function SignatoryEditor({ card, draft, sources, canManage, placement, onDraft, 
     <div className="grid gap-2">
       <div className="grid gap-1">
         <Label htmlFor={`${id}-name`}>Nama</Label>
-        <Input id={`${id}-name`} value={draft.name} disabled={!canManage} onChange={(event) => onDraft({ name: uppercaseBusinessText(event.target.value) })} />
+        <Input id={`${id}-name`} value={draft.name} disabled={!canManage} onChange={(event) => onDraft({ name: event.target.value })} />
       </div>
       {card.role === 'agriculture_office' && <div className="grid gap-1">
         <Label htmlFor={`${id}-nip`}>NIP</Label>
