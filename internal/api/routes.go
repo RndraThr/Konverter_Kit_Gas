@@ -585,6 +585,8 @@ func writeServiceError(w http.ResponseWriter, err error) {
 		writeError(w, http.StatusConflict, "folder_path_invalid", "Folder Drive tidak dapat ditentukan: lengkapi jenis program, zona, dan nama kabupaten di Persiapan Program")
 	case errors.Is(err, programs.ErrRegencyOutOfScope), errors.Is(err, finalreport.ErrRegencyOutOfScope):
 		writeError(w, http.StatusForbidden, "regency_out_of_scope", "Kabupaten ini berada di luar akses Anda")
+	case errors.Is(err, bast.ErrDateTaken):
+		writeError(w, http.StatusConflict, "date_taken", "Tanggal tujuan sudah punya BA ini. Hapus BA di tanggal itu dulu.")
 	case errors.Is(err, bast.ErrZoneNotConfigured):
 		writeError(w, http.StatusConflict, "zone_not_configured", "Kabupaten belum dikonfigurasi ke zona")
 	case errors.Is(err, bast.ErrBrandingNotConfigured):

@@ -35,6 +35,10 @@ func (h *Handler) handleBASTRakorda(w http.ResponseWriter, r *http.Request, rc r
 			h.handleRakordaContent(w, r, rc, service, rest[0])
 			return
 		}
+		if len(rest) == 2 && rest[0] != "" && rest[1] == "date" {
+			h.handleRakordaMove(w, r, rc, service, rest[0])
+			return
+		}
 		if len(rest) == 1 && rest[0] != "" {
 			h.handleRakordaDelete(w, r, rc, service, rest[0])
 			return
@@ -203,6 +207,43 @@ func (h *Handler) handleRakordaDelete(w http.ResponseWriter, r *http.Request, rc
 		return
 	}
 	w.WriteHeader(http.StatusNoContent)
+}
+
+type rakordaDateMover interface {
+	MoveDate(context.Context, auth.Principal, string, string, auth.RegencyScope, auth.ClientMeta) (bast.RakordaUpload, error)
+}
+
+// handleRakordaMove: PUT uploads/{id}/date {"date":"YYYY-MM-DD"} puts an
+// archived sheet on the date written on the paper (bast.manage).
+func (h *Handler) handleRakordaMove(w http.ResponseWriter, r *http.Request, rc requestContext, service RakordaService, id string) {
+	if r.Method != http.MethodPut {
+		methodNotAllowed(w, http.MethodPut)
+		return
+	}
+	mover, ok := service.(rakordaDateMover)
+	if !ok {
+		writeUnavailable(w)
+		return
+	}
+	if !h.authorize(w, r, rc.principal, "bast.manage") {
+		return
+	}
+	scope, ok := h.regencyScope(w, r, rc.principal)
+	if !ok {
+		return
+	}
+	var body struct {
+		Date string `json:"date"`
+	}
+	if !decodeJSON(w, r, &body) {
+		return
+	}
+	item, err := mover.MoveDate(r.Context(), rc.principal, id, body.Date, scope, clientMeta(r))
+	if err != nil {
+		writeServiceError(w, err)
+		return
+	}
+	writeData(w, http.StatusOK, item)
 }
 
 // handleRakordaDates mengembalikan tanggal distribusi dan jumlah peserta untuk

@@ -47,6 +47,11 @@ var baTypes = []struct{ code, label, wetKey, archiveKind string }{
 
 const perorangan = "individual"
 
+// baGroups: BA checked in the column of another. The Training 10% recap is
+// the one Training 10% BA of a kabupaten (user, 2026-12-15); teams that also
+// uploaded the per-day sheets see both in the one column, the recap first.
+var baGroups = map[string]string{"training-10-recap": "training-10"}
+
 // baTypeOf is the BA type of a wet-scan document key or an archive kind.
 func baTypeOf(wetKey, archiveKind string) (string, string) {
 	if strings.HasPrefix(wetKey, "closing-titik-serah@") {
@@ -62,9 +67,12 @@ func baTypeOf(wetKey, archiveKind string) (string, string) {
 
 // BAItem is one uploaded BA to check.
 type BAItem struct {
-	Key        string       `json:"key"`
-	Type       string       `json:"type"`
-	Label      string       `json:"label"`
+	Key   string `json:"key"`
+	Type  string `json:"type"`
+	Label string `json:"label"`
+	// Archive: the archive API path of an archived sheet (its own type when
+	// it is checked in another type's column).
+	Archive    string       `json:"archive,omitempty"`
 	Date       string       `json:"date"`
 	Source     string       `json:"source"` // scan (full PDF), wet (signature page image), archive (signed sheets)
 	ContentURL string       `json:"content_url"`
@@ -187,6 +195,12 @@ func (s *Service) baItems(ctx context.Context, q queryer, scheduleIDs []string) 
 				continue
 			}
 			it.ContentURL = baContentURL(it.Source, wetKey, it.Type, scheduleID, it.Date, uploadID, version)
+			if it.Source == "archive" {
+				it.Archive = it.Type
+			}
+			if group, ok := baGroups[it.Type]; ok {
+				it.Type = group
+			}
 		}
 		out[scheduleID] = append(out[scheduleID], it)
 	}
@@ -294,7 +308,8 @@ func (s *Service) BAItems(ctx context.Context, scheduleID, baType string, scope 
 	}
 	slices.SortStableFunc(out, func(a, b BAItem) int {
 		if a.Individual == nil || b.Individual == nil {
-			return 0
+			// A BA checked in another type's column (the Training 10% recap) comes first.
+			return cmp.Compare(btoi(a.Archive == "" || a.Archive == baType), btoi(b.Archive == "" || b.Archive == baType))
 		}
 		return cmp.Compare(a.Individual.SlotNumber, b.Individual.SlotNumber)
 	})
@@ -441,4 +456,11 @@ func (s *Service) RequestBARevision(ctx context.Context, actor auth.Principal, i
 		s.notifier.Wake()
 	}
 	return nil
+}
+
+func btoi(value bool) int {
+	if value {
+		return 1
+	}
+	return 0
 }

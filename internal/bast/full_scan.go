@@ -325,13 +325,25 @@ func (r *Repository) DeleteFullScan(ctx context.Context, actor auth.Principal, s
 	if cancelFinalFrom(ctx) {
 		exact, prefix := scanAggregateTypes(documentKey)
 		if exact != "" || prefix != "" {
-			tag, err := tx.Exec(ctx, `UPDATE bast_aggregate_documents SET status='superseded', updated_at=now()
+			rows, err := tx.Query(ctx, `UPDATE bast_aggregate_documents SET status='superseded', updated_at=now()
 				WHERE schedule_id::text=$1 AND document_date=$2::date AND status IN ('active','stale')
-				AND (document_type=$3 OR ($4 <> '' AND document_type LIKE $4 || '%'))`, scheduleID, date, exact, prefix)
+				AND (document_type=$3 OR ($4 <> '' AND document_type LIKE $4 || '%'))
+				RETURNING COALESCE(storage_key,'')`, scheduleID, date, exact, prefix)
 			if err != nil {
 				return fmt.Errorf("cancel final with full scan: %w", err)
 			}
-			cancelled = tag.RowsAffected()
+			// The cancelled finals leave the folder too, not only the scan.
+			finals, err := pgx.CollectRows(rows, pgx.RowTo[string])
+			if err != nil {
+				return fmt.Errorf("cancel final with full scan: %w", err)
+			}
+			cancelled = int64(len(finals))
+			stored = append(stored, finals...)
+			if exact == AggregateDocumentGasElpiji && cancelled > 0 {
+				if _, err := tx.Exec(ctx, `UPDATE bast_aggregate_documents SET status='stale', updated_at=now() WHERE schedule_id::text=$1 AND document_type=$2 AND status='active'`, scheduleID, AggregateDocumentGasElpijiMerged); err != nil {
+					return fmt.Errorf("mark merged gas stale: %w", err)
+				}
+			}
 		}
 	}
 	if err := audit.Record(ctx, tx, audit.Event{ActorUserID: actor.UserID, Action: "bast.full_scan_deleted", ResourceType: "bast_full_scan", ResourceID: scheduleID, Metadata: map[string]any{"document_key": documentKey, "document_date": date, "finals_cancelled": cancelled}, IPAddress: meta.IPAddress, UserAgent: meta.UserAgent}); err != nil {
@@ -393,6 +405,67 @@ type FullScanStatus struct {
 	Processing *FullScanProgress `json:"processing,omitempty"`
 	// MultiDate: BA ini bisa diunggah satu PDF untuk semua tanggal.
 	MultiDate bool `json:"multi_date,omitempty"`
+	// Final: the BA of this date is final (its own row offers its actions).
+	Final bool `json:"final,omitempty"`
+}
+
+type finalChecker interface {
+	HasActiveFinal(ctx context.Context, scheduleID, documentKey, date string) bool
+}
+
+// HasActiveFinal: the BA of a full-scan key has an active final on the date.
+func (r *Repository) HasActiveFinal(ctx context.Context, scheduleID, documentKey, date string) bool {
+	exact, prefix := scanAggregateTypes(documentKey)
+	if exact == "" && prefix == "" {
+		return false
+	}
+	var found bool
+	_ = r.pool.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM bast_aggregate_documents WHERE schedule_id::text=$1 AND document_date=$2::date AND status='active'
+		AND (document_type=$3 OR ($4 <> '' AND document_type LIKE $4 || '%')))`, scheduleID, date, exact, prefix).Scan(&found)
+	return found
+}
+
+type finalDateLister interface {
+	FinalDates(ctx context.Context, scheduleID, documentKey string, scope auth.RegencyScope) ([]string, error)
+}
+
+// FinalDates: the dates on which the BA of a full-scan key has an active
+// final or a signed scan, so a panel can open them without guessing.
+func (r *Repository) FinalDates(ctx context.Context, scheduleID, documentKey string, scope auth.RegencyScope) ([]string, error) {
+	exact, prefix := scanAggregateTypes(documentKey)
+	rows, err := r.pool.Query(ctx, `
+		SELECT DISTINCT d::text FROM (
+			SELECT a.document_date AS d, a.schedule_id FROM bast_aggregate_documents a
+			WHERE a.schedule_id::text=$1 AND a.status='active' AND ((a.document_type=$3 AND $3 <> '') OR ($4 <> '' AND a.document_type LIKE $4 || '%'))
+			UNION
+			SELECT s.document_date, s.schedule_id FROM bast_full_scans s WHERE s.schedule_id::text=$1 AND s.document_key=$2
+		) x JOIN program_schedules ps ON ps.id = x.schedule_id
+		WHERE $5 OR ps.regency_id::text = ANY($6)
+		ORDER BY 1`, scheduleID, documentKey, exact, prefix, scope.Unrestricted, scope.RegencyIDs)
+	if err != nil {
+		return nil, fmt.Errorf("list final dates: %w", err)
+	}
+	dates, err := pgx.CollectRows(rows, pgx.RowTo[string])
+	if err != nil {
+		return nil, fmt.Errorf("list final dates: %w", err)
+	}
+	return dates, nil
+}
+
+// Dates lists the dates on which the BA is final or scanned.
+func (s *FullScanService) Dates(ctx context.Context, documentKey, scheduleID string, scope auth.RegencyScope) ([]string, error) {
+	if _, ok := s.document(documentKey); !ok || strings.TrimSpace(scheduleID) == "" {
+		return nil, ErrInvalidInput
+	}
+	lister, ok := s.repository.(finalDateLister)
+	if !ok {
+		return []string{}, nil
+	}
+	key, err := s.scanKey(ctx, documentKey, scheduleID, scope)
+	if err != nil {
+		return nil, err
+	}
+	return lister.FinalDates(ctx, strings.TrimSpace(scheduleID), key, scope)
 }
 
 // FullScanView: Valid false berarti isi BA berubah setelah dipindai.
@@ -414,6 +487,9 @@ type FullScanService struct {
 	repository fullScanRepository
 	documents  map[string]FullScanDocument
 	wake       func()
+	// moveFinalize and movePrepare: see SetMover.
+	moveFinalize ScanFinalizer
+	movePrepare  map[string]MovePrepare
 }
 
 func NewFullScanService(repository fullScanRepository, documents map[string]FullScanDocument) *FullScanService {
@@ -472,6 +548,9 @@ func (s *FullScanService) Status(ctx context.Context, documentKey, scheduleID, d
 	}
 	if status.Processing, err = s.repository.FullScanProgress(ctx, scheduleID, key, date); err != nil {
 		return FullScanStatus{}, err
+	}
+	if checker, ok := s.repository.(finalChecker); ok {
+		status.Final = checker.HasActiveFinal(ctx, scheduleID, key, date)
 	}
 	return status, nil
 }
@@ -746,11 +825,29 @@ func (r *Repository) CancelFinal(ctx context.Context, actor auth.Principal, id s
 		}
 		return fmt.Errorf("cancel final: %w", err)
 	}
-	var stored []string
+	// Every version of this BA and date goes, with its PDF in the folder: a
+	// cancelled BA left there looked like a duplicate of the next final.
+	rows, err := tx.Query(ctx, `UPDATE bast_aggregate_documents SET status='superseded', updated_at=now()
+		WHERE schedule_id::text=$1 AND document_type=$2 AND document_date=$3::date AND (status IN ('active','stale') OR id::text=$4)
+		RETURNING COALESCE(storage_key,'')`, scheduleID, documentType, date, strings.TrimSpace(id))
+	if err != nil {
+		return fmt.Errorf("cancel other versions: %w", err)
+	}
+	stored, err := pgx.CollectRows(rows, pgx.RowTo[string])
+	if err != nil {
+		return fmt.Errorf("cancel other versions: %w", err)
+	}
+	if documentType == AggregateDocumentGasElpiji {
+		if _, err := tx.Exec(ctx, `UPDATE bast_aggregate_documents SET status='stale', updated_at=now() WHERE schedule_id::text=$1 AND document_type=$2 AND status='active'`, scheduleID, AggregateDocumentGasElpijiMerged); err != nil {
+			return fmt.Errorf("mark merged gas stale: %w", err)
+		}
+	}
 	if key := scanKeyOfAggregate(documentType); key != "" {
-		if stored, err = storedScanKeys(ctx, tx, scheduleID, key, date); err != nil {
+		scanKeys, err := storedScanKeys(ctx, tx, scheduleID, key, date)
+		if err != nil {
 			return err
 		}
+		stored = append(stored, scanKeys...)
 		if _, err := tx.Exec(ctx, `DELETE FROM bast_full_scans WHERE schedule_id::text=$1 AND document_key=$2 AND document_date=$3::date`, scheduleID, key, date); err != nil {
 			return fmt.Errorf("delete scan of cancelled final: %w", err)
 		}

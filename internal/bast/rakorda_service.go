@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"fmt"
+	"log"
 	"net/http"
 	"path/filepath"
 	"strings"
@@ -348,6 +349,49 @@ func (s *RakordaService) Delete(ctx context.Context, actor auth.Principal, id st
 	}
 	_, err = s.repository.DeleteRakordaUpload(ctx, actor, s.spec.kind, item.ID, scope, meta)
 	return err
+}
+
+type rakordaMover interface {
+	MoveRakordaUpload(context.Context, auth.Principal, RakordaKind, string, string, string, auth.RegencyScope, auth.ClientMeta) (RakordaUpload, error)
+}
+
+// MoveDate puts an archived sheet on another date (the date on the paper):
+// the record and the file name in the folder both change.
+func (s *RakordaService) MoveDate(ctx context.Context, actor auth.Principal, id, date string, scope auth.RegencyScope, meta auth.ClientMeta) (RakordaUpload, error) {
+	date = strings.TrimSpace(date)
+	if _, err := time.Parse("2006-01-02", date); err != nil {
+		return RakordaUpload{}, ErrInvalidInput
+	}
+	mover, ok := s.repository.(rakordaMover)
+	if !ok {
+		return RakordaUpload{}, ErrInvalidInput
+	}
+	item, err := s.repository.GetRakordaUpload(ctx, s.spec.kind, strings.TrimSpace(id), scope)
+	if err != nil {
+		return RakordaUpload{}, err
+	}
+	if item.EventDate == date {
+		return item, nil
+	}
+	ctxData, err := s.repository.GetDP3Context(ctx, item.ScheduleID, scope)
+	if err != nil {
+		return RakordaUpload{}, err
+	}
+	filename := formatRakordaUploadFilename(s.spec.labelFor(false), ctxData.RegencyName, date, item.MimeType)
+	moved, err := mover.MoveRakordaUpload(ctx, actor, s.spec.kind, item.ID, date, filename, scope, meta)
+	if err != nil {
+		return RakordaUpload{}, err
+	}
+	// The name in the folder carries the date; a failed rename leaves the
+	// record right and only the old name in the folder.
+	if movable, ok := s.storage.(media.MovableStorage); ok {
+		if folder, folderErr := media.BuildFolderPath(media.FolderPathInput{ProgramType: ctxData.ProgramType, ZoneName: ctxData.ZoneName, RegencyName: ctxData.RegencyName, Category: media.FolderBA, Child: s.spec.folder}); folderErr == nil {
+			if moveErr := movable.Move(ctx, item.StorageKey, folder, filename); moveErr != nil {
+				log.Printf("rakorda_move_rename id=%s err=%v", item.ID, moveErr)
+			}
+		}
+	}
+	return moved, nil
 }
 
 func safeFilenamePart(value string) string {

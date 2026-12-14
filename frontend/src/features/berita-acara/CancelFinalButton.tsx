@@ -37,7 +37,7 @@ export function CancelFinalButton({ id, label }: Props) {
       <DialogContent>
         <DialogHeader>
           <DialogTitle>Hapus final {label}?</DialogTitle>
-          <DialogDescription>Final dan pindaian tanggal ini dibatalkan (tetap tersimpan di riwayat). BA kembali belum final dan bisa diunggah lagi.</DialogDescription>
+          <DialogDescription>Semua versi final dan pindaian tanggal ini dibatalkan, dan file PDF-nya dihapus dari Google Drive (tercatat di riwayat). BA kembali belum final dan bisa diunggah lagi. Untuk BA dobel di tanggal yang salah, pakai Pindah tanggal di kartu Pindai lengkap.</DialogDescription>
         </DialogHeader>
         <DialogFooter>
           <Button variant="outline" onClick={() => setOpen(false)}>Batal</Button>

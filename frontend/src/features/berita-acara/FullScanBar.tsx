@@ -10,6 +10,7 @@ import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/components/u
 import { apiBlobRequest, ApiError, apiRequest } from '@/lib/api';
 import { useCan } from '@/lib/permissions';
 import { uploadRequest } from '@/lib/upload';
+import { datedByDistribution, MoveDateButton, moveFinal } from './MoveDateButton';
 import { ALL_DATES, fullScanBusy, fullScanDocuments, fullScanKey, fullScanPath, type FullScanStatus } from './fullScan';
 
 type DataResponse<T> = { data: T };
@@ -31,7 +32,8 @@ export function useFullScanStatus(scheduleID: string, document: string, date: st
   });
 }
 
-type Props = { scheduleID: string; document: string; date: string; label: string };
+/** onMoved: the BA was moved to another date (the panel can follow it). */
+type Props = { scheduleID: string; document: string; date: string; label: string; onMoved?: (to: string) => void };
 
 /**
  * Kartu "Pindai lengkap" sebuah BA, seperti kartu arsip Training: BA lengkap
@@ -44,7 +46,7 @@ type Props = { scheduleID: string; document: string; date: string; label: string
  * dikompres, lalu server memecahnya per tanggal dan per halaman di latar
  * belakang; pindaian dilihat halaman demi halaman.
  */
-export function FullScanCard({ scheduleID, document, date, label }: Props) {
+export function FullScanCard({ scheduleID, document, date, label, onMoved }: Props) {
   const canManage = useCan('bast.manage');
   const queryClient = useQueryClient();
   const inputID = useId();
@@ -127,7 +129,9 @@ export function FullScanCard({ scheduleID, document, date, label }: Props) {
             <CardTitle className="flex items-center gap-2 text-base"><ScanLine className="size-4 text-primary" aria-hidden="true" />Pindai lengkap</CardTitle>
             <p className="mt-1 text-sm text-muted-foreground">Untuk BA yang ditandatangani dan diparaf di kertas: cetak, lalu pindai semua {pages > 0 ? `${pages} ` : ''}halamannya atau unggah PDF-nya (hingga 500 MB, tanpa dikompres). Setelah pindaian selesai diproses, {label} otomatis difinalisasi dengan pindaian itu.</p>
           </div>
-          <div className="flex flex-wrap items-center gap-2">
+          <div className="flex flex-wrap items-center justify-end gap-2">
+              {/* A scanned or final BA (also a final without scan) moves to the date on its paper. */}
+              {(scan || data.final) && !datedByDistribution.has(document.split('@')[0]) && <MoveDateButton date={date} label={label} onMoved={onMoved} move={moveFinal(scheduleID, document, date)} />}
               <Button variant="outline" disabled={printing} onClick={() => void openPDF('print')}><Printer aria-hidden="true" />{printing ? 'Menyiapkan...' : 'Cetak untuk TTD basah'}</Button>
               {canManage && <>
                 {pickFile(inputID, false)}
@@ -160,7 +164,7 @@ export function FullScanCard({ scheduleID, document, date, label }: Props) {
               <span className="text-xs text-muted-foreground">{scan.page_count} halaman{scan.byte_size ? ` · ${formatSize(scan.byte_size)}` : ''} · {new Intl.DateTimeFormat('id-ID', { dateStyle: 'medium', timeStyle: 'short' }).format(new Date(scan.uploaded_at))}{data.code ? ` · Kode ${data.code}` : ''}</span>
               {!scan.valid && <span className="block text-xs text-destructive">Isi {label} berubah setelah dipindai. Cetak ulang dan pindai lagi, atau hapus pindaian agar BA dibuat sistem.</span>}
             </div>
-            <div className="flex gap-1">
+            <div className="flex flex-wrap justify-end gap-1">
               <Button variant="ghost" size="sm" onClick={() => setViewing(true)}><Eye aria-hidden="true" />Lihat</Button>
               <Button variant="ghost" size="sm" onClick={() => void openPDF('scan')}><Download aria-hidden="true" />PDF utuh</Button>
               {canManage && <Button variant="ghost" size="icon-sm" aria-label={`Hapus pindaian ${label}`} disabled={busy} onClick={() => remove.mutate()}><Trash2 /></Button>}
@@ -216,6 +220,20 @@ export function ScanPagesDialog({ scheduleID, document, date, label, pageCount, 
   }, [blob.data, page, lastPage]);
   const go = (next: number) => setPage(Math.min(lastPage, Math.max(firstPage, next)));
   const total = lastPage - firstPage + 1;
+  // The dialog is modal: ← → turn its pages wherever the pointer is.
+  useEffect(() => {
+    const onKey = (event: KeyboardEvent) => {
+      if (event.ctrlKey || event.metaKey || event.altKey) return;
+      const turn = { ArrowRight: 1, PageDown: 1, ArrowLeft: -1, PageUp: -1 }[event.key];
+      if (event.key === 'Home') setPage(firstPage);
+      else if (event.key === 'End') setPage(lastPage);
+      else if (turn) setPage((value) => Math.min(lastPage, Math.max(firstPage, value + turn)));
+      else return;
+      event.preventDefault();
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [firstPage, lastPage]);
   return <Dialog open onOpenChange={(open) => { if (!open) onClose(); }}>
     <DialogContent className="sm:max-w-3xl" aria-label={`Pindaian ${label}`}>
       <DialogHeader><DialogTitle>Pindaian {label}</DialogTitle></DialogHeader>

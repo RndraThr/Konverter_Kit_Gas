@@ -203,7 +203,7 @@ export function GasElpijiPanel({ scheduleID, regencyName, programType, defaultDa
       </Card>
     </div>
 
-    {documentDate !== '' && <FullScanCard scheduleID={scheduleID} document={documentKey} date={documentDate} label={`BA Gas Elpiji ${formatDate(documentDate)}`} />}
+    {documentDate !== '' && <FullScanCard scheduleID={scheduleID} document={documentKey} date={documentDate} onMoved={setDocumentDate} label={`BA Gas Elpiji ${formatDate(documentDate)}`} />}
 
     <Card>
       <CardHeader className="border-b"><div className="flex flex-wrap items-center justify-between gap-3"><div><CardTitle className="flex items-center gap-2 text-base"><Files className="size-4 text-primary" aria-hidden="true" />Daftar penerimaan & BA gabungan</CardTitle><p className="mt-1 text-sm text-muted-foreground">Semua penerimaan final digabung urut tanggal menjadi satu BA Gas LPG.</p></div><Badge variant="outline">{receipts.length} penerimaan · {formatCount(totalCylinders)} tabung</Badge></div></CardHeader>

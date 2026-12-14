@@ -325,6 +325,7 @@ type Dependencies struct {
 	BASTSignatory       BASTSignatoryService
 	BASTWetSignature    BASTWetSignatureService
 	BASTFullScan        BASTFullScanService
+	BASTPrint           BASTPrintService
 	BASTOverview        BASTOverviewService
 	BASTHandover        BASTHandoverService
 	BASTSignatureLayout BASTSignatureLayoutService
@@ -602,6 +603,8 @@ func (h *Handler) routeProtected(w http.ResponseWriter, r *http.Request, rc requ
 		h.handleBASTRakorda(w, r, rc, h.deps.Training10Recap, strings.TrimPrefix(path, "bast/training-10-recap/"))
 	case strings.HasPrefix(path, "bast/training-100/"):
 		h.handleBASTRakorda(w, r, rc, h.deps.Training100, strings.TrimPrefix(path, "bast/training-100/"))
+	case path == "bast/print" || strings.HasPrefix(path, "bast/print/"):
+		h.handleBASTPrint(w, r, rc, strings.TrimPrefix(strings.TrimPrefix(path, "bast/print"), "/"))
 	case path == "bast/full-scan" || strings.HasPrefix(path, "bast/full-scan/"):
 		h.handleBASTFullScan(w, r, rc, strings.TrimPrefix(strings.TrimPrefix(path, "bast/full-scan"), "/"))
 	case path == "bast/wet-signature" || strings.HasPrefix(path, "bast/wet-signature/"):

@@ -15,6 +15,7 @@ import { useCan } from '@/lib/permissions';
 import type { ProgramType } from '../programs/types';
 import { PdfPreview } from './PdfPreview';
 import { SignatureSettingsPanel } from './SignatureSettingsPanel';
+import { FinalDateChips } from './FinalDateChips';
 import { FullScanCard } from './FullScanBar';
 import { useWetSignatureBlocked, WetSignatureHint } from './WetSignatureBar';
 import { PemeriksaanFormsEditor } from './PemeriksaanFormsEditor';
@@ -132,6 +133,7 @@ export function PemeriksaanPanel({ scheduleID, programID, regencyName, programTy
             </div>
             <DocumentInfoFields scheduleID={scheduleID} fields={[{ key: 'consultant_company_name', label: 'Pemasok' }]} />
           </div>
+          <FinalDateChips scheduleID={scheduleID} document="ba-pemeriksaan" date={documentDate} onPick={setDocumentDate} />
           {canOpenSetup && <div className="-mt-1 flex flex-wrap gap-x-4 gap-y-1 text-xs font-medium">
               <Link className="inline-flex items-center gap-1 text-primary hover:underline" to={`/persiapan-program?tab=zones&program=${encodeURIComponent(programID)}`}>Isi No. PO per zona<ExternalLink className="size-3" aria-hidden="true" /></Link>
               <Link className="inline-flex items-center gap-1 text-primary hover:underline" to="/persiapan-program?tab=templates">Merk & barang di Template Paket<ExternalLink className="size-3" aria-hidden="true" /></Link>
@@ -153,7 +155,7 @@ export function PemeriksaanPanel({ scheduleID, programID, regencyName, programTy
         </CardContent>
       </Card>
     </div>
-    {ready && documentDate !== '' && <FullScanCard scheduleID={scheduleID} document="ba-pemeriksaan" date={documentDate} label="BA Pemeriksaan" />}
+    {ready && documentDate !== '' && <FullScanCard scheduleID={scheduleID} document="ba-pemeriksaan" date={documentDate} onMoved={setDocumentDate} label="BA Pemeriksaan" />}
 
     {showEditor && <PemeriksaanFormsEditor forms={forms} entries={summary.data.data.entries ?? []} canManage={canManage} canDelete={isSuperAdmin} saving={saveProfile.isPending} onChange={setForms} onSave={() => saveProfile.mutate()} />}
   </div>;

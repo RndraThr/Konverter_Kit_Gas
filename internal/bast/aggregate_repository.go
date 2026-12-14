@@ -129,6 +129,12 @@ func (r *Repository) ActivateAggregate(ctx context.Context, actor auth.Principal
 			return AggregateActivationResult{}, err
 		}
 	}
+	// Versions marked stale (data changed after they were final) are replaced
+	// by this one too: their PDFs would otherwise stay in the folder beside it.
+	staleKeys, err := supersedeStaleAggregates(ctx, tx, input.ScheduleID, input.DocumentType, input.DocumentDate)
+	if err != nil {
+		return AggregateActivationResult{}, err
+	}
 
 	var doc AggregateDocument
 	err = tx.QueryRow(ctx, `INSERT INTO bast_aggregate_documents(schedule_id,program_id,regency_id,document_type,document_date,filename,recipient_count,page_count,version,status,checksum,storage_key,snapshot_json,finalized_by) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,'active',$10,$11,$12::jsonb,NULLIF($13,'')::uuid) RETURNING `+aggregateColumns,
@@ -143,7 +149,20 @@ func (r *Repository) ActivateAggregate(ctx context.Context, actor auth.Principal
 	if err := tx.Commit(ctx); err != nil {
 		return AggregateActivationResult{}, err
 	}
+	r.deleteStored(ctx, staleKeys)
 	return AggregateActivationResult{Document: doc, OldStorageKey: current.StorageKey}, nil
+}
+
+// supersedeStaleAggregates retires the stale versions of one BA and date and
+// returns their stored PDFs, to delete once the transaction is committed.
+func supersedeStaleAggregates(ctx context.Context, tx pgx.Tx, scheduleID, documentType, documentDate string) ([]string, error) {
+	rows, err := tx.Query(ctx, `UPDATE bast_aggregate_documents SET status='superseded',updated_at=now()
+		WHERE schedule_id=$1 AND document_type=$2 AND document_date=$3 AND status='stale'
+		RETURNING COALESCE(storage_key,'')`, scheduleID, documentType, documentDate)
+	if err != nil {
+		return nil, fmt.Errorf("supersede stale aggregates: %w", err)
+	}
+	return pgx.CollectRows(rows, pgx.RowTo[string])
 }
 
 func (r *Repository) RecordAggregateCleanupFailure(ctx context.Context, id, message string) error {

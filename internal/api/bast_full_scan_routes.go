@@ -26,6 +26,27 @@ type BASTFullScanService interface {
 	CancelFinal(context.Context, auth.Principal, string, auth.RegencyScope, auth.ClientMeta) error
 }
 
+type fullScanMover interface {
+	Move(context.Context, auth.Principal, string, string, string, string, auth.RegencyScope, auth.ClientMeta) (bast.MoveResult, error)
+}
+
+type fullScanDateLister interface {
+	Dates(context.Context, string, string, auth.RegencyScope) ([]string, error)
+}
+
+// moveFinalMessage: why a moved BA is not final yet, for the coordinator.
+func moveFinalMessage(reason string) string {
+	switch {
+	case strings.Contains(reason, "signatories"):
+		return "Penandatangan BA belum lengkap. Lengkapi di Penandatangan, lalu finalisasi."
+	case strings.Contains(reason, "not found"):
+		return "Isian BA di tanggal baru belum ada. Isi lalu finalisasi."
+	case strings.Contains(reason, "recipients"):
+		return "Belum ada penerima di tanggal baru."
+	}
+	return "Finalisasi di tanggal baru belum berhasil. Buka BA-nya lalu finalisasi."
+}
+
 // handleBASTFullScan melayani /api/v1/bast/full-scan
 // (?schedule_id=&document=&date=[&location_id=]):
 //
@@ -53,6 +74,54 @@ func (h *Handler) handleBASTFullScan(w http.ResponseWriter, r *http.Request, rc 
 	query := r.URL.Query()
 	scheduleID, document, date := strings.TrimSpace(query.Get("schedule_id")), strings.TrimSpace(query.Get("document")), strings.TrimSpace(query.Get("date"))
 	switch suffix {
+	case "dates":
+		// GET dates?schedule_id=&document=[&location_id=]: dates with a final or scan.
+		if r.Method != http.MethodGet {
+			methodNotAllowed(w, http.MethodGet)
+			return
+		}
+		lister, ok := service.(fullScanDateLister)
+		if !ok {
+			writeUnavailable(w)
+			return
+		}
+		if !h.authorize(w, r, rc.principal, "bast.view") {
+			return
+		}
+		dates, err := lister.Dates(r.Context(), document, scheduleID, scope)
+		if err != nil {
+			writeServiceError(w, err)
+			return
+		}
+		if dates == nil {
+			dates = []string{}
+		}
+		writeData(w, http.StatusOK, dates)
+	case "move":
+		// POST move?schedule_id=&document=&date=FROM&to=TO[&location_id=]:
+		// the BA of one date, with its signed scan, goes to another date.
+		if r.Method != http.MethodPost {
+			methodNotAllowed(w, http.MethodPost)
+			return
+		}
+		mover, ok := service.(fullScanMover)
+		if !ok {
+			writeUnavailable(w)
+			return
+		}
+		if !h.authorize(w, r, rc.principal, "bast.manage") {
+			return
+		}
+		to := strings.TrimSpace(query.Get("to"))
+		result, err := mover.Move(r.Context(), rc.principal, document, scheduleID, date, to, scope, clientMeta(r))
+		if err != nil {
+			writeServiceError(w, err)
+			return
+		}
+		if result.FinalError != "" {
+			result.FinalError = moveFinalMessage(result.FinalError)
+		}
+		writeData(w, http.StatusOK, result)
 	case "final":
 		if r.Method != http.MethodDelete {
 			methodNotAllowed(w, http.MethodDelete)

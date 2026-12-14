@@ -14,6 +14,7 @@ import type { ProgramType } from '../programs/types';
 import { PdfPreview } from './PdfPreview';
 import { SignatureSettingsPanel } from './SignatureSettingsPanel';
 import { CancelFinalButton } from './CancelFinalButton';
+import { FinalDateChips } from './FinalDateChips';
 import { FullScanCard } from './FullScanBar';
 import { useWetSignatureBlocked, WetSignatureHint } from './WetSignatureBar';
 import type { AggregateDocument, ClosingKabupatenRow } from './types';
@@ -101,6 +102,7 @@ export function ClosingKabupatenPanel({ scheduleID, regencyName, programType, de
               <FormField label="Tanggal closing" type="date" value={documentDate} onChange={(e) => setDocumentDate(e.target.value)} />
               <p className="text-xs text-muted-foreground">Baris diambil otomatis dari BA Serah Terima final setiap titik serah.</p>
             </div>
+            <FinalDateChips scheduleID={scheduleID} document="closing-kabupaten" date={documentDate} onPick={setDocumentDate} />
             <div className="flex flex-wrap items-center justify-between gap-2 border-t pt-4">
               <Button variant="ghost" onClick={() => setShowSignatures((value) => !value)}><Signature />{showSignatures ? 'Tutup penandatangan' : 'Penandatangan'}</Button>
               {canManage && <Button disabled={busy || status !== 'ready' || pendingLocations.length > 0 || wetBlocked} onClick={() => finalize.mutate()}><RefreshCw className={finalize.isPending ? 'animate-spin' : ''} />{finalize.isPending ? 'Menyinkronkan...' : 'Finalisasi & sinkronkan'}</Button>}
@@ -122,7 +124,7 @@ export function ClosingKabupatenPanel({ scheduleID, regencyName, programType, de
             <Button className="justify-start" variant="ghost" onClick={() => setShowRows((value) => !value)}>{showRows ? 'Sembunyikan rincian' : `Lihat ${rowItems.length} baris titik serah`}</Button>
           </CardContent>
         </Card>
-        <FullScanCard scheduleID={scheduleID} document="closing-kabupaten" date={documentDate} label="Closing Kabupaten" />
+        <FullScanCard scheduleID={scheduleID} document="closing-kabupaten" date={documentDate} onMoved={setDocumentDate} label="Closing Kabupaten" />
       </div>
     </div>
 

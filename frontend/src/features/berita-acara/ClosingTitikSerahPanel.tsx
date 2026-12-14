@@ -15,6 +15,7 @@ import type { ProgramType } from '../programs/types';
 import { PdfPreview } from './PdfPreview';
 import { SignatureSettingsPanel } from './SignatureSettingsPanel';
 import { CancelFinalButton } from './CancelFinalButton';
+import { FinalDateChips } from './FinalDateChips';
 import { FullScanCard } from './FullScanBar';
 import { useWetSignatureBlocked, WetSignatureHint } from './WetSignatureBar';
 import { handoverQueryKey, HandoverLocationsEditor } from './HandoverLocationsEditor';
@@ -149,6 +150,7 @@ export function ClosingTitikSerahPanel({ scheduleID, regencyName, programType, d
               <FormField label="Tanggal BA" type="date" value={documentDate} onChange={(e) => setDocumentDate(e.target.value)} />
               <p className="text-xs text-muted-foreground">Satu BA per titik serah, merangkum semua tanggal distribusi penerima lokasi ini.</p>
             </div>
+            {locationID !== '' && <FinalDateChips scheduleID={scheduleID} document={wetDocument} date={documentDate} onPick={setDocumentDate} />}
             <div className="flex flex-wrap items-center justify-between gap-2 border-t pt-4">
               <Button variant="ghost" onClick={() => setShowSignatures((value) => !value)}><Signature />{showSignatures ? 'Tutup penandatangan' : 'Penandatangan'}</Button>
               {canManage && <Button disabled={busy || status !== 'ready' || wetBlocked} onClick={() => finalize.mutate()}><RefreshCw className={finalize.isPending ? 'animate-spin' : ''} />{finalize.isPending ? 'Menyinkronkan...' : 'Finalisasi & sinkronkan'}</Button>}
@@ -170,7 +172,7 @@ export function ClosingTitikSerahPanel({ scheduleID, regencyName, programType, d
             <Button className="justify-start" variant="ghost" onClick={() => setShowRows((value) => !value)}>{showRows ? 'Sembunyikan rincian' : `Lihat ${rowItems.length} baris closing harian`}</Button>
           </CardContent>
         </Card>
-        {locationID !== '' && <FullScanCard scheduleID={scheduleID} document={wetDocument} date={documentDate} label="BA Serah Terima" />}
+        {locationID !== '' && <FullScanCard scheduleID={scheduleID} document={wetDocument} date={documentDate} onMoved={setDocumentDate} label="BA Serah Terima" />}
       </div>
     </div>
 

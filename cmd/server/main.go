@@ -216,7 +216,7 @@ func run(ctx context.Context, cfg config.Config) error {
 	bast.RequireSignedScan = true
 	// Uploading the signed scan is finalizing: the worker finalizes each date
 	// once its scan is stored (user, 2026-12-08).
-	fullScanWorker.SetFinalizer(func(ctx context.Context, actor auth.Principal, scheduleID, documentKey, date string) error {
+	scanFinalizer := func(ctx context.Context, actor auth.Principal, scheduleID, documentKey, date string) error {
 		scope := auth.RegencyScope{Unrestricted: true}
 		meta := auth.ClientMeta{UserAgent: "pindaian-otomatis"}
 		base, location, _ := strings.Cut(documentKey, "@")
@@ -238,7 +238,19 @@ func run(ctx context.Context, cfg config.Config) error {
 			_, err = bastGasElpijiService.FinalizeDraft(ctx, actor, scheduleID, date, scope, meta)
 		}
 		return err
-	})
+	}
+	fullScanWorker.SetFinalizer(scanFinalizer)
+	// Moving a BA to its right date finalizes it there; Pemeriksaan (all its
+	// forms share one scan) is finalized by hand after an upload, but a move
+	// finalizes it too.
+	moveFinalizer := func(ctx context.Context, actor auth.Principal, scheduleID, documentKey, date string) error {
+		if documentKey == "ba-pemeriksaan" {
+			_, err := bastPemeriksaanService.Finalize(ctx, actor, scheduleID, date, nil, auth.RegencyScope{Unrestricted: true}, auth.ClientMeta{UserAgent: "pindah-tanggal"})
+			return err
+		}
+		return scanFinalizer(ctx, actor, scheduleID, documentKey, date)
+	}
+	moveDocuments := map[string]bast.MovePrepare{"gas-elpiji": bastGasElpijiService.MoveInput}
 	go bast.NewStaleChecker(bastRepository, fullScanDocuments).Run(ctx, 2*time.Minute)
 	apiHandler := apihttp.NewHandler(apihttp.Dependencies{
 		Auth:                  authService,
@@ -282,7 +294,8 @@ func run(ctx context.Context, cfg config.Config) error {
 		}),
 		BASTOverview: bastRepository,
 		BASTHandover: bast.NewHandoverService(bastRepository),
-		BASTFullScan: bastFullScanService(fullScanWorker, bastRepository, fullScanDocuments),
+		BASTPrint:    bast.NewPrintService(bastRepository, mediaStorage),
+		BASTFullScan: bastFullScanService(fullScanWorker, bastRepository, fullScanDocuments, moveFinalizer, moveDocuments),
 		BASTWetSignature: bast.NewWetSignatureService(bastRepository, map[string]bast.WetPreviewer{
 			"dp3":                 bastDP3Service,
 			"rekap-harian":        bastDailyRecapService,
@@ -356,9 +369,10 @@ func run(ctx context.Context, cfg config.Config) error {
 }
 
 // bastFullScanService: unggahan pindaian membangunkan pekerja pemecahnya.
-func bastFullScanService(worker *bast.FullScanWorker, repository *bast.Repository, documents map[string]bast.FullScanDocument) *bast.FullScanService {
+func bastFullScanService(worker *bast.FullScanWorker, repository *bast.Repository, documents map[string]bast.FullScanDocument, moveFinalize bast.ScanFinalizer, movePrepare map[string]bast.MovePrepare) *bast.FullScanService {
 	service := bast.NewFullScanService(repository, documents)
 	service.SetWorker(worker.Wake)
+	service.SetMover(moveFinalize, movePrepare)
 	return service
 }
 
