@@ -86,6 +86,6 @@ export function PdfPreview({ blob, isPending, isError, label, errorDescription, 
       </Suspense>
       // key memaksa iframe dimuat ulang saat halaman berganti; viewer PDF
       // browser tidak selalu bereaksi pada perubahan fragment saja.
-      : <iframe key={current} title={`Preview ${label}`} src={`${url}#page=${current}`} className="h-[75vh] w-full rounded-lg border bg-muted/10 [:fullscreen_&]:h-[calc(100vh-3.5rem)]" />}
+      : <iframe key={current} title={`Preview ${label}`} src={current > 1 || page ? `${url}#page=${current}` : url} className="h-[75vh] w-full rounded-lg border bg-muted/10 [:fullscreen_&]:h-[calc(100vh-3.5rem)]" />}
   </div>;
 }
