@@ -81,6 +81,36 @@ func (r *Repository) GetRakordaUpload(ctx context.Context, kind RakordaKind, id 
 	return item, nil
 }
 
+// MoveRakordaUpload sets the date of an archived sheet (and its new filename).
+func (r *Repository) MoveRakordaUpload(ctx context.Context, actor auth.Principal, kind RakordaKind, id, eventDate, filename string, scope auth.RegencyScope, meta auth.ClientMeta) (RakordaUpload, error) {
+	tx, err := r.pool.Begin(ctx)
+	if err != nil {
+		return RakordaUpload{}, err
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+	var item RakordaUpload
+	var from string
+	err = tx.QueryRow(ctx, `
+		UPDATE bast_rakorda_uploads u SET event_date=$3::date, original_name=$4
+		FROM program_schedules ps, (SELECT event_date::text AS old FROM bast_rakorda_uploads WHERE id=$1) prev
+		WHERE u.id=$1 AND u.document_kind=$2 AND ps.id=u.schedule_id AND ($5 OR ps.regency_id::text=ANY($6))
+		RETURNING u.id::text,u.schedule_id::text,u.document_kind,u.event_date::text,u.original_name,u.mime_type,u.byte_size,u.storage_key,u.created_at,prev.old
+	`, id, kind, eventDate, filename, scope.Unrestricted, scope.RegencyIDs).Scan(&item.ID, &item.ScheduleID, &item.DocumentKind, &item.EventDate, &item.OriginalName, &item.MimeType, &item.ByteSize, &item.StorageKey, &item.CreatedAt, &from)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return RakordaUpload{}, ErrNotFound
+	}
+	if err != nil {
+		return RakordaUpload{}, fmt.Errorf("move %s upload: %w", kind, err)
+	}
+	if err := audit.Record(ctx, tx, audit.Event{ActorUserID: actor.UserID, Action: "bast.document_date_moved", ResourceType: "bast_rakorda_upload", ResourceID: item.ID, Metadata: map[string]any{"schedule_id": item.ScheduleID, "document_kind": kind, "from": from, "to": eventDate}, IPAddress: meta.IPAddress, UserAgent: meta.UserAgent}); err != nil {
+		return RakordaUpload{}, err
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return RakordaUpload{}, err
+	}
+	return item, nil
+}
+
 func (r *Repository) DeleteRakordaUpload(ctx context.Context, actor auth.Principal, kind RakordaKind, id string, scope auth.RegencyScope, meta auth.ClientMeta) (RakordaUpload, error) {
 	tx, err := r.pool.Begin(ctx)
 	if err != nil {

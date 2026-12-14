@@ -3,6 +3,7 @@ import { Check, CheckCheck, CircleCheck, Flag, RotateCcw } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import { toast } from 'sonner';
 import { Button } from '@/components/ui/button';
+import { PrintBookButton } from '../berita-acara/PrintBookDialog';
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from '@/components/ui/dialog';
 import { Input } from '@/components/ui/input';
 import { useCan } from '@/lib/permissions';
@@ -10,6 +11,7 @@ import { cn } from '@/lib/utils';
 import { approveBA, monitoringKey, requestBARevision, useBAItems, useQuickReasons } from './api';
 import { ApproveAllConfirm, ReasonChips, ShortcutHelp, togglePhrase } from './QuickActions';
 import { BADocument } from './BADocument';
+import { BAItemActions } from './BAItemActions';
 import { prefetchPdfPages } from './pdfPages';
 import { useRotateFile } from './useRotateFile';
 import type { ZoomHandle } from './ZoomableImage';
@@ -28,6 +30,8 @@ function StateBadge({ item }: { item: BAItem }) {
 
 /** What names an item in the list: its date, or the recipient of a BA Perorangan. */
 const itemTitle = (item: BAItem) => (item.individual ? `#${item.individual.slot_number} ${item.recipient ?? ''}`.trim() : formatDate(item.date));
+/** A BA checked in another type's column (the Training 10% recap) says which BA it is. */
+const itemKind = (item: BAItem) => (item.archive && item.archive !== item.type ? `${item.label} · ` : '');
 
 /**
  * Check of one BA type of a kabupaten: its uploads (per date; BA Perorangan
@@ -51,7 +55,10 @@ export function BAReviewDialog({ scheduleId, type, regencyName, onClose }: { sch
   const rotation = useRotateFile(scheduleId);
   const zoom = useRef<ZoomHandle>(null);
   useEffect(() => { setIndex(0); setReason(''); setFlagging(false); setConfirmAll(false); }, [scheduleId, type]);
-  useEffect(() => { setReason(''); setFlagging(false); }, [index]);
+  // Page of the shown document: ← → turn pages, then go on to the next document.
+  const [page, setPage] = useState(0);
+  const [pageCount, setPageCount] = useState(1);
+  useEffect(() => { setReason(''); setFlagging(false); setPage(0); setPageCount(1); }, [index]);
 
   const list = items.data ?? [];
   const current = list[Math.min(index, Math.max(list.length - 1, 0))];
@@ -109,8 +116,12 @@ export function BAReviewDialog({ scheduleId, type, regencyName, onClose }: { sch
       else if (flagging && (key === 'ArrowUp' || key === 'ArrowDown') && baReasons.length) setCursor((c) => (c + (key === 'ArrowDown' ? 1 : baReasons.length - 1)) % baReasons.length);
       else if (flagging && key === ' ' && baReasons[cursor]) setReason((value) => togglePhrase(value, baReasons[cursor]));
       else if (flagging && key === 'Enter' && event.shiftKey && reason.trim() && !busy) revise.mutate();
-      else if (key === 'ArrowDown' || key === 'ArrowRight') setIndex((i) => Math.min(i + 1, list.length - 1));
-      else if (key === 'ArrowUp' || key === 'ArrowLeft') setIndex((i) => Math.max(i - 1, 0));
+      else if ((key === 'ArrowRight' || key === 'PageDown') && page < pageCount - 1) setPage(page + 1);
+      else if ((key === 'ArrowLeft' || key === 'PageUp') && page > 0) setPage(page - 1);
+      else if (key === 'Home' && pageCount > 1) setPage(0);
+      else if (key === 'End' && pageCount > 1) setPage(pageCount - 1);
+      else if (key === 'ArrowDown' || key === 'ArrowRight' || key === 'PageDown') setIndex((i) => Math.min(i + 1, list.length - 1));
+      else if (key === 'ArrowUp' || key === 'ArrowLeft' || key === 'PageUp') setIndex((i) => Math.max(i - 1, 0));
       else if (key === 'a' && event.shiftKey) { if (!event.repeat && canReview && fresh.length > 0 && !busy) approve.mutate(fresh.map((item) => item.key)); }
       else if (key === 'a' && canApprove && !busy) approve.mutate([current.key]);
       else if (key === 'q' && canRotate) rotation.rotate('ba', current.key, -90, kind);
@@ -130,9 +141,12 @@ export function BAReviewDialog({ scheduleId, type, regencyName, onClose }: { sch
 
   return <Dialog open={open} onOpenChange={(value) => { if (!value) onClose(); }}>
     <DialogContent className="flex h-dvh w-screen max-w-none flex-col gap-0 overflow-hidden rounded-none p-0 ring-0 sm:max-w-none">
-      <div className="border-b px-4 py-2.5 pr-12">
-        <DialogTitle className="truncate">{baLabel(type)} · {regencyName}</DialogTitle>
-        <DialogDescription className="text-xs">{items.data ? `${list.length} dokumen · ${fresh.length} belum dicek` : ' '}</DialogDescription>
+      <div className="flex items-center gap-3 border-b px-4 py-2.5 pr-12">
+        <div className="min-w-0 flex-1">
+          <DialogTitle className="truncate">{baLabel(type)} · {regencyName}</DialogTitle>
+          <DialogDescription className="text-xs">{items.data ? `${list.length} dokumen · ${fresh.length} belum dicek` : ' '}</DialogDescription>
+        </div>
+        <PrintBookButton scheduleID={scheduleId} regencyName={regencyName} />
       </div>
       {items.isPending ? <p className="m-auto text-sm text-muted-foreground">Memuat BA…</p>
         : items.isError ? <p className="m-auto text-sm text-destructive">{items.error.message}</p>
@@ -142,13 +156,14 @@ export function BAReviewDialog({ scheduleId, type, regencyName, onClose }: { sch
             {list.map((item, i) => <li key={item.key}>
               <button ref={i === index ? currentRow : undefined} type="button" onClick={() => setIndex(i)} aria-current={i === index} className={cn('mb-1 w-full rounded-md px-2.5 py-2 text-left text-sm hover:bg-muted', i === index && 'bg-muted ring-1 ring-primary/40')}>
                 <span className="flex items-center justify-between gap-2"><span className="min-w-0 truncate font-medium">{itemTitle(item)}</span><StateBadge item={item} /></span>
-                <span className="block truncate text-xs text-muted-foreground">{item.individual ? `${formatDate(item.date)} · ` : ''}{baSourceLabels[item.source]}</span>
+                <span className="block truncate text-xs text-muted-foreground">{itemKind(item)}{item.individual ? `${formatDate(item.date)} · ` : ''}{baSourceLabels[item.source]}</span>
               </button>
             </li>)}
           </ul>
           <div className="relative flex min-h-0 bg-neutral-900"><ShortcutHelp open={help} onClose={() => setHelp(false)} />{current ? <>
             <BADocument ref={zoom} key={current.key} item={{ ...current, content_url: rotation.src('ba', current.key, current.content_url) }}
               rotation={rotation.angle('ba', current.key)} rotating={rotation.saving('ba', current.key)}
+              page={page} onPage={setPage} onPageCount={setPageCount}
               onRotate={canRotate ? (delta) => rotation.rotate('ba', current.key, delta, current.mime_type.startsWith('image/') ? 'image' : 'pdf') : undefined} />
           </> : null}</div>
           <aside className="flex min-h-0 flex-col border-l">
@@ -162,6 +177,7 @@ export function BAReviewDialog({ scheduleId, type, regencyName, onClose }: { sch
                 {current.review.status === 'approved' ? 'Disetujui' : `Revisi${current.review.reason ? `: ${current.review.reason}` : ''}`} · {current.review.reviewed_by} · {formatTime(current.review.reviewed_at)}
               </p> : null}
               <p className="text-xs text-muted-foreground">Periksa tanda tangan, stempel, tanggal, dan isi. Dokumen yang diganti lapangan perlu dicek ulang.</p>
+              <BAItemActions scheduleID={scheduleId} item={current} />
             </div> : null}
             {canReview && current ? <div className="space-y-2 border-t p-3">
               {confirmAll ? <ApproveAllConfirm count={fresh.length} what="BA baru" busy={busy} onCancel={() => setConfirmAll(false)} onConfirm={() => approve.mutate(fresh.map((item) => item.key))} />
@@ -180,7 +196,7 @@ export function BAReviewDialog({ scheduleId, type, regencyName, onClose }: { sch
                   <Button variant="outline" className="flex-1" disabled={busy || fresh.length === 0} onClick={() => setConfirmAll(true)}><CheckCheck />Setujui {fresh.length || ''} baru</Button>
                 </div>
               </>}
-              <p className="text-center text-[11px] text-muted-foreground">↑ ↓ dokumen · Q/E putar · R revisi · A setujui · ? bantuan</p>
+              <p className="text-center text-[11px] text-muted-foreground">← → halaman · ↑ ↓ dokumen · Q/E putar · R revisi · A setujui · ? bantuan</p>
             </div> : null}
           </aside>
         </div>}

@@ -1,5 +1,5 @@
 import { ChevronLeft, ChevronRight } from 'lucide-react';
-import { forwardRef, useState } from 'react';
+import { forwardRef, useEffect, useState } from 'react';
 import { Button } from '@/components/ui/button';
 import { usePdfPages } from './pdfPages';
 import type { BAItem } from './types';
@@ -12,6 +12,11 @@ type Props = {
   /** Rotate buttons in the viewer (null: not allowed). */
   onRotate?: (delta: number) => void;
   rotating?: boolean;
+  /** Page shown (0-based) when the parent drives it (← → keys). */
+  page?: number;
+  onPage?: (page: number) => void;
+  /** Number of pages once the document is open. */
+  onPageCount?: (count: number) => void;
 };
 
 /**
@@ -21,10 +26,14 @@ type Props = {
  * BA Perorangan is the recipient's page of the day's BA (its wet-signed scan
  * once uploaded, else the digital BA).
  */
-export const BADocument = forwardRef<ZoomHandle, Props>(function BADocument({ item, rotation = 0, onRotate, rotating }, ref) {
+export const BADocument = forwardRef<ZoomHandle, Props>(function BADocument({ item, rotation = 0, onRotate, rotating, page: shownPage, onPage, onPageCount }, ref) {
   const image = item.mime_type.startsWith('image/') && !item.individual;
   const pages = usePdfPages(image ? null : item);
-  const [page, setPage] = useState(0);
+  const [ownPage, setOwnPage] = useState(0);
+  const page = shownPage ?? ownPage;
+  const setPage = onPage ?? setOwnPage;
+  const count = image ? 1 : pages.data?.length ?? 0;
+  useEffect(() => { if (count > 0) onPageCount?.(count); }, [count, onPageCount]);
   const label = `${item.label} ${item.individual ? `#${item.individual.slot_number}` : item.date}`;
   if (image) return <ZoomableImage ref={ref} src={item.content_url} alt={label} rotation={rotation} onRotate={onRotate} rotating={rotating} />;
   if (pages.isPending) return <p className="m-auto text-sm text-neutral-400">Membuka dokumen…</p>;

@@ -13,6 +13,7 @@ import type { ProgramType } from '../programs/types';
 import { PdfPreview } from './PdfPreview';
 import { SignatureSettingsPanel } from './SignatureSettingsPanel';
 import { CancelFinalButton } from './CancelFinalButton';
+import { FinalDateChips } from './FinalDateChips';
 import { FullScanCard } from './FullScanBar';
 import { useWetSignatureBlocked, WetSignatureHint } from './WetSignatureBar';
 import { DocumentInfoFields } from './DocumentInfoFields';
@@ -136,6 +137,7 @@ export function ServisBerkalaPanel({ scheduleID, regencyName, programType, defau
               <FormField label="Tanggal dokumen" name="servis_document_date" type="date" value={documentDate} onChange={(e) => setDocumentDate(e.target.value)} />
               <DocumentInfoFields scheduleID={scheduleID} fields={[{ key: 'consultant_company_name', label: 'Perusahaan Pelaksana' }]} />
             </div>
+            <FinalDateChips scheduleID={scheduleID} document="servis-berkala" date={documentDate} onPick={setDocumentDate} />
             <div className="flex flex-wrap items-center justify-between gap-2 border-t pt-4">
               <Button variant="ghost" onClick={() => setShowSignatures((value) => !value)}><Signature />{showSignatures ? 'Tutup penandatangan' : 'Penandatangan'}</Button>
               {canManage && <Button disabled={finalize.isPending || status !== 'ready' || documentDate === '' || wetBlocked} onClick={() => finalize.mutate()}><RefreshCw className={finalize.isPending ? 'animate-spin' : ''} />{finalize.isPending ? 'Menyinkronkan...' : 'Finalisasi & sinkronkan'}</Button>}
@@ -158,7 +160,7 @@ export function ServisBerkalaPanel({ scheduleID, regencyName, programType, defau
             {documentDate !== '' && <PdfPreview blob={preview.data} isPending={preview.isPending} isError={preview.isError} label="BA Servis Berkala" />}
           </CardContent>
         </Card>
-        <FullScanCard scheduleID={scheduleID} document="servis-berkala" date={documentDate} label="BA Servis Berkala" />
+        <FullScanCard scheduleID={scheduleID} document="servis-berkala" date={documentDate} onMoved={setDocumentDate} label="BA Servis Berkala" />
       </div>
     </div>
   </div>;

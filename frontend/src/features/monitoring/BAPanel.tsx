@@ -1,4 +1,5 @@
 import { Check, Flag, ImageOff } from 'lucide-react';
+import { PrintBookButton } from '../berita-acara/PrintBookDialog';
 import { useMemo, useState } from 'react';
 import { DataState } from '@/components/DataState';
 import { Card } from '@/components/ui/card';
@@ -68,7 +69,7 @@ export function BAPanel({ overview, userId, scheduleId, type, onOpen, activity, 
         </tr></thead>
         <tbody>
           {rows.map((row) => <tr key={row.schedule_id} className="border-b last:border-0">
-            <th scope="row" className="sticky left-0 z-10 bg-card px-3 py-1.5 text-left font-medium whitespace-nowrap">{row.regency_name}</th>
+            <th scope="row" className="sticky left-0 z-10 bg-card px-3 py-1.5 text-left font-medium whitespace-nowrap"><span className="flex items-center justify-between gap-2">{row.regency_name}<PrintBookButton compact scheduleID={row.schedule_id} regencyName={row.regency_name} /></span></th>
             {baTypes.map((t) => {
               const c = byKey.get(`${row.schedule_id}|${t.code}`);
               return <td key={t.code} className="p-0.5 text-center">

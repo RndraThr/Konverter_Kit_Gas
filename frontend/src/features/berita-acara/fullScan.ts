@@ -13,6 +13,8 @@ export type FullScanStatus = {
   processing?: FullScanProgress;
   /** BA ini bisa diunggah satu PDF untuk semua tanggal (BA Perorangan). */
   multi_date?: boolean;
+  /** BA tanggal ini sudah final (aksi pindah/hapus ada di baris final-nya). */
+  final?: boolean;
 };
 
 export type FullScanProgress = {

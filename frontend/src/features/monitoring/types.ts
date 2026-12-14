@@ -142,7 +142,8 @@ export type BAState = 'pending' | 'approved' | 'rejected';
 
 /** An uploaded BA to check: full scan (PDF), signature page (image), signed sheets (archive) or a recipient's BA Perorangan. */
 export type BAItem = {
-  key: string; type: string; label: string; date: string; source: 'scan' | 'wet' | 'archive' | 'digital';
+  /** archive: the archive API path of an archived sheet (the Training 10% recap sits in the Training 10% column). */
+  key: string; type: string; label: string; date: string; archive?: string; source: 'scan' | 'wet' | 'archive' | 'digital';
   content_url: string; mime_type: string; uploaded_by: string; uploaded_at: string; review: MediaReview | null;
   /** Whose BA Perorangan it is. */
   recipient?: string;
@@ -158,7 +159,6 @@ export const baTypes: { code: string; label: string; short: string }[] = [
   { code: 'pemeriksaan', label: 'BA Pemeriksaan', short: 'Periksa' },
   { code: 'sosialisasi', label: 'Sosialisasi', short: 'Sosialisasi' },
   { code: 'training-10', label: 'Training 10%', short: 'Tr 10%' },
-  { code: 'training-10-recap', label: 'Training 10% Rekap', short: 'Tr 10% Rkp' },
   { code: 'dp3', label: 'DP3', short: 'DP3' },
   { code: 'daily-recap', label: 'Rekap Harian', short: 'Rekap' },
   { code: 'training-100', label: 'Training 100%', short: 'Tr 100%' },

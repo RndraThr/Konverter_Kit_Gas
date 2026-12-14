@@ -16,6 +16,7 @@ import type { ProgramType } from '../programs/types';
 import { PdfPreview } from './PdfPreview';
 import { SignatureSettingsPanel } from './SignatureSettingsPanel';
 import { CancelFinalButton } from './CancelFinalButton';
+import { FinalDateChips } from './FinalDateChips';
 import { FullScanCard } from './FullScanBar';
 import { useWetSignatureBlocked, WetSignatureHint } from './WetSignatureBar';
 import { DocumentInfoFields } from './DocumentInfoFields';
@@ -100,6 +101,7 @@ export function TKDNPanel({ scheduleID, programID, regencyName, programType, def
           </div>
           <DocumentInfoFields scheduleID={scheduleID} fields={[{ key: 'consultant_company_name', label: 'Nama Penyedia' }]} />
         </div>
+        <FinalDateChips scheduleID={scheduleID} document="tkdn" date={documentDate} onPick={setDocumentDate} />
         <div className="-mt-1 grid gap-1">
           <p className="text-xs text-muted-foreground">{items.length} baris TKDN; merk dan % TKDN per barang dari Template Paket jadwal. TKDN gabungan berlaku untuk semua kabupaten program.</p>
           {canOpenSetup && <div className="flex flex-wrap gap-x-4 gap-y-1 text-xs font-medium">
@@ -131,7 +133,7 @@ export function TKDNPanel({ scheduleID, programID, regencyName, programType, def
         {ready && documentDate !== '' && <PdfPreview blob={preview.data} isPending={preview.isPending} isError={preview.isError} label="Realisasi TKDN" />}
       </CardContent>
     </Card>
-    <FullScanCard scheduleID={scheduleID} document="tkdn" date={documentDate} label="TKDN" />
+    <FullScanCard scheduleID={scheduleID} document="tkdn" date={documentDate} onMoved={setDocumentDate} label="TKDN" />
 
     {showEditor && <Card>
       <CardHeader className="border-b"><CardTitle className="text-base">Susunan Realisasi TKDN</CardTitle><p className="text-sm text-muted-foreground">Nama baris dan kelompok di dokumen. Setiap baris menunjuk barang Template Paket; merk, jumlah per paket, dan % TKDN diambil dari template jadwal. Baris berurutan dengan kelompok sama dicetak sebagai satu nomor.</p></CardHeader>

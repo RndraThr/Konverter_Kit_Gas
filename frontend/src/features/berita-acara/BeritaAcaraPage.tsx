@@ -18,6 +18,7 @@ import { DailyRecapPanel } from './DailyRecapPanel';
 import { DP3Panel } from './DP3Panel';
 import { GasElpijiPanel } from './GasElpijiPanel';
 import { PemeriksaanPanel } from './PemeriksaanPanel';
+import { PrintBookButton } from './PrintBookDialog';
 import { RakordaPanel } from './RakordaPanel';
 import { ServisBerkalaPanel } from './ServisBerkalaPanel';
 import { SosialisasiPanel } from './SosialisasiPanel';
@@ -114,6 +115,7 @@ export function BeritaAcaraPage() {
         <span className="text-sm font-medium">{selectedSchedule.regency?.name}</span>
         <span aria-hidden="true" className="text-muted-foreground">·</span>
         <span className="text-sm text-muted-foreground">{selectedSchedule.program?.name}</span>
+        <span className="ml-auto"><PrintBookButton scheduleID={selectedSchedule.id} regencyName={selectedSchedule.regency?.name ?? 'Kabupaten/Kota'} /></span>
       </div>}
     </section>
 

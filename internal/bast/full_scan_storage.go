@@ -74,6 +74,11 @@ func (r *Repository) scanStorage() (media.Storage, error) {
 
 // scanFolder: folder BA kabupaten jadwal, subfolder _PINDAIAN.
 func (r *Repository) scanFolder(ctx context.Context, scheduleID string) []string {
+	return r.baFolder(ctx, scheduleID, scanFolderChild)
+}
+
+// baFolder: a subfolder of the kabupaten's BA folder.
+func (r *Repository) baFolder(ctx context.Context, scheduleID, child string) []string {
 	var programType, regencyName string
 	var zoneName *string
 	err := r.pool.QueryRow(ctx, `
@@ -85,7 +90,7 @@ func (r *Repository) scanFolder(ctx context.Context, scheduleID string) []string
 		LEFT JOIN program_zones z ON z.id = a.zone_id
 		WHERE s.id::text = $1`, scheduleID).Scan(&programType, &zoneName, &regencyName)
 	if err == nil && zoneName != nil {
-		if path, buildErr := media.BuildFolderPath(media.FolderPathInput{ProgramType: programType, ZoneName: *zoneName, RegencyName: regencyName, Category: media.FolderBA, Child: scanFolderChild}); buildErr == nil {
+		if path, buildErr := media.BuildFolderPath(media.FolderPathInput{ProgramType: programType, ZoneName: *zoneName, RegencyName: regencyName, Category: media.FolderBA, Child: child}); buildErr == nil {
 			return path
 		}
 	}

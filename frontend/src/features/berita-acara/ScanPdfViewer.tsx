@@ -1,9 +1,10 @@
 import { useQuery } from '@tanstack/react-query';
-import { Minus, Plus } from 'lucide-react';
+import { ChevronLeft, ChevronRight, Minus, Plus } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import { Button } from '@/components/ui/button';
 import { apiBlobRequest, apiRequest } from '@/lib/api';
 import { fullScanPath, scanThumbPath, type ScanPreview } from './fullScan';
+import { toggleFullscreen, usePageKeys } from './usePageKeys';
 
 type Props = { scheduleID: string; document: string; date: string; label: string; version: string; pageCount: number };
 
@@ -43,9 +44,20 @@ export function ScanPdfViewer({ scheduleID, document, date, label, version, page
   };
 
   const step = (direction: 1 | -1) => setZoom((value) => ZOOMS[Math.min(ZOOMS.length - 1, Math.max(0, ZOOMS.indexOf(value) + direction))]);
-  return <div className="grid gap-2">
+  const goTo = (page: number) => {
+    setCurrent(page);
+    scroller.current?.querySelector(`[data-scan-page="${page}"]`)?.scrollIntoView({ block: 'start' });
+  };
+  const box = useRef<HTMLDivElement>(null);
+  usePageKeys(box, { page: current, count: pageCount, setPage: goTo, onZoom: step, onFullscreen: () => toggleFullscreen(box.current) });
+  return <div ref={box} tabIndex={-1} className="grid gap-2 bg-background outline-none">
     <div className="flex items-center justify-between gap-2 rounded-t-lg bg-[#323639] px-3 py-1.5 text-sm text-white">
-      <span className="tabular-nums" aria-live="polite">{current} / {pageCount}</span>
+      <div className="flex items-center gap-1">
+        <Button size="icon-sm" variant="ghost" className="text-white hover:bg-white/10 hover:text-white" aria-label="Halaman sebelumnya" disabled={current <= 1} onClick={() => goTo(current - 1)}><ChevronLeft /></Button>
+        <span className="tabular-nums" aria-live="polite">{current} / {pageCount}</span>
+        <Button size="icon-sm" variant="ghost" className="text-white hover:bg-white/10 hover:text-white" aria-label="Halaman berikutnya" disabled={current >= pageCount} onClick={() => goTo(current + 1)}><ChevronRight /></Button>
+      </div>
+      <span className="hidden text-xs text-white/60 lg:inline">← → halaman · + − zoom · F layar penuh</span>
       <div className="flex items-center gap-1">
         <Button size="icon-sm" variant="ghost" className="text-white hover:bg-white/10 hover:text-white" aria-label="Perkecil" disabled={zoom === ZOOMS[0]} onClick={() => step(-1)}><Minus /></Button>
         <span className="w-12 text-center tabular-nums">{zoom}%</span>

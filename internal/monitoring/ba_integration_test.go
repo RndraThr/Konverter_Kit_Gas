@@ -89,3 +89,33 @@ func TestBAReview(t *testing.T) {
 		t.Fatalf("out of scope: %v", err)
 	}
 }
+
+// The Training 10% recap is checked in the Training 10% column, before the
+// per-day sheets, and keeps its own archive path for its actions.
+func TestBATraining10RecapInTraining10Column(t *testing.T) {
+	pool := testPool(t)
+	f := seed(t, pool)
+	ctx := context.Background()
+	service := NewService(pool, distribution.NewRepository(pool), nil)
+	for _, kind := range []string{"training_10", "training_10_recap"} {
+		if _, err := pool.Exec(ctx, `INSERT INTO bast_rakorda_uploads(schedule_id,document_kind,event_date,original_name,mime_type,byte_size,storage_key,uploaded_by) VALUES($1,$2,'2026-11-26','hadir.pdf','application/pdf',10,'k',$3)`, f.scheduleID, kind, f.field); err != nil {
+			t.Fatal(err)
+		}
+	}
+	t.Cleanup(func() {
+		_, _ = pool.Exec(context.Background(), `DELETE FROM bast_rakorda_uploads WHERE schedule_id = $1`, f.scheduleID)
+	})
+	cells, err := service.BAOverview(ctx, f.programID, all)
+	must(t, err)
+	if len(cells) != 1 || cells[0].Type != "training-10" || cells[0].Items != 2 {
+		t.Fatalf("cells = %+v", cells)
+	}
+	items, err := service.BAItems(ctx, f.scheduleID, "training-10", all)
+	must(t, err)
+	if len(items) != 2 || items[0].Archive != "training-10-recap" || items[0].Label != "Training 10% Rekap" || items[1].Archive != "training-10" {
+		t.Fatalf("items = %+v", items)
+	}
+	if !slices.Contains([]string{items[0].ContentURL}, "/api/v1/bast/training-10-recap/uploads/"+items[0].Key[len("archive:"):]+"/content") {
+		t.Fatalf("recap content url = %s", items[0].ContentURL)
+	}
+}
