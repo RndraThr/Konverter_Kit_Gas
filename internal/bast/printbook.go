@@ -25,35 +25,79 @@ import (
 	"golang.org/x/image/draw"
 )
 
-// Cetak final: every BA of a kabupaten in one PDF ready to print, per date or
-// all dates. Each date opens with a date cover, each BA with a BA cover (the
-// layout of the paper covers used in the field). Scanned pages are shrunk to
-// about 150 dpi so the file opens and prints quickly. The order here is only
-// the print order; the BA tabs keep their own order (user, 2026-12-14).
+// Cetak final: every BA of a kabupaten in one PDF ready to print, in
+// printOrder, each BA opened by a BA cover (the layout of the paper covers
+// used in the field). Most kinds are one bundle each. Training 100%, DP3,
+// Rekap Harian and BA Perorangan are filed per date: they form one block,
+// date by date (DP3, BA Perorangan, Training 100%, Rekap Harian), each date
+// opened by a date cover. Dokumen Pendukung closes
+// the book (user, 2026-12-15). Scanned pages are shrunk to about 150 dpi so the
+// file opens and prints quickly. The order here is only the print order; the
+// BA tabs keep their own order (user, 2026-12-14).
 
-// printOrder is the order of BA inside one date.
+// printOrder is the order of the book.
 var printOrder = []string{
-	"Rakorda", "Sosialisasi", "Training 10%", "Training 100%", "DP3", "Rekap Harian",
-	"BA Perorangan", "Closing Titik Serah", "Closing Kabupaten", "Servis Berkala", "TKDN",
-	"BA Pemeriksaan Barang", "BA Gas LPG", "Dokumen Pendukung",
+	"Rakorda", "BA Gas LPG", "Sosialisasi", "Training 10%", "Closing Titik Serah",
+	"Closing Kabupaten", "TKDN", "BA Pemeriksaan Barang", "Servis Berkala",
+	"DP3", "BA Perorangan", "Training 100%", "Rekap Harian", "Dokumen Pendukung",
 }
 
 const (
 	printRakorda = iota
+	printGas
 	printSosialisasi
 	printTraining10
-	printTraining100
-	printDP3
-	printRekap
-	printPerorangan
 	printClosingTitikSerah
 	printClosingKabupaten
-	printServis
 	printTKDN
 	printPemeriksaan
-	printGas
+	printServis
+	printDP3
+	printPerorangan
+	printTraining100
+	printRekap
 	printSupport
 )
+
+// printSectionKeys name the sections in requests, in printOrder.
+var printSectionKeys = []string{
+	"rakorda", "gas_lpg", "sosialisasi", "training_10", "closing_titik_serah",
+	"closing_kabupaten", "tkdn", "pemeriksaan", "servis_berkala",
+	"dp3", "perorangan", "training_100", "rekap_harian", "dokumen_pendukung",
+}
+
+// printPerDateKey names the block of the BA filed per date in requests.
+const printPerDateKey = "ba_per_tanggal"
+
+// printPerDate: the BA filed per date, printed date by date in one block.
+func printPerDate(order int) bool {
+	switch order {
+	case printTraining100, printDP3, printRekap, printPerorangan:
+		return true
+	}
+	return false
+}
+
+func printSectionOf(key string) (int, bool) {
+	if key == printPerDateKey {
+		return printDP3, true
+	}
+	for i, k := range printSectionKeys {
+		if k == key && !printPerDate(i) {
+			return i, true
+		}
+	}
+	return 0, false
+}
+
+// printBlock is the place of a BA kind in the book: the per-date BA share
+// one block (the place of the first of them).
+func printBlock(order int) int {
+	if printPerDate(order) {
+		return printDP3
+	}
+	return order
+}
 
 // printScanWidth: scanned pages are shrunk to this width (about 150 dpi on A4).
 const printScanWidth = 1240
@@ -70,22 +114,41 @@ type printSource struct {
 	Digital bool
 }
 
-// PrintItem is one BA of a date in the plan.
-type PrintItem struct {
-	Label string `json:"label"`
+// PrintDate is one date of a section and the number of its files.
+type PrintDate struct {
+	Date  string `json:"date"`
 	Files int    `json:"files"`
 }
 
-// PrintDay lists the BA of one date, in print order.
+// PrintItem is one BA of a date in the per-date block.
+type PrintItem struct {
+	Label  string `json:"label"`
+	Number int    `json:"number"`
+	Files  int    `json:"files"`
+}
+
+// PrintDay is one date of the per-date block, its BA in print order.
 type PrintDay struct {
 	Date  string      `json:"date"`
 	Items []PrintItem `json:"items"`
 }
 
-// PrintPlan is what can be printed for one kabupaten.
+// PrintSection is one part of the book: one BA kind (Number is its tab on
+// the cover), or the per-date block (PerDate, its dates in Days).
+type PrintSection struct {
+	Key     string      `json:"key"`
+	Label   string      `json:"label"`
+	Number  int         `json:"number"`
+	PerDate bool        `json:"per_date"`
+	Files   int         `json:"files"`
+	Dates   []PrintDate `json:"dates"`
+	Days    []PrintDay  `json:"days,omitempty"`
+}
+
+// PrintPlan is what can be printed for one kabupaten, in print order.
 type PrintPlan struct {
-	RegencyName string     `json:"regency_name"`
-	Days        []PrintDay `json:"days"`
+	RegencyName string         `json:"regency_name"`
+	Sections    []PrintSection `json:"sections"`
 }
 
 // printSources lists the files of every BA of a schedule: archived sheets,
@@ -177,12 +240,7 @@ func (r *Repository) printSources(ctx context.Context, ctxData DP3Context) ([]pr
 		}); err != nil {
 		return nil, err
 	}
-	sort.SliceStable(sources, func(i, j int) bool {
-		if sources[i].Date != sources[j].Date {
-			return sources[i].Date < sources[j].Date
-		}
-		return sources[i].Order < sources[j].Order
-	})
+	sortPrintSources(sources)
 	return sources, nil
 }
 
@@ -208,19 +266,71 @@ func aggregatePrintOrder(documentType string) (int, bool) {
 	return 0, false
 }
 
-func planOf(regencyName string, sources []printSource) PrintPlan {
-	plan := PrintPlan{RegencyName: regencyName, Days: []PrintDay{}}
-	for _, source := range sources {
-		if len(plan.Days) == 0 || plan.Days[len(plan.Days)-1].Date != source.Date {
-			plan.Days = append(plan.Days, PrintDay{Date: source.Date})
+// sortPrintSources orders the files by block; inside a block by date, then
+// by BA kind. Files of one kind and date keep the order they were found in.
+func sortPrintSources(sources []printSource) {
+	sort.SliceStable(sources, func(i, j int) bool {
+		a, b := sources[i], sources[j]
+		if printBlock(a.Order) != printBlock(b.Order) {
+			return printBlock(a.Order) < printBlock(b.Order)
 		}
-		day := &plan.Days[len(plan.Days)-1]
-		label := printOrder[source.Order]
-		if n := len(day.Items); n > 0 && day.Items[n-1].Label == label {
+		if a.Date != b.Date {
+			return a.Date < b.Date
+		}
+		return a.Order < b.Order
+	})
+}
+
+// sectionNumbers gives each BA kind present its tab number in the whole
+// book, so a part printed alone carries the same numbers.
+func sectionNumbers(sources []printSource) map[int]int {
+	present := map[int]bool{}
+	for _, source := range sources {
+		present[source.Order] = true
+	}
+	numbers := map[int]int{}
+	for order := range printOrder {
+		if present[order] {
+			numbers[order] = len(numbers) + 1
+		}
+	}
+	return numbers
+}
+
+func planOf(regencyName string, sources []printSource) PrintPlan {
+	plan := PrintPlan{RegencyName: regencyName, Sections: []PrintSection{}}
+	numbers := sectionNumbers(sources)
+	for _, source := range sources {
+		key, label := printSectionKeys[source.Order], printOrder[source.Order]
+		if printPerDate(source.Order) {
+			key, label = printPerDateKey, "BA per tanggal"
+		}
+		if n := len(plan.Sections); n == 0 || plan.Sections[n-1].Key != key {
+			section := PrintSection{Key: key, Label: label, PerDate: printPerDate(source.Order), Dates: []PrintDate{}}
+			if !section.PerDate {
+				section.Number = numbers[source.Order]
+			}
+			plan.Sections = append(plan.Sections, section)
+		}
+		section := &plan.Sections[len(plan.Sections)-1]
+		section.Files++
+		if n := len(section.Dates); n > 0 && section.Dates[n-1].Date == source.Date {
+			section.Dates[n-1].Files++
+		} else {
+			section.Dates = append(section.Dates, PrintDate{Date: source.Date, Files: 1})
+		}
+		if !section.PerDate {
+			continue
+		}
+		if n := len(section.Days); n == 0 || section.Days[n-1].Date != source.Date {
+			section.Days = append(section.Days, PrintDay{Date: source.Date})
+		}
+		day := &section.Days[len(section.Days)-1]
+		if n := len(day.Items); n > 0 && day.Items[n-1].Label == printOrder[source.Order] {
 			day.Items[n-1].Files++
 			continue
 		}
-		day.Items = append(day.Items, PrintItem{Label: label, Files: 1})
+		day.Items = append(day.Items, PrintItem{Label: printOrder[source.Order], Number: numbers[source.Order], Files: 1})
 	}
 	return plan
 }
@@ -277,23 +387,46 @@ const (
 	PrintRegency = "regency"
 )
 
-// Start makes the book of one date (or AllDates) in the background.
-func (s *PrintService) Start(ctx context.Context, actor auth.Principal, scheduleID, date, part string, scope auth.RegencyScope) (PrintJob, error) {
-	date, part = strings.TrimSpace(date), strings.TrimSpace(part)
+// printSelection is what one request prints: the whole book (no section),
+// one section, or one date of a per-date section.
+type printSelection struct {
+	section int // -1: whole book
+	date    string
+	numbers map[int]int
+}
+
+func (p printSelection) whole() bool { return p.section < 0 }
+
+// Start makes the book, one part of it (section key) or one date of the
+// per-date block (its key and the date) in the background.
+func (s *PrintService) Start(ctx context.Context, actor auth.Principal, scheduleID, sectionKey, date, part string, scope auth.RegencyScope) (PrintJob, error) {
+	sectionKey, date, part = strings.TrimSpace(sectionKey), strings.TrimSpace(date), strings.TrimSpace(part)
 	if part == "" {
 		part = PrintFull
+	}
+	if date == AllDates {
+		date = ""
 	}
 	switch part {
 	case PrintFull, PrintCovers, PrintContent:
 	case PrintRegency:
-		date = AllDates
+		sectionKey, date = "", ""
 	default:
 		return PrintJob{}, ErrInvalidInput
 	}
-	if date != AllDates {
-		if _, err := time.Parse("2006-01-02", date); err != nil {
+	selection := printSelection{section: -1}
+	if sectionKey != "" {
+		order, ok := printSectionOf(sectionKey)
+		if !ok {
 			return PrintJob{}, ErrInvalidInput
 		}
+		selection.section = order
+	}
+	if date != "" {
+		if _, err := time.Parse("2006-01-02", date); err != nil || selection.whole() || !printPerDate(selection.section) {
+			return PrintJob{}, ErrInvalidInput
+		}
+		selection.date = date
 	}
 	ctxData, err := s.repository.GetDP3Context(ctx, strings.TrimSpace(scheduleID), scope)
 	if err != nil {
@@ -303,10 +436,11 @@ func (s *PrintService) Start(ctx context.Context, actor auth.Principal, schedule
 	if err != nil {
 		return PrintJob{}, err
 	}
-	if date != AllDates {
+	selection.numbers = sectionNumbers(sources)
+	if !selection.whole() {
 		kept := sources[:0]
 		for _, source := range sources {
-			if source.Date == date {
+			if printBlock(source.Order) == selection.section && (selection.date == "" || source.Date == selection.date) {
 				kept = append(kept, source)
 			}
 		}
@@ -315,9 +449,15 @@ func (s *PrintService) Start(ctx context.Context, actor auth.Principal, schedule
 	if len(sources) == 0 && part != PrintRegency {
 		return PrintJob{}, ErrNotFound
 	}
-	label := "SEMUA TANGGAL"
-	if date != AllDates {
-		label = date
+	label := "SEMUA"
+	if !selection.whole() {
+		label = strings.ToUpper(printOrder[selection.section])
+		if printPerDate(selection.section) {
+			label = "BA PER TANGGAL"
+		}
+		if selection.date != "" {
+			label += " " + selection.date
+		}
 	}
 	switch part {
 	case PrintCovers:
@@ -333,7 +473,7 @@ func (s *PrintService) Start(ctx context.Context, actor auth.Principal, schedule
 	s.sweepLocked()
 	s.jobs[job.ID] = job
 	s.mu.Unlock()
-	go s.build(context.WithoutCancel(ctx), job, ctxData, date, sources)
+	go s.build(context.WithoutCancel(ctx), job, ctxData, selection, sources)
 	return job.view(), nil
 }
 
@@ -389,23 +529,23 @@ func (s *PrintService) progress(job *PrintJob, done int) {
 	s.mu.Unlock()
 }
 
-func (s *PrintService) build(ctx context.Context, job *PrintJob, ctxData DP3Context, date string, sources []printSource) {
+func (s *PrintService) build(ctx context.Context, job *PrintJob, ctxData DP3Context, selection printSelection, sources []printSource) {
 	s.building.Lock()
 	defer s.building.Unlock()
 	started := time.Now()
-	path, err := s.write(ctx, job, ctxData, date, sources)
+	path, err := s.write(ctx, job, ctxData, selection, sources)
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if err != nil {
-		log.Printf("print_book schedule=%s date=%s status=failed err=%v", ctxData.ScheduleID, date, err)
+		log.Printf("print_book schedule=%s file=%q status=failed err=%v", ctxData.ScheduleID, job.Filename, err)
 		job.Status, job.Error = "failed", "PDF cetak gagal dibuat. Coba lagi."
 		return
 	}
 	job.Status, job.path, job.Done = "done", path, job.Total
-	log.Printf("print_book schedule=%s date=%s files=%d status=done duration_ms=%d", ctxData.ScheduleID, date, len(sources), time.Since(started).Milliseconds())
+	log.Printf("print_book schedule=%s file=%q files=%d status=done duration_ms=%d", ctxData.ScheduleID, job.Filename, len(sources), time.Since(started).Milliseconds())
 }
 
-func (s *PrintService) write(ctx context.Context, job *PrintJob, ctxData DP3Context, date string, sources []printSource) (string, error) {
+func (s *PrintService) write(ctx context.Context, job *PrintJob, ctxData DP3Context, selection printSelection, sources []printSource) (string, error) {
 	dir, err := os.MkdirTemp("", "cetak-ba-*")
 	if err != nil {
 		return "", err
@@ -416,22 +556,26 @@ func (s *PrintService) write(ctx context.Context, job *PrintJob, ctxData DP3Cont
 		return "", err
 	}
 	covers, content := job.part != PrintContent, job.part == PrintFull || job.part == PrintContent
-	if job.part == PrintRegency || (date == AllDates && covers) {
+	if job.part == PrintRegency || (selection.whole() && covers) {
 		book.regencyCover()
 	}
-	lastDate, lastOrder, tab := "", -1, 0
+	lastOrder, lastDate := -1, ""
 	for i, source := range sources {
-		if source.Date != lastDate {
-			lastDate, lastOrder, tab = source.Date, -1, 0
+		perDate := printPerDate(source.Order)
+		if perDate && source.Date != lastDate {
+			lastDate, lastOrder = source.Date, -1
 			if covers {
 				book.dateCover(source.Date)
 			}
 		}
 		if source.Order != lastOrder {
 			lastOrder = source.Order
-			tab++
 			if covers {
-				book.baCover(printOrder[source.Order], source.Date, tab)
+				dates := sectionDates(sources, source.Order)
+				if perDate {
+					dates = formatIndonesianDate(source.Date)
+				}
+				book.baCover(printOrder[source.Order], dates, selection.numbers[source.Order])
 			}
 		}
 		if !content {
@@ -830,16 +974,41 @@ func (b *printBook) regencyCover() {
 	coverTitle(pdf, coverOrange, "BERKAS BERITA ACARA", strings.Replace(regencyTitle(b.ctxData.RegencyName), "KABUPATEN ", "KAB. ", 1), "", 34)
 }
 
+// dateCover opens one date of the per-date block.
 func (b *printBook) dateCover(date string) {
 	pdf := b.coverFrame(coverNavy, true)
 	coverTitle(pdf, coverNavy, "BERITA ACARA TANGGAL", formatIndonesianDate(date), "", 26)
 }
 
+// sectionDates is the cover subtitle of a section: its one date, or its first
+// and last date.
+func sectionDates(sources []printSource, order int) string {
+	first, last := "", ""
+	for _, source := range sources {
+		if source.Order != order || source.Date == "" {
+			continue
+		}
+		if first == "" || source.Date < first {
+			first = source.Date
+		}
+		if source.Date > last {
+			last = source.Date
+		}
+	}
+	switch {
+	case first == "":
+		return ""
+	case first == last:
+		return formatIndonesianDate(first)
+	}
+	return formatIndonesianDate(first) + " - " + formatIndonesianDate(last)
+}
+
 // baCover: the BA title, and a tab on the right edge with its number in the
-// date so the BA can be found from the side of the stack.
-func (b *printBook) baCover(label, date string, number int) {
+// book so the BA can be found from the side of the stack.
+func (b *printBook) baCover(label, dates string, number int) {
 	pdf := b.coverFrame(coverOrange, true)
-	coverTitle(pdf, coverOrange, fmt.Sprintf("BERITA ACARA  %02d", number), label, formatIndonesianDate(date), 30)
+	coverTitle(pdf, coverOrange, fmt.Sprintf("BERITA ACARA  %02d", number), label, dates, 30)
 	tabY := 30 + float64((number-1)%12)*20
 	pdf.SetFillColor(coverOrange[0], coverOrange[1], coverOrange[2])
 	pdf.Rect(200, tabY, 10, 16, "F")
