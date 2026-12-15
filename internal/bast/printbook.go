@@ -347,6 +347,7 @@ type PrintJob struct {
 	Filename string `json:"filename"`
 	owner    string
 	part     string
+	copy     bool
 	path     string
 	created  time.Time
 }
@@ -399,7 +400,9 @@ func (p printSelection) whole() bool { return p.section < 0 }
 
 // Start makes the book, one part of it (section key) or one date of the
 // per-date block (its key and the date) in the background.
-func (s *PrintService) Start(ctx context.Context, actor auth.Principal, scheduleID, sectionKey, date, part string, scope auth.RegencyScope) (PrintJob, error) {
+// With copy, every cover is stamped COPY (the set kept apart from the
+// original, user 2026-12-15); the BA pages stay as they are.
+func (s *PrintService) Start(ctx context.Context, actor auth.Principal, scheduleID, sectionKey, date, part string, copy bool, scope auth.RegencyScope) (PrintJob, error) {
 	sectionKey, date, part = strings.TrimSpace(sectionKey), strings.TrimSpace(date), strings.TrimSpace(part)
 	if part == "" {
 		part = PrintFull
@@ -467,7 +470,10 @@ func (s *PrintService) Start(ctx context.Context, actor auth.Principal, schedule
 	case PrintRegency:
 		label, sources = "COVER KABUPATEN", nil
 	}
-	job := &PrintJob{ID: uuid.NewString(), Status: "running", Total: len(sources), owner: actor.UserID, created: time.Now(), part: part,
+	if copy {
+		label += " COPY"
+	}
+	job := &PrintJob{ID: uuid.NewString(), Status: "running", Total: len(sources), owner: actor.UserID, created: time.Now(), part: part, copy: copy,
 		Filename: safeFilenamePart("CETAK BA "+regencyTitle(ctxData.RegencyName)+" "+label) + ".pdf"}
 	s.mu.Lock()
 	s.sweepLocked()
@@ -551,6 +557,7 @@ func (s *PrintService) write(ctx context.Context, job *PrintJob, ctxData DP3Cont
 		return "", err
 	}
 	book := newPrintBook(dir, ctxData)
+	book.copy = job.copy
 	fail := func(err error) (string, error) {
 		_ = os.RemoveAll(dir)
 		return "", err
@@ -642,6 +649,8 @@ func (s *PrintService) addSource(ctx context.Context, book *printBook, source pr
 // ── Book ────────────────────────────────────────────────────────────────
 
 type printBook struct {
+	copy    bool // stamp COPY on every cover
+	stamped int  // covers stamped COPY
 	dir     string
 	ctxData DP3Context
 	parts   []string
@@ -943,7 +952,26 @@ func (b *printBook) coverFrame(accent [3]int, withRegency bool) *fpdf.Fpdf {
 	pdf.SetTextColor(140, 146, 156)
 	pdf.SetXY(coverLeft, 276)
 	pdf.CellFormat(154, 5, "PT. KIAN SANTANG MULIATAMA, TBK", "", 0, "L", false, 0, "")
+	if b.copy {
+		copyStamp(pdf)
+		b.stamped++
+	}
 	return pdf
+}
+
+// copyStamp: a red outlined COPY stamp at the top right, level with the
+// logos and clear of the BA number tab on the right edge.
+func copyStamp(pdf *fpdf.Fpdf) {
+	const x, y, w, h = 146.0, 25.0, 44.0, 17.0
+	pdf.SetDrawColor(200, 30, 30)
+	pdf.SetLineWidth(1.2)
+	pdf.Rect(x, y, w, h, "D")
+	pdf.SetLineWidth(0.4)
+	pdf.Rect(x+1.6, y+1.6, w-3.2, h-3.2, "D")
+	pdf.SetTextColor(200, 30, 30)
+	pdf.SetFont(arialFamily, "B", 24)
+	pdf.SetXY(x, y+3.5)
+	pdf.CellFormat(w, 10, "COPY", "", 0, "C", false, 0, "")
 }
 
 // coverTitle writes the middle of a cover: a small coloured label, the

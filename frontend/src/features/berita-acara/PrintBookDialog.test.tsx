@@ -71,8 +71,12 @@ test('covers alone, the whole book and the kabupaten cover are printed apart', a
   fireEvent.click(screen.getByRole('button', { name: /Cetak semua/ }))
   await waitFor(() => expect(apiRequest).toHaveBeenCalledWith('/api/v1/bast/print?schedule_id=s-1&part=covers', { method: 'POST' }))
   await screen.findByText(/cover semua BA siap/)
+  fireEvent.click(screen.getByRole('checkbox', { name: /Copy/ }))
+  fireEvent.click(screen.getByRole('button', { name: 'Cetak cover saja Rakorda' }))
+  await waitFor(() => expect(apiRequest).toHaveBeenCalledWith('/api/v1/bast/print?schedule_id=s-1&section=rakorda&part=covers&copy=1', { method: 'POST' }))
+  await screen.findByText(/cover Rakorda \(COPY\) siap/)
   fireEvent.click(screen.getByRole('button', { name: /Cover kabupaten/ }))
-  await waitFor(() => expect(apiRequest).toHaveBeenCalledWith('/api/v1/bast/print?schedule_id=s-1&part=regency', { method: 'POST' }))
+  await waitFor(() => expect(apiRequest).toHaveBeenCalledWith('/api/v1/bast/print?schedule_id=s-1&part=regency&copy=1', { method: 'POST' }))
 })
 
 test('moving a BA sends the new date', async () => {

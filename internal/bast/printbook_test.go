@@ -3,6 +3,7 @@ package bast
 import (
 	"bytes"
 	"context"
+	"fmt"
 	"image"
 	"image/color"
 	"image/jpeg"
@@ -162,5 +163,31 @@ func TestPrintCoversFollowSections(t *testing.T) {
 			t.Fatalf("%s pages = %d, %v; want %d", c.name, count, err, c.want)
 		}
 		_ = os.RemoveAll(filepath.Dir(out))
+	}
+}
+
+func TestPrintCopyStampsEveryCover(t *testing.T) {
+	dir := t.TempDir()
+	for _, copy := range []bool{false, true} {
+		book := newPrintBook(dir, DP3Context{RegencyName: "Deli Serdang", FiscalYear: 2026, ProgramType: "farmer"})
+		book.copy = copy
+		book.regencyCover()
+		book.baCover("Rakorda", "", 1)
+		book.dateCover("2026-11-30")
+		want := 0
+		if copy {
+			want = 3
+		}
+		if book.stamped != want {
+			t.Fatalf("copy=%v stamped %d covers, want %d", copy, book.stamped, want)
+		}
+		out := filepath.Join(dir, fmt.Sprintf("cetak-%v.pdf", copy))
+		if err := book.finish(out); err != nil {
+			t.Fatal(err)
+		}
+		if keep := os.Getenv("PRINTBOOK_COPY_OUT"); keep != "" && copy {
+			data, _ := os.ReadFile(out)
+			_ = os.WriteFile(keep, data, 0o600)
+		}
 	}
 }

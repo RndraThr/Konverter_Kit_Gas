@@ -5,6 +5,7 @@ import { toast } from 'sonner';
 import { DataState } from '@/components/DataState';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
+import { Checkbox } from '@/components/ui/checkbox';
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { apiBlobRequest, ApiError, apiRequest } from '@/lib/api';
 import { useCan } from '@/lib/permissions';
@@ -63,8 +64,10 @@ export function PrintBookDialog({ scheduleID, regencyName, onClose }: { schedule
     queryFn: () => apiRequest<DataResponse<PrintPlan>>(`/api/v1/bast/print/plan?schedule_id=${encodeURIComponent(scheduleID)}`),
   });
   const [part, setPart] = useState<Exclude<Part, 'regency'>>('full');
-  const [making, setMaking] = useState<{ target: Target; part: Part; done: number; total: number } | null>(null);
-  const [ready, setReady] = useState<{ target: Target; part: Part; url: string; filename: string } | null>(null);
+  /** Covers stamped COPY, for the set kept apart from the original. */
+  const [copy, setCopy] = useState(false);
+  const [making, setMaking] = useState<{ target: Target; part: Part; copy: boolean; done: number; total: number } | null>(null);
+  const [ready, setReady] = useState<{ target: Target; part: Part; copy: boolean; url: string; filename: string } | null>(null);
   const frame = useRef<HTMLIFrameElement>(null);
   const alive = useRef(true);
   useEffect(() => () => { alive.current = false; }, []);
@@ -73,15 +76,16 @@ export function PrintBookDialog({ scheduleID, regencyName, onClose }: { schedule
   const print = async (target: Target, what: Part = part) => {
     if (making) return;
     setReady(null);
-    setMaking({ target, part: what, done: 0, total: 0 });
+    setMaking({ target, part: what, copy, done: 0, total: 0 });
     try {
       const query = new URLSearchParams({ schedule_id: scheduleID });
       if (target.section) query.set('section', target.section.key);
       if (target.date) query.set('date', target.date);
       query.set('part', what);
+      if (copy) query.set('copy', '1');
       let job = (await apiRequest<DataResponse<PrintJob>>(`/api/v1/bast/print?${query.toString()}`, { method: 'POST' })).data;
       while (job.status === 'running' && alive.current) {
-        setMaking({ target, part: what, done: job.done, total: job.total });
+        setMaking({ target, part: what, copy, done: job.done, total: job.total });
         await wait(1500);
         job = (await apiRequest<DataResponse<PrintJob>>(`/api/v1/bast/print/${job.id}`)).data;
       }
@@ -90,7 +94,7 @@ export function PrintBookDialog({ scheduleID, regencyName, onClose }: { schedule
       const blob = await apiBlobRequest(`/api/v1/bast/print/${job.id}/file`);
       if (!alive.current) return;
       const url = URL.createObjectURL(blob);
-      setReady({ target, part: what, url, filename: job.filename });
+      setReady({ target, part: what, copy, url, filename: job.filename });
     } catch (error) {
       toast.error(error instanceof ApiError || error instanceof Error ? error.message : 'PDF cetak gagal dibuat.');
     } finally {
@@ -110,10 +114,10 @@ export function PrintBookDialog({ scheduleID, regencyName, onClose }: { schedule
 
   const sections = plan.data?.data.sections ?? [];
   const what = (value: Part) => ({ full: '', covers: 'cover ', content: 'isi ', regency: '' })[value];
-  const targetLabel = (target: Target, value: Part) => {
-    if (value === 'regency') return 'cover kabupaten';
-    const name = !target.section ? 'semua BA' : target.date ? `${target.section.label} ${formatDate(target.date)}` : target.section.label;
-    return `${what(value)}${name}`;
+  const targetLabel = (target: Target, value: Part, stamped: boolean) => {
+    const name = value === 'regency' ? 'cover kabupaten'
+      : `${what(value)}${!target.section ? 'semua BA' : target.date ? `${target.section.label} ${formatDate(target.date)}` : target.section.label}`;
+    return stamped ? `${name} (COPY)` : name;
   };
   const current = parts.find((item) => item.value === part)!;
   const printLabel = part === 'full' ? 'Cetak' : `Cetak ${current.label.toLowerCase()}`;
@@ -140,6 +144,10 @@ export function PrintBookDialog({ scheduleID, regencyName, onClose }: { schedule
         </div>
         <Button variant="outline" disabled={making !== null} onClick={() => void print({}, 'regency')}><Stamp aria-hidden="true" />Cover kabupaten</Button>
       </div>
+      <label className={cn('flex w-fit cursor-pointer items-center gap-2 rounded-lg border px-3 py-2 text-sm transition', copy ? 'border-red-300 bg-red-50 text-red-800 dark:border-red-900 dark:bg-red-950/30 dark:text-red-300' : 'hover:bg-muted/60')}>
+        <Checkbox checked={copy} disabled={making !== null} onCheckedChange={(checked) => setCopy(checked === true)} aria-label="Copy" />
+        <span><strong className="font-semibold">Copy</strong> <span className="text-muted-foreground">: cover diberi cap COPY</span></span>
+      </label>
       {plan.isPending ? <DataState kind="loading" title="Memuat daftar BA" description="Mengumpulkan BA per jenis." />
         : plan.isError ? <DataState kind="error" title="Daftar BA belum dapat dimuat" description="Coba lagi." action={{ label: 'Coba lagi', onClick: () => plan.refetch() }} />
           : sections.length === 0 ? <DataState kind="empty" title="Belum ada BA final" description="BA yang sudah final dan arsip yang sudah diunggah muncul di sini." />
@@ -169,11 +177,11 @@ export function PrintBookDialog({ scheduleID, regencyName, onClose }: { schedule
               </li>)}
             </ol>}
       {making && <div className="grid gap-1.5 rounded-lg border p-3" role="status">
-        <span className="text-sm">Menyiapkan PDF {targetLabel(making.target, making.part)}{making.total > 0 ? `: ${making.done} dari ${making.total} berkas` : '...'}</span>
+        <span className="text-sm">Menyiapkan PDF {targetLabel(making.target, making.part, making.copy)}{making.total > 0 ? `: ${making.done} dari ${making.total} berkas` : '...'}</span>
         <div className="h-2 overflow-hidden rounded-full bg-muted"><div className="h-full rounded-full bg-primary transition-[width]" style={{ width: `${making.total > 0 ? Math.round((making.done / making.total) * 100) : 5}%` }} /></div>
       </div>}
       {ready && <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-emerald-300 bg-emerald-50 p-3 text-sm dark:bg-emerald-950/20">
-        <span>PDF {targetLabel(ready.target, ready.part)} siap.</span>
+        <span>PDF {targetLabel(ready.target, ready.part, ready.copy)} siap.</span>
         <span className="flex gap-2">
           <Button size="sm" onClick={openPrint}><Printer aria-hidden="true" />Print</Button>
           <Button size="sm" variant="outline" nativeButton={false} render={<a href={ready.url} target="_blank" rel="noreferrer" download={ready.filename} />}><ExternalLink aria-hidden="true" />Buka PDF</Button>
