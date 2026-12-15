@@ -8,6 +8,7 @@ import (
 	"image/jpeg"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/go-pdf/fpdf"
@@ -22,19 +23,46 @@ func TestRegencyTitleSpellsKabupatenOnce(t *testing.T) {
 	}
 }
 
-func TestPlanFollowsPrintOrderPerDate(t *testing.T) {
+func TestPlanFollowsBookOrderWithPerDateBlock(t *testing.T) {
 	sources := []printSource{
+		{Order: printSupport, Date: "2026-11-29"},
+		{Order: printServis, Date: "2026-12-01"},
+		{Order: printTraining100, Date: "2026-11-30"},
+		{Order: printDP3, Date: "2026-12-01"},
+		{Order: printGas, Date: "2026-12-01"},
+		{Order: printPerorangan, Date: "2026-11-30"},
 		{Order: printRakorda, Date: "2026-11-30"},
-		{Order: printGas, Date: "2026-11-30"},
+		{Order: printDP3, Date: "2026-11-30"},
 		{Order: printPemeriksaan, Date: "2026-12-01"},
 		{Order: printPemeriksaan, Date: "2026-12-01"},
+	}
+	sortPrintSources(sources)
+	var order []string
+	for _, source := range sources {
+		order = append(order, printOrder[source.Order]+" "+source.Date[8:])
+	}
+	want := "Rakorda 30,BA Gas LPG 01,BA Pemeriksaan Barang 01,BA Pemeriksaan Barang 01,Servis Berkala 01," +
+		"DP3 30,BA Perorangan 30,Training 100% 30,DP3 01,Dokumen Pendukung 29"
+	if got := strings.Join(order, ","); got != want {
+		t.Fatalf("book order\n got %s\nwant %s", got, want)
 	}
 	plan := planOf("Deli Serdang", sources)
-	if len(plan.Days) != 2 || plan.Days[0].Items[0].Label != "Rakorda" || plan.Days[0].Items[1].Label != "BA Gas LPG" {
-		t.Fatalf("plan = %+v", plan)
+	var keys []string
+	for _, section := range plan.Sections {
+		keys = append(keys, section.Key)
 	}
-	if got := plan.Days[1].Items; len(got) != 1 || got[0].Files != 2 {
-		t.Fatalf("pemeriksaan forms not grouped: %+v", got)
+	if got := strings.Join(keys, ","); got != "rakorda,gas_lpg,pemeriksaan,servis_berkala,ba_per_tanggal,dokumen_pendukung" {
+		t.Fatalf("sections = %s", got)
+	}
+	block := plan.Sections[4]
+	if !block.PerDate || len(block.Days) != 2 || len(block.Days[0].Items) != 3 || block.Days[0].Items[0].Label != "DP3" || block.Days[0].Items[0].Number != 5 {
+		t.Fatalf("per-date block = %+v", block)
+	}
+	if pemeriksaan := plan.Sections[2]; pemeriksaan.Files != 2 || pemeriksaan.Number != 3 {
+		t.Fatalf("pemeriksaan = %+v", pemeriksaan)
+	}
+	if last := plan.Sections[5]; last.Label != "Dokumen Pendukung" || last.Number != 8 {
+		t.Fatalf("dokumen pendukung not last: %+v", last)
 	}
 }
 
@@ -74,8 +102,8 @@ func TestPrintBookAddsCoversAndShrinksScans(t *testing.T) {
 	}
 	book := newPrintBook(dir, DP3Context{RegencyName: "Deli Serdang", FiscalYear: 2026, ProgramType: "farmer"})
 	book.regencyCover()
+	book.baCover("DP3", sectionDates([]printSource{{Order: printDP3, Date: "2026-11-30"}, {Order: printDP3, Date: "2026-12-02"}}, printDP3), 5)
 	book.dateCover("2026-11-30")
-	book.baCover("BA Gas LPG", "2026-11-30", 13)
 	if err := book.scannedPDF(source); err != nil {
 		t.Fatal(err)
 	}
@@ -97,27 +125,41 @@ func TestPrintBookAddsCoversAndShrinksScans(t *testing.T) {
 	}
 }
 
-func TestPrintCoversOnlyHasNoContent(t *testing.T) {
+func TestPrintCoversFollowSections(t *testing.T) {
 	service := &PrintService{jobs: map[string]*PrintJob{}}
 	ctxData := DP3Context{RegencyName: "Deli Serdang", FiscalYear: 2026, ProgramType: "farmer"}
 	sources := []printSource{
 		{Order: printRakorda, Date: "2026-11-30", StorageKey: "never-opened"},
 		{Order: printGas, Date: "2026-11-30", StorageKey: "never-opened"},
 		{Order: printGas, Date: "2026-12-01", StorageKey: "never-opened"},
+		{Order: printDP3, Date: "2026-11-30", StorageKey: "never-opened"},
+		{Order: printRekap, Date: "2026-11-30", StorageKey: "never-opened"},
+		{Order: printDP3, Date: "2026-12-01", StorageKey: "never-opened"},
 	}
-	for part, want := range map[string]int{PrintCovers: 1 + 2 + 3, PrintRegency: 1} {
-		job := &PrintJob{part: part}
-		used := sources
-		if part == PrintRegency {
-			used = nil
-		}
-		out, err := service.write(context.Background(), job, ctxData, AllDates, used)
+	numbers := sectionNumbers(sources)
+	oneDate := sources[3:5]
+	cases := []struct {
+		name      string
+		part      string
+		selection printSelection
+		used      []printSource
+		want      int
+	}{
+		// kabupaten + Rakorda + Gas (one bundle) + date 30 (date, DP3, Rekap) + date 01 (date, DP3)
+		{"whole", PrintCovers, printSelection{section: -1, numbers: numbers}, sources, 1 + 1 + 1 + 3 + 2},
+		{"regency", PrintRegency, printSelection{section: -1, numbers: numbers}, nil, 1},
+		{"one date", PrintCovers, printSelection{section: printDP3, date: "2026-11-30", numbers: numbers}, oneDate, 3},
+		{"gas section", PrintCovers, printSelection{section: printGas, numbers: numbers}, sources[1:3], 1},
+	}
+	for _, c := range cases {
+		job := &PrintJob{part: c.part}
+		out, err := service.write(context.Background(), job, ctxData, c.selection, c.used)
 		if err != nil {
-			t.Fatalf("%s: %v", part, err)
+			t.Fatalf("%s: %v", c.name, err)
 		}
 		count, err := pdfapi.PageCountFile(out)
-		if err != nil || count != want {
-			t.Fatalf("%s pages = %d, %v; want %d", part, count, err, want)
+		if err != nil || count != c.want {
+			t.Fatalf("%s pages = %d, %v; want %d", c.name, count, err, c.want)
 		}
 		_ = os.RemoveAll(filepath.Dir(out))
 	}

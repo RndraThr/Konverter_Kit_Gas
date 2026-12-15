@@ -12,16 +12,17 @@ import (
 
 type BASTPrintService interface {
 	Plan(context.Context, string, auth.RegencyScope) (bast.PrintPlan, error)
-	Start(context.Context, auth.Principal, string, string, string, auth.RegencyScope) (bast.PrintJob, error)
+	Start(context.Context, auth.Principal, string, string, string, string, auth.RegencyScope) (bast.PrintJob, error)
 	Job(auth.Principal, string) (bast.PrintJob, error)
 	File(auth.Principal, string) (io.ReadCloser, string, error)
 }
 
 // handleBASTPrint melayani cetak final per kabupaten (bast.view):
 //
-//	GET  plan?schedule_id=   tanggal dan BA-nya, urut cetak
-//	POST ?schedule_id=&date=[&part=] mulai membuat PDF (date=all: semua tanggal;
-//	                         part: full, covers, content, regency)
+//	GET  plan?schedule_id=   bagian BA (urut cetak) dan tanggalnya
+//	POST ?schedule_id=[&section=][&date=][&part=] mulai membuat PDF (tanpa
+//	                         section: seluruh buku; date hanya untuk bagian per
+//	                         tanggal; part: full, covers, content, regency)
 //	GET  {id}                progres pembuatan
 //	GET  {id}/file           PDF yang sudah jadi
 func (h *Handler) handleBASTPrint(w http.ResponseWriter, r *http.Request, rc requestContext, suffix string) {
@@ -56,7 +57,7 @@ func (h *Handler) handleBASTPrint(w http.ResponseWriter, r *http.Request, rc req
 			methodNotAllowed(w, http.MethodPost)
 			return
 		}
-		job, err := service.Start(r.Context(), rc.principal, query.Get("schedule_id"), query.Get("date"), query.Get("part"), scope)
+		job, err := service.Start(r.Context(), rc.principal, query.Get("schedule_id"), query.Get("section"), query.Get("date"), query.Get("part"), scope)
 		if err != nil {
 			writeServiceError(w, err)
 			return
