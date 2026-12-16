@@ -49,6 +49,30 @@ func TestIntegrationGasElpijiReceiptsListAndCancel(t *testing.T) {
 		t.Fatalf("items=%+v", items)
 	}
 
+	// The final of a date is found while active or stale, not once cancelled.
+	finalSnapshot := func(date string, scope auth.RegencyScope) error {
+		raw, err := repository.GetGasElpijiFinalSnapshot(ctx, scheduleID, date, scope)
+		if err == nil && !strings.Contains(string(raw), date) {
+			t.Fatalf("final snapshot of %s = %s", date, raw)
+		}
+		return err
+	}
+	if err := finalSnapshot("2026-12-12", scope); err != nil {
+		t.Fatalf("active final: %v", err)
+	}
+	if err := finalSnapshot("2026-12-12", auth.RegencyScope{RegencyIDs: []string{}}); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("final outside scope: %v", err)
+	}
+	if _, err := pool.Exec(ctx, `UPDATE bast_aggregate_documents SET status='stale' WHERE id=$1`, earlier.ID); err != nil {
+		t.Fatal(err)
+	}
+	if err := finalSnapshot("2026-12-02", scope); err != nil {
+		t.Fatalf("stale final: %v", err)
+	}
+	if _, err := pool.Exec(ctx, `UPDATE bast_aggregate_documents SET status='active' WHERE id=$1`, earlier.ID); err != nil {
+		t.Fatal(err)
+	}
+
 	// Pembatalan memerlukan jenis yang cocok dan dokumen yang masih aktif.
 	if _, err := repository.RetireAggregate(ctx, auth.Principal{}, later.ID, AggregateDocumentGasElpijiMerged, scope, meta); !errors.Is(err, ErrNotFound) {
 		t.Fatalf("wrong type err=%v", err)
@@ -56,6 +80,9 @@ func TestIntegrationGasElpijiReceiptsListAndCancel(t *testing.T) {
 	retired, err := repository.RetireAggregate(ctx, auth.Principal{}, later.ID, AggregateDocumentGasElpiji, scope, meta)
 	if err != nil || retired.StorageKey != "key-2026-12-12" || retired.Status != "superseded" {
 		t.Fatalf("retired=%+v err=%v", retired, err)
+	}
+	if err := finalSnapshot("2026-12-12", scope); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("cancelled final: %v", err)
 	}
 	if _, err := repository.RetireAggregate(ctx, auth.Principal{}, later.ID, AggregateDocumentGasElpiji, scope, meta); !errors.Is(err, ErrNotFound) {
 		t.Fatalf("second cancel err=%v", err)
