@@ -3,7 +3,6 @@ package api
 import (
 	"bytes"
 	"context"
-	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -251,11 +250,6 @@ func (h *Handler) handleBASTFullScanFile(w http.ResponseWriter, r *http.Request,
 		}
 		defer cleanup()
 		if err := service.Upload(r.Context(), rc.principal, document, scheduleID, date, upload, scope, clientMeta(r)); err != nil {
-			var pages *bast.FullScanPageError
-			if errors.As(err, &pages) {
-				writeError(w, http.StatusUnprocessableEntity, "full_scan_page_count", fmt.Sprintf("Pindaian berisi %d halaman, sedangkan BA %d halaman. Pindai semua halaman BA yang dicetak.", pages.Got, pages.Want))
-				return
-			}
 			writeServiceError(w, err)
 			return
 		}

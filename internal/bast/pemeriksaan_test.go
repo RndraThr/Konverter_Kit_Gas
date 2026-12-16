@@ -142,14 +142,29 @@ func TestPemeriksaanFullScanIsCutPerForm(t *testing.T) {
 	if err != nil || two.PageCount != 4 {
 		t.Fatalf("two forms pages=%d err=%v", two.PageCount, err)
 	}
+	// Paper printed with the signatures under the content (one page per form)
+	// while the setting has them on their own page, and the other way around.
+	compact := WetSignature{Full: true, FullPDF: pdfWithPages(t, len(snapshots))}
+	one, err = pemeriksaanScanFor(snapshots, snapshots[1:2], compact, logo)
+	if err != nil || one.PageCount != 1 {
+		t.Fatalf("inline paper pages=%d err=%v", one.PageCount, err)
+	}
+	inline := samplePemeriksaanSnapshots()
+	for i := range inline {
+		inline[i].Signatories.Inline = true
+	}
+	one, err = pemeriksaanScanFor(inline, inline[1:2], scan, logo)
+	if err != nil || one.PageCount != 2 {
+		t.Fatalf("separate paper pages=%d err=%v", one.PageCount, err)
+	}
 	// A scan with a different page count is not cut.
-	short := WetSignature{Full: true, FullPDF: pdfWithPages(t, 3)}
+	short := WetSignature{Full: true, FullPDF: pdfWithPages(t, 2*len(snapshots)-1)}
 	var pages *FullScanPageError
 	if _, err := pemeriksaanScanFor(snapshots, snapshots[:1], short, logo); !errors.As(err, &pages) {
 		t.Fatalf("err=%v", err)
 	}
 	// Every form: taken whole whatever its page count.
-	if whole, err := pemeriksaanScanFor(snapshots, snapshots, short, logo); err != nil || whole.PageCount != 3 {
+	if whole, err := pemeriksaanScanFor(snapshots, snapshots, short, logo); err != nil || whole.PageCount != 2*len(snapshots)-1 {
 		t.Fatalf("whole pages=%d err=%v", whole.PageCount, err)
 	}
 }

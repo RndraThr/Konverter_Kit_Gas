@@ -223,7 +223,7 @@ func (s *PemeriksaanService) Finalize(ctx context.Context, actor auth.Principal,
 			// Pindai lengkap: PDF final tiap form adalah halamannya di pindaian.
 			part, err := pemeriksaanScanFor(all, []PemeriksaanSnapshot{snapshot}, wet, logoBytes)
 			if err != nil {
-				return nil, ErrFullScanRequired
+				return nil, err
 			}
 			scan = &part
 		}
@@ -399,19 +399,10 @@ func (s *PemeriksaanService) wet(ctx context.Context, scheduleID, documentDate s
 // pemeriksaanScanFor cuts the pages of the chosen forms out of the full scan
 // (pindai lengkap). The scan follows the printed BA: every form in order,
 // each one ending with its signature page, so each form's page range is
-// found by rendering the forms one by one.
+// found by rendering the forms one by one. The paper may have been printed
+// with the other signature layout (under the content, or on its own page)
+// than the schedule setting says now, so that layout is tried as well.
 func pemeriksaanScanFor(all, chosen []PemeriksaanSnapshot, wet WetSignature, logoBytes map[string][]byte) (RenderedAggregate, error) {
-	ranges := make(map[string][2]int, len(all))
-	next := 1
-	for _, form := range all {
-		form.Wet = WetSignature{Full: true}
-		rendered, err := RenderPemeriksaan([]PemeriksaanSnapshot{form}, logoBytes)
-		if err != nil {
-			return RenderedAggregate{}, err
-		}
-		ranges[form.Form.Code] = [2]int{next, next + rendered.PageCount - 1}
-		next += rendered.PageCount
-	}
 	total, err := pdfPageCount(wet.FullPDF)
 	if err != nil {
 		return RenderedAggregate{}, err
@@ -421,8 +412,19 @@ func pemeriksaanScanFor(all, chosen []PemeriksaanSnapshot, wet WetSignature, log
 		return RenderedAggregate{PDF: wet.FullPDF, PageCount: total}, nil
 	}
 	// Some forms: their pages are cut out, which needs the printed count.
-	if total != next-1 {
-		return RenderedAggregate{}, &FullScanPageError{Want: next - 1, Got: total}
+	ranges, want, err := pemeriksaanPageRanges(all, false, logoBytes)
+	if err != nil {
+		return RenderedAggregate{}, err
+	}
+	if total != want {
+		other, otherWant, err := pemeriksaanPageRanges(all, true, logoBytes)
+		if err != nil {
+			return RenderedAggregate{}, err
+		}
+		if total != otherWant {
+			return RenderedAggregate{}, &FullScanPageError{Want: want, Got: total}
+		}
+		ranges = other
 	}
 	parts := make([][]byte, 0, len(chosen))
 	for _, form := range chosen {
@@ -437,6 +439,27 @@ func pemeriksaanScanFor(all, chosen []PemeriksaanSnapshot, wet WetSignature, log
 		parts = append(parts, part)
 	}
 	return mergePDFs(parts)
+}
+
+// pemeriksaanPageRanges gives the printed pages (first, last) of every form
+// and the page count of all forms together. otherLayout renders them with the
+// opposite signature layout of the schedule setting.
+func pemeriksaanPageRanges(all []PemeriksaanSnapshot, otherLayout bool, logoBytes map[string][]byte) (map[string][2]int, int, error) {
+	ranges := make(map[string][2]int, len(all))
+	total := 0
+	for _, form := range all {
+		form.Wet = WetSignature{Full: true}
+		if otherLayout {
+			form.Signatories.Inline = !form.Signatories.Inline
+		}
+		rendered, err := RenderPemeriksaan([]PemeriksaanSnapshot{form}, logoBytes)
+		if err != nil {
+			return nil, 0, err
+		}
+		ranges[form.Form.Code] = [2]int{total + 1, total + rendered.PageCount}
+		total += rendered.PageCount
+	}
+	return ranges, total, nil
 }
 
 // SignaturePreview merender semua form, dipakai editor tanda tangan.
