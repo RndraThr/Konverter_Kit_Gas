@@ -91,6 +91,88 @@ func scanPagePDF(t *testing.T, width, height int) []byte {
 	return out.Bytes()
 }
 
+// A digital page with one wide letterhead picture (Loading Order) keeps its
+// text: it is no scan.
+func TestScannedPictureLeavesDigitalPages(t *testing.T) {
+	var logo bytes.Buffer
+	if err := jpeg.Encode(&logo, image.NewRGBA(image.Rect(0, 0, 2505, 406)), nil); err != nil {
+		t.Fatal(err)
+	}
+	for name, draw := range map[string]func(*fpdf.Fpdf){
+		"text": func(pdf *fpdf.Fpdf) {
+			pdf.SetFont("Helvetica", "", 10)
+			pdf.Text(10, 80, "TABUNG + ISI LPG @3KG BAJA 120 PCS")
+		},
+		"lines": func(pdf *fpdf.Fpdf) { pdf.Rect(10, 80, 100, 20, "F") },
+	} {
+		pdf := fpdf.New("P", "mm", "A4", "")
+		pdf.AddPage()
+		pdf.RegisterImageOptionsReader("logo", fpdf.ImageOptions{ImageType: "JPG"}, bytes.NewReader(logo.Bytes()))
+		pdf.ImageOptions("logo", 100, 6, 106, 17, false, fpdf.ImageOptions{ImageType: "JPG"}, 0, "")
+		draw(pdf)
+		var out bytes.Buffer
+		if err := pdf.Output(&out); err != nil {
+			t.Fatal(err)
+		}
+		if scannedPicture(out.Bytes()) != nil {
+			t.Errorf("%s: digital page taken for a scan", name)
+		}
+	}
+}
+
+// A scan stored sideways with a page rotation is printed the way it shows.
+func TestScannedPictureFollowsPageRotation(t *testing.T) {
+	// Red top left corner on a landscape picture.
+	img := image.NewRGBA(image.Rect(0, 0, 2340, 1654))
+	for y := 0; y < 1654; y++ {
+		for x := 0; x < 2340; x++ {
+			c := color.RGBA{255, 255, 255, 255}
+			if x < 600 && y < 600 {
+				c = color.RGBA{255, 0, 0, 255}
+			}
+			img.SetRGBA(x, y, c)
+		}
+	}
+	var photo bytes.Buffer
+	if err := jpeg.Encode(&photo, img, nil); err != nil {
+		t.Fatal(err)
+	}
+	pdf := fpdf.New("L", "mm", "A4", "")
+	pdf.AddPage()
+	pdf.RegisterImageOptionsReader("scan", fpdf.ImageOptions{ImageType: "JPG"}, &photo)
+	pdf.ImageOptions("scan", 0, 0, 297, 210, false, fpdf.ImageOptions{ImageType: "JPG"}, 0, "")
+	var plain bytes.Buffer
+	if err := pdf.Output(&plain); err != nil {
+		t.Fatal(err)
+	}
+	for rotate, want := range map[int]struct{ right, bottom, portrait bool }{
+		90: {right: true, portrait: true}, 180: {right: true, bottom: true}, 270: {bottom: true, portrait: true},
+	} {
+		var turned bytes.Buffer
+		if err := pdfapi.Rotate(bytes.NewReader(plain.Bytes()), &turned, rotate, nil, nil); err != nil {
+			t.Fatal(err)
+		}
+		got, _, err := image.Decode(bytes.NewReader(scannedPicture(turned.Bytes())))
+		if err != nil {
+			t.Fatalf("%d: %v", rotate, err)
+		}
+		b := got.Bounds()
+		if (b.Dy() > b.Dx()) != want.portrait {
+			t.Errorf("%d: size %v", rotate, b)
+		}
+		x, y := 50, 50
+		if want.right {
+			x = b.Dx() - 50
+		}
+		if want.bottom {
+			y = b.Dy() - 50
+		}
+		if r, g, _, _ := got.At(x, y).RGBA(); r < 0xC000 || g > 0x4000 {
+			t.Errorf("%d: red corner not at %d,%d", rotate, x, y)
+		}
+	}
+}
+
 func TestPrintBookAddsCoversAndShrinksScans(t *testing.T) {
 	dir := t.TempDir()
 	scan := scanPagePDF(t, 2480, 3508)
