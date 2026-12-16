@@ -9,9 +9,11 @@ import (
 	"image/jpeg"
 	"io"
 	"log"
+	"math"
 	"os"
 	"path/filepath"
 	"sort"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -823,9 +825,16 @@ func (b *printBook) scannedPDF(path string) error {
 	return nil
 }
 
-// scannedPicture returns the picture of a page that is one scanned image
-// (one large picture, nothing else drawn as an image); nil otherwise.
+// scannedPicture returns the picture of a page that is one scanned image (one
+// large picture and nothing else on the page), turned the way the page shows
+// it; nil otherwise. A digital page whose only picture is its letterhead, such
+// as the Loading Order of Pertamina, is not a scan: printing just the picture
+// would lose the text.
 func scannedPicture(pagePDF []byte) []byte {
+	rotate, ok := pictureOnlyPage(pagePDF)
+	if !ok {
+		return nil
+	}
 	pages, err := pdfapi.ExtractImagesRaw(bytes.NewReader(pagePDF), nil, nil)
 	if err != nil {
 		return nil
@@ -853,7 +862,129 @@ func scannedPicture(pagePDF []byte) []byte {
 	if err != nil || max(config.Width, config.Height) < 1000 {
 		return nil
 	}
+	if rotate != 0 {
+		return turnedJPEG(found, rotate)
+	}
 	return found
+}
+
+// pictureOperators are the content operators of a page that only shows a
+// picture: graphics state, clipping, marked content and empty text blocks.
+// Anything else (text, filled or stroked paths, shadings, inline images) is
+// content the picture does not hold.
+var pictureOperators = map[string]bool{
+	"q": true, "Q": true, "cm": true, "Do": true, "gs": true, "w": true, "J": true, "j": true, "M": true, "d": true, "ri": true, "i": true,
+	"re": true, "m": true, "l": true, "c": true, "v": true, "y": true, "h": true, "W": true, "W*": true, "n": true,
+	"cs": true, "CS": true, "sc": true, "SC": true, "scn": true, "SCN": true, "g": true, "G": true, "rg": true, "RG": true, "k": true, "K": true,
+	"BT": true, "ET": true, "Tf": true, "BMC": true, "BDC": true, "EMC": true, "MP": true, "DP": true,
+}
+
+// pictureOnlyPage reports whether a one-page PDF draws one upright image and
+// nothing else, and the clockwise turn (0, 90, 180, 270) the page is shown
+// with. When in doubt it says no: the page is then printed as it is.
+func pictureOnlyPage(pagePDF []byte) (int, bool) {
+	ctx, err := pdfapi.ReadAndValidate(bytes.NewReader(pagePDF), nil)
+	if err != nil {
+		return 0, false
+	}
+	page, _, inherited, err := ctx.PageDict(1, false)
+	if err != nil || page == nil || inherited == nil {
+		return 0, false
+	}
+	// Notes, stamps and form fields are drawn over the content.
+	if annots, found := page.Find("Annots"); found {
+		if list, err := ctx.DereferenceArray(annots); err != nil || len(list) > 0 {
+			return 0, false
+		}
+	}
+	content, err := ctx.PageContent(page, 1)
+	if err != nil {
+		return 0, false
+	}
+	// The axes of the picture: a b c d of the current transformation.
+	matrix := [4]float64{1, 0, 0, 1}
+	var saved [][4]float64
+	var numbers []float64
+	drawn := 0
+	for _, token := range strings.Fields(string(content)) {
+		if number, err := strconv.ParseFloat(token, 64); err == nil {
+			numbers = append(numbers, number)
+			continue
+		}
+		if strings.HasPrefix(token, "/") || strings.HasPrefix(token, "[") || strings.HasPrefix(token, "]") || token == "<<" || token == ">>" {
+			continue
+		}
+		if !pictureOperators[token] {
+			return 0, false
+		}
+		switch token {
+		case "q":
+			saved = append(saved, matrix)
+		case "Q":
+			if len(saved) > 0 {
+				matrix, saved = saved[len(saved)-1], saved[:len(saved)-1]
+			}
+		case "cm":
+			if len(numbers) < 6 {
+				return 0, false
+			}
+			n := numbers[len(numbers)-6:]
+			matrix = [4]float64{
+				n[0]*matrix[0] + n[1]*matrix[2], n[0]*matrix[1] + n[1]*matrix[3],
+				n[2]*matrix[0] + n[3]*matrix[2], n[2]*matrix[1] + n[3]*matrix[3],
+			}
+		case "Do":
+			upright := matrix[0] > 0 && matrix[3] > 0 && math.Abs(matrix[1]) < matrix[0]/100 && math.Abs(matrix[2]) < matrix[3]/100
+			if drawn++; drawn > 1 || !upright {
+				return 0, false
+			}
+		}
+		numbers = numbers[:0]
+	}
+	rotate := ((inherited.Rotate % 360) + 360) % 360
+	return rotate, drawn == 1 && rotate%90 == 0
+}
+
+// turnedJPEG turns a picture clockwise by a quarter, half or three quarters
+// and shrinks it so that the turned picture is at most printScanWidth wide.
+func turnedJPEG(data []byte, rotate int) []byte {
+	src, _, err := image.Decode(bytes.NewReader(data))
+	if err != nil {
+		return nil
+	}
+	bounds := src.Bounds()
+	across := bounds.Dx() // the side that becomes the width
+	if rotate != 180 {
+		across = bounds.Dy()
+	}
+	if across <= 0 {
+		return nil
+	}
+	target := min(across, printScanWidth)
+	w, h := max(1, bounds.Dx()*target/across), max(1, bounds.Dy()*target/across)
+	small := image.NewRGBA(image.Rect(0, 0, w, h))
+	draw.ApproxBiLinear.Scale(small, small.Bounds(), src, bounds, draw.Src, nil)
+	turned := image.NewRGBA(image.Rect(0, 0, w, h))
+	if rotate != 180 {
+		turned = image.NewRGBA(image.Rect(0, 0, h, w))
+	}
+	for y := 0; y < h; y++ {
+		for x := 0; x < w; x++ {
+			toX, toY := w-1-x, h-1-y
+			switch rotate {
+			case 90:
+				toX, toY = h-1-y, x
+			case 270:
+				toX, toY = y, w-1-x
+			}
+			turned.SetRGBA(toX, toY, small.RGBAAt(x, y))
+		}
+	}
+	var out bytes.Buffer
+	if err := jpeg.Encode(&out, turned, &jpeg.Options{Quality: 72}); err != nil {
+		return nil
+	}
+	return out.Bytes()
 }
 
 func (b *printBook) finish(out string) error {
