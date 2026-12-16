@@ -46,7 +46,27 @@ func scanThumbnail(pagePDF []byte) []byte {
 	if best == nil {
 		return nil
 	}
+	// A scanner often stores the picture sideways and turns the page.
+	if rotate := pageRotation(pagePDF); rotate != 0 {
+		if best = turnedJPEG(best, rotate); best == nil {
+			return nil
+		}
+	}
 	return shrinkJPEG(best, scanThumbWidth)
+}
+
+// pageRotation: the clockwise turn (0, 90, 180, 270) a one-page PDF is shown
+// with; 0 when it cannot be read.
+func pageRotation(pagePDF []byte) int {
+	ctx, err := pdfapi.ReadAndValidate(bytes.NewReader(pagePDF), nil)
+	if err != nil {
+		return 0
+	}
+	_, _, inherited, err := ctx.PageDict(1, false)
+	if err != nil || inherited == nil {
+		return 0
+	}
+	return ((inherited.Rotate % 360) + 360) % 360
 }
 
 // shrinkJPEG mengecilkan gambar (JPG/PNG) ke lebar width, tinggi mengikuti.

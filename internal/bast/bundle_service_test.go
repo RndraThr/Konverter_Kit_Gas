@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"strings"
 	"testing"
@@ -432,5 +433,56 @@ func TestListDatesReportsSyncStatusFromTheContent(t *testing.T) {
 	}
 	if repository.retiredDate != "2024-12-01" {
 		t.Fatalf("emptied date was not retired: %q", repository.retiredDate)
+	}
+}
+
+// pagedScanRepositoryStub has the day's signed scan stored per page.
+type pagedScanRepositoryStub struct {
+	*bundleRepositoryStub
+	scan pagedFullScan
+}
+
+func (r *pagedScanRepositoryStub) ScheduleForRegency(context.Context, string, string) (string, error) {
+	return "schedule", nil
+}
+func (r *pagedScanRepositoryStub) PagedFullScan(context.Context, string, string, string) (pagedFullScan, bool, error) {
+	return r.scan, true, nil
+}
+func (r *pagedScanRepositoryStub) scanPageRange(_ context.Context, scan pagedFullScan, start, end int) ([]byte, error) {
+	return []byte(fmt.Sprintf("%%PDF-scan %d-%d", start, end)), nil
+}
+
+// The scan misses the page of slot 1: slot 2 still shows its signed page.
+func TestPreviewOfOneSlotUsesItsScanPageWhenAnotherPageIsMissing(t *testing.T) {
+	repository := &pagedScanRepositoryStub{bundleRepositoryStub: newBundleRepositoryStub(t)}
+	storage := newBundleStorageStub(t)
+	storage.files["logo-key"] = testPNG(t)
+	service := NewBundleService(repository, storage, time.UTC)
+	scope := auth.RegencyScope{Unrestricted: true}
+	request := BundleRequest{ProgramID: "program", RegencyID: "regency", LocalDate: "2024-12-10", SlotID: "slot-2"}
+	sources, err := service.loadFingerprintSources(context.Background(), "program", "regency", scope)
+	if err != nil {
+		t.Fatal(err)
+	}
+	fingerprint, err := service.dateFingerprint(context.Background(), request, scope, sources)
+	if err != nil {
+		t.Fatal(err)
+	}
+	repository.scan = pagedFullScan{Code: shortFingerprint(fingerprint), PageCount: 1, Pages: map[int]string{1: "k"}, Slots: map[int]int{1: 2}}
+
+	got, err := service.PreviewBundle(context.Background(), request, scope)
+	if err != nil || string(got.PDF) != "%PDF-scan 1-1" || got.PageCount != 1 {
+		t.Fatalf("pdf=%.20q pages=%d err=%v", got.PDF, got.PageCount, err)
+	}
+	// Slot 1 has no page in the scan: its unsigned BA is shown.
+	request.SlotID = "slot-1"
+	if got, err = service.PreviewBundle(context.Background(), request, scope); err != nil || bytes.HasPrefix(got.PDF, []byte("%PDF-scan")) {
+		t.Fatalf("pdf=%.20q err=%v", got.PDF, err)
+	}
+	// Changed data: the old scan is not shown.
+	repository.scan.Code = "OLD"
+	request.SlotID = "slot-2"
+	if got, err = service.PreviewBundle(context.Background(), request, scope); err != nil || bytes.HasPrefix(got.PDF, []byte("%PDF-scan")) {
+		t.Fatalf("pdf=%.20q err=%v", got.PDF, err)
 	}
 }

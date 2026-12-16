@@ -278,6 +278,23 @@ func (s *BundleService) recipientPagedScan(ctx context.Context, request BundleRe
 	if slotNumber == 0 {
 		return BundlePreview{}, true, false
 	}
+	// Pages already matched to recipients say where this one is, also when the
+	// scan misses the page of another recipient.
+	if start, end, mapped := scan.slotPages(slotNumber); mapped {
+		if start == 0 {
+			return BundlePreview{}, true, false
+		}
+		pdf, err := pager.scanPageRange(ctx, scan, start, end)
+		if err != nil {
+			return BundlePreview{}, true, false
+		}
+		filename, err := BundleFilename(request.LocalDate)
+		if err != nil {
+			return BundlePreview{}, true, false
+		}
+		hash := sha256.Sum256(pdf)
+		return BundlePreview{PDF: pdf, Filename: filename, RecipientCount: 1, PageCount: end - start + 1, Checksum: hex.EncodeToString(hash[:])}, true, true
+	}
 	rendered, _, err := s.render(ctx, request.ProgramID, request.RegencyID, request.LocalDate, dayDocuments)
 	if err != nil || rendered.PageCount != scan.PageCount {
 		return BundlePreview{}, true, false

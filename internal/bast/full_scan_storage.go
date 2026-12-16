@@ -302,12 +302,35 @@ type pagedFullScan struct {
 	Code      string
 	PageCount int
 	Pages     map[int]string
+	// Slots: the recipient number of each page already matched to one.
+	Slots map[int]int
+}
+
+// slotPages gives the first and last page of a recipient in a scan whose
+// pages are matched to recipients. mapped is false when no page is matched
+// yet; start is 0 when the recipient has no page in the scan.
+func (s pagedFullScan) slotPages(slot int) (start, end int, mapped bool) {
+	for page := 1; page <= s.PageCount; page++ {
+		owner, ok := s.Slots[page]
+		if !ok {
+			continue
+		}
+		mapped = true
+		if owner != slot || (end != 0 && end != page-1) {
+			continue
+		}
+		if start == 0 {
+			start = page
+		}
+		end = page
+	}
+	return start, end, mapped
 }
 
 // PagedFullScan mengembalikan halaman pindaian tersimpan (ok false bila
 // pindaian tidak ada atau masih di database).
 func (r *Repository) PagedFullScan(ctx context.Context, scheduleID, documentKey, date string) (pagedFullScan, bool, error) {
-	scan := pagedFullScan{Pages: map[int]string{}}
+	scan := pagedFullScan{Pages: map[int]string{}, Slots: map[int]int{}}
 	var storageKey *string
 	err := r.pool.QueryRow(ctx, `SELECT content_code, page_count, storage_key FROM bast_full_scans WHERE schedule_id::text=$1 AND document_key=$2 AND document_date=$3::date`, scheduleID, documentKey, date).Scan(&scan.Code, &scan.PageCount, &storageKey)
 	if errors.Is(err, pgx.ErrNoRows) {
@@ -319,7 +342,7 @@ func (r *Repository) PagedFullScan(ctx context.Context, scheduleID, documentKey,
 	if storageKey == nil {
 		return scan, false, nil
 	}
-	rows, err := r.pool.Query(ctx, `SELECT page_no, storage_key FROM bast_full_scan_pages WHERE schedule_id::text=$1 AND document_key=$2 AND document_date=$3::date`, scheduleID, documentKey, date)
+	rows, err := r.pool.Query(ctx, `SELECT page_no, storage_key, slot_number FROM bast_full_scan_pages WHERE schedule_id::text=$1 AND document_key=$2 AND document_date=$3::date`, scheduleID, documentKey, date)
 	if err != nil {
 		return scan, false, fmt.Errorf("paged full scan pages: %w", err)
 	}
@@ -327,10 +350,14 @@ func (r *Repository) PagedFullScan(ctx context.Context, scheduleID, documentKey,
 	for rows.Next() {
 		var number int
 		var key string
-		if err := rows.Scan(&number, &key); err != nil {
+		var slot *int
+		if err := rows.Scan(&number, &key, &slot); err != nil {
 			return scan, false, err
 		}
 		scan.Pages[number] = key
+		if slot != nil {
+			scan.Slots[number] = *slot
+		}
 	}
 	if err := rows.Err(); err != nil {
 		return scan, false, err

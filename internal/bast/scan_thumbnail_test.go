@@ -56,3 +56,17 @@ func TestScanThumbnailKeepsSmallImagesAndSkipsUnreadablePages(t *testing.T) {
 		t.Fatal("thumbnail from a broken page")
 	}
 }
+
+func TestScanThumbnailFollowsThePageRotation(t *testing.T) {
+	var turned bytes.Buffer
+	if err := pdfapi.Rotate(bytes.NewReader(scannedPage(t, 1754, 1240)), &turned, 90, nil, nil); err != nil {
+		t.Fatal(err)
+	}
+	img, _, err := image.Decode(bytes.NewReader(scanThumbnail(turned.Bytes())))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := img.Bounds(); got.Dx() != scanThumbWidth || got.Dy() <= got.Dx() {
+		t.Fatalf("size %v, want an upright page", got)
+	}
+}
