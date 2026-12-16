@@ -3,6 +3,7 @@ package api
 import (
 	"context"
 	"errors"
+	"fmt"
 	"log"
 	"net/http"
 	"strings"
@@ -557,6 +558,7 @@ func writeUnavailable(w http.ResponseWriter) {
 
 func writeServiceError(w http.ResponseWriter, err error) {
 	var pgErr *pgconn.PgError
+	var scanPages *bast.FullScanPageError
 	switch {
 	case errors.As(err, &pgErr) && pgErr.Code == "22P02":
 		// A malformed id (not a UUID) in the URL or body names no row, the same as an unknown one.
@@ -637,6 +639,8 @@ func writeServiceError(w http.ResponseWriter, err error) {
 		writeError(w, http.StatusConflict, "scan_processing", "Pindaian sedang diproses. BA otomatis final setelah selesai, tidak perlu finalisasi lagi.")
 	case errors.Is(err, bast.ErrSignedScanRequired):
 		writeError(w, http.StatusConflict, "signed_scan_required", "Unggah BA bertanda tangan dulu sebelum finalisasi")
+	case errors.As(err, &scanPages):
+		writeError(w, http.StatusUnprocessableEntity, "full_scan_page_count", fmt.Sprintf("Pindaian berisi %d halaman, sedangkan BA %d halaman. Pindai semua halaman BA yang dicetak.", scanPages.Got, scanPages.Want))
 	case errors.Is(err, bast.ErrFullScanRequired):
 		writeError(w, http.StatusConflict, "full_scan_required", "Pindaian BA lengkap dibuat untuk isi lama. Pindai ulang BA terbaru, atau hapus pindaian agar BA dibuat sistem.")
 	case errors.Is(err, bast.ErrFullScanInvalid):
