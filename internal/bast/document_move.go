@@ -294,25 +294,11 @@ func (r *Repository) MoveAggregates(ctx context.Context, actor auth.Principal, s
 // MoveInput puts the receipt input of one date on another date as a draft,
 // so the BA there renders (and is finalized) with the same input.
 func (s *GasElpijiService) MoveInput(ctx context.Context, actor auth.Principal, scheduleID, from, to string, scope auth.RegencyScope) error {
-	input, err := s.repository.GetGasElpijiDraft(ctx, scheduleID, from)
-	if errors.Is(err, ErrNotFound) {
-		found := false
-		receipts, listErr := s.receipts(ctx, scheduleID, scope)
-		if listErr != nil {
-			return listErr
-		}
-		for _, receipt := range receipts {
-			if receipt.Document.DocumentDate == from {
-				input, found = receipt.Input, true
-			}
-		}
-		if !found {
-			return ErrNotFound
-		}
-	} else if err != nil {
+	input, err := s.savedInput(ctx, scheduleID, from, scope)
+	if err != nil {
 		return err
 	}
-	input.ScheduleID, input.DocumentDate = scheduleID, to
+	input.DocumentDate = to
 	if err := s.SaveDraft(ctx, actor, input, scope); err != nil {
 		return err
 	}

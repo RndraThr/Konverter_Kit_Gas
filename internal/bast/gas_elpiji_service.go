@@ -35,6 +35,7 @@ type gasElpijiRepository interface {
 	RetireAggregate(context.Context, auth.Principal, string, string, auth.RegencyScope, auth.ClientMeta) (AggregateDocument, error)
 	ListGasElpijiDrafts(context.Context, string) ([]GasElpijiInput, error)
 	GetGasElpijiDraft(context.Context, string, string) (GasElpijiInput, error)
+	GetGasElpijiFinalSnapshot(context.Context, string, string, auth.RegencyScope) ([]byte, error)
 	SaveGasElpijiDraft(context.Context, auth.Principal, GasElpijiInput) error
 	DeleteGasElpijiDraft(context.Context, string, string) error
 	GetWetScanImage(context.Context, string, string, string) ([]byte, string, error)
@@ -179,24 +180,34 @@ func (s *GasElpijiService) DeleteDraft(ctx context.Context, scheduleID, date str
 	return s.repository.DeleteGasElpijiDraft(ctx, ctxData.ScheduleID, date)
 }
 
+// savedInput returns the input of one date: its draft, else the input of its
+// last final. Finalizing deletes the draft, so a new scan (or the stale check)
+// of a final BA finds its input only there. A cancelled BA does not count.
+func (s *GasElpijiService) savedInput(ctx context.Context, scheduleID, date string, scope auth.RegencyScope) (GasElpijiInput, error) {
+	input, err := s.repository.GetGasElpijiDraft(ctx, scheduleID, date)
+	if errors.Is(err, ErrNotFound) {
+		raw, finalErr := s.repository.GetGasElpijiFinalSnapshot(ctx, scheduleID, date, scope)
+		if finalErr != nil {
+			return GasElpijiInput{}, finalErr
+		}
+		var snapshot GasElpijiSnapshot
+		if err := json.Unmarshal(raw, &snapshot); err != nil {
+			return GasElpijiInput{}, fmt.Errorf("decode gas elpiji snapshot of %s: %w", date, err)
+		}
+		input = snapshot.input(scheduleID)
+	} else if err != nil {
+		return GasElpijiInput{}, err
+	}
+	input.ScheduleID, input.DocumentDate = scheduleID, date
+	return input, nil
+}
+
 // SignaturePreview merender BA satu tanggal untuk editor tanda tangan dan
 // halaman tanda tangan basah: dari draf, penerimaan final, atau isian kosong.
 func (s *GasElpijiService) SignaturePreview(ctx context.Context, scheduleID, date string, scope auth.RegencyScope) (AggregatePreview, error) {
 	scheduleID, date = strings.TrimSpace(scheduleID), strings.TrimSpace(date)
-	input, err := s.repository.GetGasElpijiDraft(ctx, scheduleID, date)
-	switch {
-	case errors.Is(err, ErrNotFound):
-		input = GasElpijiInput{}
-		receipts, listErr := s.receipts(ctx, scheduleID, scope)
-		if listErr != nil {
-			return AggregatePreview{}, listErr
-		}
-		for _, receipt := range receipts {
-			if receipt.Document.DocumentDate == date {
-				input = receipt.Input
-			}
-		}
-	case err != nil:
+	input, err := s.savedInput(ctx, scheduleID, date, scope)
+	if err != nil && !errors.Is(err, ErrNotFound) {
 		return AggregatePreview{}, err
 	}
 	input.ScheduleID, input.DocumentDate = scheduleID, date
@@ -254,19 +265,15 @@ func (s *GasElpijiService) MergedDocuments(ctx context.Context, scheduleID strin
 	return s.repository.ListAggregates(ctx, ctxData.ScheduleID, AggregateDocumentGasElpijiMerged, ctxData.StartDate, scope)
 }
 
-// FinalizeDraft finalizes a date from its saved draft: used once the signed
-// scan of that date is stored (uploading is finalizing).
+// FinalizeDraft finalizes a date from its saved input (the draft, or the last
+// final when the scan of a final BA is replaced): used once the signed scan of
+// that date is stored (uploading is finalizing).
 func (s *GasElpijiService) FinalizeDraft(ctx context.Context, actor auth.Principal, scheduleID, date string, scope auth.RegencyScope, meta auth.ClientMeta) (AggregateDocument, error) {
-	drafts, err := s.repository.ListGasElpijiDrafts(ctx, strings.TrimSpace(scheduleID))
+	input, err := s.savedInput(ctx, strings.TrimSpace(scheduleID), strings.TrimSpace(date), scope)
 	if err != nil {
 		return AggregateDocument{}, err
 	}
-	for _, draft := range drafts {
-		if draft.DocumentDate == date {
-			return s.Finalize(ctx, actor, draft, scope, meta)
-		}
-	}
-	return AggregateDocument{}, ErrNotFound
+	return s.Finalize(ctx, actor, input, scope, meta)
 }
 
 // Cancel membatalkan penerimaan yang salah input; berkasnya dihapus dari

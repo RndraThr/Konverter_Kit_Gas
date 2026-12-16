@@ -104,6 +104,27 @@ func (r *Repository) GetGasElpijiDraft(ctx context.Context, scheduleID, document
 	return input, nil
 }
 
+// GetGasElpijiFinalSnapshot returns the snapshot of the final receipt of one
+// date: the active one, else the newest stale one. ErrNotFound when the date
+// has no final or it was cancelled.
+func (r *Repository) GetGasElpijiFinalSnapshot(ctx context.Context, scheduleID, documentDate string, scope auth.RegencyScope) ([]byte, error) {
+	var raw string
+	err := r.pool.QueryRow(ctx, `
+		SELECT d.snapshot_json::text FROM bast_aggregate_documents d
+		JOIN program_schedules ps ON ps.id=d.schedule_id
+		WHERE d.schedule_id::text=$1 AND d.document_type=$2 AND d.document_date=$3::date
+		AND d.status IN ('active','stale') AND ($4 OR ps.regency_id::text=ANY($5))
+		ORDER BY (d.status='active') DESC, d.version DESC LIMIT 1`,
+		scheduleID, AggregateDocumentGasElpiji, documentDate, scope.Unrestricted, scope.RegencyIDs).Scan(&raw)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil, ErrNotFound
+	}
+	if err != nil {
+		return nil, fmt.Errorf("get gas elpiji final snapshot: %w", err)
+	}
+	return []byte(raw), nil
+}
+
 func (r *Repository) SaveGasElpijiDraft(ctx context.Context, actor auth.Principal, input GasElpijiInput) error {
 	raw, err := json.Marshal(input)
 	if err != nil {

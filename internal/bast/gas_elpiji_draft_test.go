@@ -2,6 +2,7 @@ package bast
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"testing"
 
@@ -41,5 +42,52 @@ func TestGasElpijiDeleteDraft(t *testing.T) {
 	}
 	if err := service.DeleteDraft(context.Background(), "other", "2026-12-03", auth.RegencyScope{}); !errors.Is(err, ErrNotFound) {
 		t.Fatalf("outside scope error = %v", err)
+	}
+}
+
+// gasInputRepositoryStub has a draft and a final for some dates.
+type gasInputRepositoryStub struct {
+	gasElpijiRepository
+	drafts map[string]GasElpijiInput
+	finals map[string]GasElpijiSnapshot
+}
+
+func (s *gasInputRepositoryStub) GetGasElpijiDraft(_ context.Context, _, date string) (GasElpijiInput, error) {
+	if draft, ok := s.drafts[date]; ok {
+		return draft, nil
+	}
+	return GasElpijiInput{}, ErrNotFound
+}
+
+func (s *gasInputRepositoryStub) GetGasElpijiFinalSnapshot(_ context.Context, _, date string, _ auth.RegencyScope) ([]byte, error) {
+	if final, ok := s.finals[date]; ok {
+		return json.Marshal(final)
+	}
+	return nil, ErrNotFound
+}
+
+// Finalizing deletes the draft: the input of a final BA must still be found
+// when its scan is replaced.
+func TestGasElpijiSavedInputFallsBackToTheFinal(t *testing.T) {
+	repo := &gasInputRepositoryStub{
+		drafts: map[string]GasElpijiInput{"2026-12-03": {CylinderCount: 5}},
+		finals: map[string]GasElpijiSnapshot{
+			"2026-12-03": sampleGasElpijiSnapshot("2026-12-03", 170),
+			"2026-12-04": sampleGasElpijiSnapshot("2026-12-04", 128),
+		},
+	}
+	service := NewGasElpijiService(repo, nil)
+	scope := auth.RegencyScope{Unrestricted: true}
+	for date, want := range map[string]int{"2026-12-03": 5, "2026-12-04": 128} {
+		input, err := service.savedInput(context.Background(), "schedule-1", date, scope)
+		if err != nil || input.CylinderCount != want || input.DocumentDate != date || input.ScheduleID != "schedule-1" {
+			t.Fatalf("%s: input = %+v, err = %v", date, input, err)
+		}
+	}
+	if input, _ := service.savedInput(context.Background(), "schedule-1", "2026-12-04", scope); !input.complete() {
+		t.Fatalf("input of the final cannot be finalized: %+v", input)
+	}
+	if _, err := service.FinalizeDraft(context.Background(), auth.Principal{}, "schedule-1", "2026-12-05", scope, auth.ClientMeta{}); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("no input err = %v", err)
 	}
 }
