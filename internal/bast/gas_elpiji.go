@@ -29,6 +29,9 @@ const (
 var (
 	// ErrGasElpijiIncomplete: isian wajib penerimaan belum lengkap saat finalisasi.
 	ErrGasElpijiIncomplete = errors.New("gas elpiji receipt is incomplete")
+	// ErrGasElpijiInputMissing: tanggal BA dipindah, tetapi isiannya tidak ada
+	// di tanggal asal maupun tujuan.
+	ErrGasElpijiInputMissing = errors.New("gas elpiji input is missing on both dates")
 	// ErrGasElpijiNoReceipts: belum ada penerimaan final untuk digabung.
 	ErrGasElpijiNoReceipts = errors.New("no finalized gas elpiji receipts")
 )
