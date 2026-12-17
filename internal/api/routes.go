@@ -625,6 +625,8 @@ func writeServiceError(w http.ResponseWriter, err error) {
 		writeError(w, http.StatusConflict, "handover_closing_incomplete", "BA Serah Terima setiap titik serah harus final terlebih dahulu")
 	case errors.Is(err, bast.ErrServisScheduleRequired):
 		writeError(w, http.StatusConflict, "servis_schedule_required", "Lengkapi tanggal servis ke-1 dan ke-2 sebelum finalisasi")
+	case errors.Is(err, bast.ErrGasElpijiInputMissing):
+		writeError(w, http.StatusConflict, "gas_elpiji_input_missing", "Isian BA Gas LPG belum ada di tanggal asal maupun tujuan. Isi dulu di tanggal tujuan sesuai kertas, lalu pindahkan.")
 	case errors.Is(err, bast.ErrGasElpijiIncomplete):
 		writeError(w, http.StatusConflict, "gas_elpiji_incomplete", "Lengkapi lokasi gudang, alamat, PIC, jumlah tabung, dan nama kedua penanda tangan sebelum finalisasi")
 	case errors.Is(err, bast.ErrGasElpijiNoReceipts):

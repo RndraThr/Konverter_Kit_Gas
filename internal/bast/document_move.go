@@ -294,13 +294,41 @@ func (r *Repository) MoveAggregates(ctx context.Context, actor auth.Principal, s
 // MoveInput puts the receipt input of one date on another date as a draft,
 // so the BA there renders (and is finalized) with the same input.
 func (s *GasElpijiService) MoveInput(ctx context.Context, actor auth.Principal, scheduleID, from, to string, scope auth.RegencyScope) error {
-	input, err := s.savedInput(ctx, scheduleID, from, scope)
+	input, err := s.moveInput(ctx, scheduleID, from, to, scope)
 	if err != nil {
 		return err
 	}
 	input.DocumentDate = to
+	// Refuse before anything moves: a later edit of the input changes the
+	// content code, and the signed scan would no longer match it.
+	if _, _, err := s.snapshot(ctx, input, true, scope); err != nil {
+		return err
+	}
 	if err := s.SaveDraft(ctx, actor, input, scope); err != nil {
 		return err
 	}
 	return s.repository.DeleteGasElpijiDraft(ctx, scheduleID, from)
+}
+
+// moveInput picks the input for the target date: that of the old date, else
+// the one already typed on the target date (the scan was uploaded on a wrong
+// date, the input on the right one).
+func (s *GasElpijiService) moveInput(ctx context.Context, scheduleID, from, to string, scope auth.RegencyScope) (GasElpijiInput, error) {
+	input, err := s.savedInput(ctx, scheduleID, from, scope)
+	if err != nil && !errors.Is(err, ErrNotFound) {
+		return GasElpijiInput{}, err
+	}
+	if err == nil && input.complete() {
+		return input, nil
+	}
+	target, targetErr := s.savedInput(ctx, scheduleID, to, scope)
+	switch {
+	case targetErr == nil:
+		return target, nil
+	case !errors.Is(targetErr, ErrNotFound):
+		return GasElpijiInput{}, targetErr
+	case err != nil:
+		return GasElpijiInput{}, ErrGasElpijiInputMissing
+	}
+	return input, nil
 }
