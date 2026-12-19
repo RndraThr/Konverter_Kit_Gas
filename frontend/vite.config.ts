@@ -1,4 +1,4 @@
-import { readFileSync } from 'node:fs';
+import { readdirSync, readFileSync } from 'node:fs';
 import { defineConfig, type Plugin } from 'vite';
 import react from '@vitejs/plugin-react';
 import path from 'node:path';
@@ -19,11 +19,25 @@ const ocrFiles: Plugin = {
   },
 };
 
+// pdf.js decodes JBIG2 and JPEG 2000 images (what scanners write) with these
+// files, fetched by name from pdfjs/ (src/lib/pdfOptions.ts). Without them a
+// scanned page draws blank.
+const pdfjsDecoders: Plugin = {
+  name: 'konkit-pdfjs-decoders',
+  apply: 'build',
+  generateBundle() {
+    const dir = path.resolve(__dirname, 'node_modules/pdfjs-dist/wasm');
+    for (const file of readdirSync(dir).filter((name) => !name.startsWith('LICENSE'))) {
+      this.emitFile({ type: 'asset', fileName: `pdfjs/${file}`, source: readFileSync(path.join(dir, file)) });
+    }
+  },
+};
+
 export default defineConfig(({ command }) => ({
   // Build disajikan Go di /static/app/; base ini dipakai Vite untuk URL aset
   // runtime (mis. worker pdf.js lewat ?url dan preload chunk lazy).
   base: command === 'build' ? '/static/app/' : '/',
-  plugins: [react(), tailwindcss(), ocrFiles],
+  plugins: [react(), tailwindcss(), ocrFiles, pdfjsDecoders],
   resolve: {
     alias: [
       { find: '@', replacement: path.resolve(__dirname, './src') },

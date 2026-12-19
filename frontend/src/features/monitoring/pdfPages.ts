@@ -1,4 +1,5 @@
 import { keepPreviousData, useQuery, type QueryClient } from '@tanstack/react-query';
+import { pdfDocumentOptions } from '@/lib/pdfOptions';
 import { apiBlobRequest } from '@/lib/api';
 import type { BAItem } from './types';
 
@@ -14,7 +15,7 @@ async function renderPages(blob: Blob): Promise<string[]> {
   const pdfjs = await import('pdfjs-dist');
   const worker = await import('pdfjs-dist/build/pdf.worker.min.mjs?url');
   pdfjs.GlobalWorkerOptions.workerSrc = worker.default;
-  const task = pdfjs.getDocument({ data: new Uint8Array(await blob.arrayBuffer()) });
+  const task = pdfjs.getDocument({ data: new Uint8Array(await blob.arrayBuffer()), ...pdfDocumentOptions });
   try {
     const pdf = await task.promise;
     const pages: string[] = [];

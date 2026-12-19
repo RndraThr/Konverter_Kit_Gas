@@ -1,4 +1,5 @@
 import * as pdfjs from 'pdfjs-dist';
+import { pdfDocumentOptions } from '@/lib/pdfOptions';
 import workerUrl from 'pdfjs-dist/build/pdf.worker.min.mjs?url';
 
 pdfjs.GlobalWorkerOptions.workerSrc = workerUrl;
@@ -8,7 +9,7 @@ pdfjs.GlobalWorkerOptions.workerSrc = workerUrl;
  * wide, sharp on high-density screens. Loaded on demand with pdf.js.
  */
 export async function renderScanPage(blob: Blob, canvas: HTMLCanvasElement, width: number, cancelled: () => boolean) {
-  const task = pdfjs.getDocument({ data: new Uint8Array(await blob.arrayBuffer()) });
+  const task = pdfjs.getDocument({ data: new Uint8Array(await blob.arrayBuffer()), ...pdfDocumentOptions });
   try {
     const pdf = await task.promise;
     const page = await pdf.getPage(1);

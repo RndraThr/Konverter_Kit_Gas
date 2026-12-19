@@ -1,6 +1,8 @@
 // Tanda tangan basah: halaman tanda tangan BA dicetak, ditandatangani dan
 // distempel basah, lalu hasil pindai/fotonya diunggah sebagai PNG.
 
+import { pdfDocumentOptions } from '@/lib/pdfOptions';
+
 export type WetSignatureStatus = {
   supported: boolean;
   enabled: boolean;
@@ -73,7 +75,7 @@ async function renderImage(file: File) {
 async function renderPDFFirstPage(file: File) {
   const [pdfjs, worker] = await Promise.all([import('pdfjs-dist'), import('pdfjs-dist/build/pdf.worker.min.mjs?url')]);
   pdfjs.GlobalWorkerOptions.workerSrc = worker.default;
-  const task = pdfjs.getDocument({ data: new Uint8Array(await file.arrayBuffer()) });
+  const task = pdfjs.getDocument({ data: new Uint8Array(await file.arrayBuffer()), ...pdfDocumentOptions });
   try {
     const pdf = await task.promise.catch(() => { throw new Error('Berkas PDF tidak dapat dibaca.'); });
     const page = await pdf.getPage(1);
