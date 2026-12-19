@@ -1,6 +1,8 @@
 // Menggambar sebagian halaman PDF (dalam mm) ke kanvas memakai pdf.js; dipakai
 // editor tanda tangan sebagai latar tabel tanda tangan yang persis seperti cetak.
 
+import { pdfDocumentOptions } from '@/lib/pdfOptions';
+
 export type RegionMM = { left: number; top: number; width: number; height: number };
 
 const pointsPerMM = 72 / 25.4;
@@ -20,7 +22,7 @@ export async function renderPdfRegion(canvas: HTMLCanvasElement, data: Uint8Arra
   const [pdfjs, worker] = await Promise.all([import('pdfjs-dist'), import('pdfjs-dist/build/pdf.worker.min.mjs?url')]);
   pdfjs.GlobalWorkerOptions.workerSrc = worker.default;
   // pdf.js memindahkan buffer ke worker; salin agar data asli tetap bisa dipakai ulang.
-  const task = pdfjs.getDocument({ data: data.slice() });
+  const task = pdfjs.getDocument({ data: data.slice(), ...pdfDocumentOptions });
   try {
     const pdf = await task.promise;
     if (signal?.aborted) return;

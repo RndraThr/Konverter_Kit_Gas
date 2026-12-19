@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
+import { pdfDocumentOptions } from '@/lib/pdfOptions';
 import * as pdfjs from 'pdfjs-dist';
 import workerUrl from 'pdfjs-dist/build/pdf.worker.min.mjs?url';
 import { DataState } from '@/components/DataState';
@@ -34,7 +35,7 @@ export default function PdfCanvasPreview({ blob, label, page, className = 'grid 
     setState('loading');
     (async () => {
       try {
-        task = pdfjs.getDocument({ data: new Uint8Array(await blob.arrayBuffer()) });
+        task = pdfjs.getDocument({ data: new Uint8Array(await blob.arrayBuffer()), ...pdfDocumentOptions });
         const pdf = await task.promise;
         const style = getComputedStyle(host);
         const width = (host.clientWidth - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight)) || 360;
